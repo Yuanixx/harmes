@@ -2,7 +2,7 @@
 
 > 状态：离线演练通过（`dryrun.ts`）；**2026-12-29 已在真实 OpenCode v2.7.0 + `aihub/deepseek-v4.1-flash` 上执行模式 C 两轮**（见 §5，均为旧预算口径）。
 > 模式 A（同目标单 Agent 对照）与 B（主 Agent + subagent）**尚未执行**；§5 只记录真的跑过的命令与结果，未执行项仍标 `[未执行]`。
-> **预算账本已改为按成员增量（ADR-0006），闭环最小修复见 ADR-0007**：本地测试 30 + 5 通过；**真实宿主 + 本地 stub provider 无模型预检已通过（J12）**；
+> **预算账本已改为按成员增量（ADR-0006），闭环最小修复见 ADR-0007**：本地测试 30 + 5 通过；**真实宿主 + 本地 stub provider 无模型预检已通过（J12）**；**真实宿主无模型预检（闭环/生命周期/工具暴露/重启持久化）29/29 + 5/5 通过（J19，`node tools/preflight-stub/run.mjs`）**；
 > C 组 run-3 复跑步骤与授权闸门见 §6，状态 `[未执行 / 等待预算授权]`（费用上限未启用：aihub `cost` 恒为 0，见 ADR-0006 决定 6）。
 
 ## 0. 冻结的契约
@@ -119,7 +119,7 @@ cwd = `out/first-task/C/workspace`（先放 `.opencode/skills/team-collaboration
 ### 6.1 启动前闸门（缺一不启动）
 
 1. **预算修复全绿**：`cd plugin && node --test test/*.test.ts` 30 pass（plugin 15 + budget 15）；`node --test tools/first-task/*.test.ts` 6 pass；`node --test tools/small-tasks/*.test.ts` 4 pass；`python -m unittest discover -s tests` 26 pass；`node tools/first-task/dryrun.ts` OK；`node tools/small-tasks/run.ts` 两任务 OK；`node --check plugin/src/entry.ts` OK。
-   **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）。
+   **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）；一键编排 `node tools/preflight-stub/run.mjs` 覆盖插件 active、14/14 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（pause/resume/cancel）与重启持久化：verify 29/29 + persist 5/5（EVIDENCE J19，证据 `out/first-task/C/preflight-stub-closure/`）。
    **验收器隔离**：`accept.ts` 在临时副本内运行（不写原交付目录），nonce 只写正文（ADR-0008、EVIDENCE J16）；run-2 交付物复跑仍 6/6。
    **CI 闸门**：PR #1（`fix/budget-closure`）两批改动均已验证——run `52524993274`（`8c17717`）与 run `52526419987`（`94d8a2d`）的 `repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15）。
 2. **预算授权明确**：用户明确本轮允许真实模型调用，并给出**修正后语义下的有限上限**（`tokenBudget` = 增量 observed tokens 上限，**包含 cache.read**；`maxMessages` = 消息条数上限）。

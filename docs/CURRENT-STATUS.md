@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 深夜（第七轮：CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717` / `94d8a2d`）的 run `52524993274` 与 `52526419987` 中 `repo` 与 `host-compile` 均全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-29 深夜（第八轮：**真实宿主无模型预检全绿**——`tools/preflight-stub/run.mjs` 用真实 `opencode v2.7.0 serve` + 本地 stub（无真实模型/外部 API）验证：插件 `harmes.team` active、14/14 `team_*` 工具暴露给模型、闭环（建任务/任务创建通知/认领/按姓名发消息/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（`pause` 拒绝变更、`resume`、`cancel`→`cancelled`+`reward=0`+`team.cancelled`+`member.offline`×2）、以及**同一数据目录重启宿主后状态与 synthetic 投递原样恢复**；`verify` 29/29 + `persist` 5/5，证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19）。第七轮（CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717` / `94d8a2d`）的 run `52524993274` 与 `52526419987` 中 `repo` 与 `host-compile` 均全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -105,6 +105,17 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | 无模型全链路 dry-run（FakeOpenCode） | 完成（**dryrun，脚本成员**） | `run.ts`：独立探索 4/4 verified、3 条 finding、ACCEPTED 2/2、负向拒绝；私有汇总 2/2 verified、2 条线索消息、ACCEPTED 3/3、负向拒绝；均 `completed/reward=1`、`tokensObserved=3660/50000`（模拟）、活跃成员 3/3、非作者验证全数；输出 `out/small-tasks/<task>/`（EVIDENCE J17） |
 | 测试 | **4/4 通过**（约 0.4s） | `node --test tools/small-tasks/*.test.ts` |
 
+## 四之三、真实宿主无模型预检（`tools/preflight-stub/`，第八轮）
+
+| 能力 | 状态 | 证据 / 位置 |
+|---|---|---|
+| 插件加载 + 工具注册 | Real-host verified（stub，无模型） | `/api/plugin` 中 `harmes.team` = active；stub 收到的 OpenAI 请求 `tools` 含 14/14 `team_*`（`missing=- extra=-`） |
+| 闭环：建任务 / 通知 / 认领 / 姓名寻址 / 消息投递 / 完成 / 非作者验证 | Real-host verified（stub，无模型） | 真实 `team_create_task`、`team_claim`、`team_message`、`team_complete`、`team_verify` 执行；任务创建通知以 synthetic `kind:"notice"` 落 B/C 会话（带 `taskID`、不计消息预算、不通知创建者）；`to:"Ada"` 解析为 A；A 会话收到 `kind:"message"` 投递；`completed/reward=1`、2 任务非作者验证；事件含 task 生命周期；完成后 `team_create_task` 被拒 `team_not_running` 且团队结构/消息预算不变（仅 token 记账单调增） |
+| 生命周期 | Real-host verified（stub，无模型） | `pause` 拒绝变更且不落消息；`resume` 恢复 `running`；`cancel` → `cancelled/reward=0` + `team.cancelled`×1 + `member.offline`×2，全员 offline，后续 `tell` 被拒 |
+| 重启持久化 | Real-host verified（stub，无模型） | 同一数据目录重启宿主后，闭环与生命周期团队状态与重启前逐字节一致；三成员会话 synthetic 投递仍在（A3/B4/C4） |
+| 编排与证据 | Implemented + 已跑通 | `node tools/preflight-stub/run.mjs` → verify 29/29 + persist 5/5；证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19）；说明 `tools/preflight-stub/README.md` |
+| 限制 | — | 工具调用由 stub 脚本标记驱动，**不是真实模型决策**；不证明模型会自主协作（需 run-3） |
+
 ## 五、任务书 P0 清单对照
 
 | P0 项 | 状态 | 说明 |
@@ -163,6 +174,7 @@ cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 6, pass 6
 cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · tokensObserved=3930 · ACCEPTED(6/6) · negative rejected · 7 文件证据包
 cd E:/hermes && node --test tools/small-tasks/*.test.ts      # tests 4, pass 4
 cd E:/hermes && node tools/small-tasks/run.ts                # 两任务 dryrun · completed/reward=1 · ACCEPTED · 证据在 out/small-tasks/
+cd E:/hermes && node tools/preflight-stub/run.mjs            # 真实宿主 + 本地 stub（无模型）：verify 29/29 + persist 5/5 · 证据在 out/first-task/C/preflight-stub-closure/
 cd E:/hermes && python -m unittest discover -s tests         # Ran 26 tests, OK
 cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
 cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6（副本内运行，不写原目录）
@@ -171,7 +183,7 @@ cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out
 CI：PR #1（`fix/budget-closure`）两批改动均已通过：run `52524993274`（`8c17717`）与 run `52526419987`（`94d8a2d`）的 `repo` 与 `host-compile` 均 pass；第二批 `repo` 含 Python 26 + 插件 30 + first-task 6 + small-tasks 4 + 两次 dryrun + 两份证据 artifact。
 
 真实运行如何复现（本机）：`opencode serve --hostname 127.0.0.1 --port <p>` 前设置 `OPENCODE_CONFIG_DIR`（内含 `opencode.json` 的 `plugins:["file:///E:/hermes/plugin"]` 与 providers）与 `XDG_*` 隔离目录；再 `POST /api/rpc/harmes.team/create`、`POST /api/session/:id/prompt`、`GET /api/session/:id/message`。会话状态与产物见 `out/first-task/C/`；证据台账见 `docs/EVIDENCE.md` I 段。
-无模型预检（本轮已跑）：隔离配置 `%TEMP%/harmes-stub`（provider 指向本地 127.0.0.1:4199 桩，`agents.build/title.model=stub/stub-model`）+ 真实 `opencode v2.7.0 serve`，用 `POST /api/rpc/harmes.team/{create,get,observe,tell}` 验证；结果与状态存于 `out/first-task/C/preflight-stub/`（EVIDENCE J12）。
+无模型预检（第八轮已跑通）：`node tools/preflight-stub/run.mjs` 自动创建隔离配置与 `XDG_*`，启动本地 stub（127.0.0.1:4199）与真实 `opencode v2.7.0 serve`（127.0.0.1:4198），跑 `verify.mjs`（闭环 + 生命周期 + 工具暴露，29 项）→ 用同一数据目录重启宿主 → `persist.mjs`（持久化，5 项）；证据存于 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19）；旧的 J12 证据保留在 `out/first-task/C/preflight-stub/`。
 
 ## 九、遗留问题（真实运行暴露）
 
@@ -195,3 +207,4 @@ CI：PR #1（`fix/budget-closure`）两批改动均已通过：run `52524993274`
    L1/L4 没有消息已读/未读与读取记录（只记录投递成功/失败），`session.execution.*` 与失败工具调用不进入可复核轨迹；
    小型任务证据包已把结果指标与协作指标分表（`result` / `collaboration`），但尚无脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。
    P2 小型协作任务（独立探索 / 私有信息汇总）契约、独立验收与无模型 dry-run 已完成（EVIDENCE J17），但 `private_aggregation` 的私有文件隔离目前只是任务约束、运行时未强制按成员隔离读取；真实模型实验未跑。
+   真实宿主无模型预检（J19）已覆盖插件加载、14/14 工具暴露、闭环、生命周期与重启持久化，但工具调用是 stub 脚本标记驱动，不是模型自主决策。

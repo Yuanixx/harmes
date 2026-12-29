@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "id": "team_876sffij",
+  "goal": {
+    "objective": "real-host no-model lifecycle check: pause, resume, cancel",
+    "acceptance": [
+      "pause rejects mutations, resume restores running, cancel interrupts and freezes"
+    ],
+    "constraints": [
+      "no real model"
+    ],
+    "version": 1
+  },
+  "status": "cancelled",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798549833824,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130,
+        "samples": 3,
+        "lastSampledAt": 1798549834159
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798549833824,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130,
+        "samples": 3,
+        "lastSampledAt": 1798549834160
+      }
+    }
+  ],
+  "tasks": [],
+  "messages": [],
+  "events": [
+    {
+      "teamID": "team_876sffij",
+      "seq": 1,
+      "at": 1798549833824,
+      "type": "team.created",
+      "data": {
+        "objective": "real-host no-model lifecycle check: pause, resume, cancel",
+        "members": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 2,
+      "at": 1798549833836,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 2
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 3,
+      "at": 1798549833850,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 4,
+      "at": 1798549833862,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 5,
+      "at": 1798549833913,
+      "type": "usage.sampled",
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 130,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 6,
+      "at": 1798549833914,
+      "type": "usage.sampled",
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 260,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "B",
+            "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 7,
+      "at": 1798549833915,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 8,
+      "at": 1798549833916,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 9,
+      "at": 1798549834138,
+      "type": "team.paused",
+      "data": {
+        "reason": "preflight pause",
+        "actor": "preflight"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 10,
+      "at": 1798549834160,
+      "type": "team.resumed",
+      "data": {
+        "actor": "preflight"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 11,
+      "at": 1798549834186,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 12,
+      "at": 1798549834203,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 13,
+      "at": 1798549834236,
+      "type": "team.cancelled",
+      "data": {
+        "reason": "preflight cancel",
+        "actor": "preflight"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 14,
+      "at": 1798549834246,
+      "type": "member.offline",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "reason": "cancelled"
+      }
+    },
+    {
+      "teamID": "team_876sffij",
+      "seq": 15,
+      "at": 1798549834254,
+      "type": "member.offline",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "reason": "cancelled"
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 260,
+    "messageUnits": 0,
+    "maxMessages": 20,
+    "messagesSpent": 0,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798549833824,
+      "syncedAt": 1798549834160,
+      "syncs": 2
+    }
+  },
+  "taskSeq": 0,
+  "messageSeq": 0,
+  "eventSeq": 15,
+  "createdAt": 1798549833824,
+  "updatedAt": 1798549834267,
+  "reason": "preflight cancel",
+  "reward": 0
+}

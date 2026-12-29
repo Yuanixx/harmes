@@ -1,0 +1,207 @@
+{
+  "teamID": "team_876sffij",
+  "sessions": [
+    {
+      "id": "A",
+      "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+    },
+    {
+      "id": "B",
+      "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "type": "team.created",
+      "memberID": null,
+      "data": {
+        "objective": "real-host no-model lifecycle check: pause, resume, cancel",
+        "members": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    {
+      "seq": 2,
+      "type": "team.bootstrapped",
+      "memberID": null,
+      "data": {
+        "members": 2
+      }
+    },
+    {
+      "seq": 3,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+      }
+    },
+    {
+      "seq": 5,
+      "type": "usage.sampled",
+      "memberID": null,
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 130,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "seq": 6,
+      "type": "usage.sampled",
+      "memberID": null,
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 260,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "B",
+            "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "seq": 7,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "seq": 8,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "seq": 9,
+      "type": "team.paused",
+      "memberID": null,
+      "data": {
+        "reason": "preflight pause",
+        "actor": "preflight"
+      }
+    },
+    {
+      "seq": 10,
+      "type": "team.resumed",
+      "memberID": null,
+      "data": {
+        "actor": "preflight"
+      }
+    },
+    {
+      "seq": 11,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+      }
+    },
+    {
+      "seq": 12,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+      }
+    },
+    {
+      "seq": 13,
+      "type": "team.cancelled",
+      "memberID": null,
+      "data": {
+        "reason": "preflight cancel",
+        "actor": "preflight"
+      }
+    },
+    {
+      "seq": 14,
+      "type": "member.offline",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "reason": "cancelled"
+      }
+    },
+    {
+      "seq": 15,
+      "type": "member.offline",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "reason": "cancelled"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "pause moves team to paused and records team.paused",
+      "ok": true,
+      "detail": "status=paused events=member.idle,member.idle,team.paused"
+    },
+    {
+      "name": "mutation while paused is rejected and not stored",
+      "ok": true,
+      "detail": "Error: POST /api/rpc/harmes.team/tell -> 500 {\"_tag\":\"RpcInternalError\",\"type\":\"rpc.internal\",\"message\":\"RPC call failed\"}"
+    },
+    {
+      "name": "resume restores running and records team.resumed",
+      "ok": true,
+      "detail": "status=running"
+    },
+    {
+      "name": "cancel sets cancelled/reward=0 and records team.cancelled",
+      "ok": true,
+      "detail": "status=cancelled reward=0"
+    },
+    {
+      "name": "cancel emits member.offline for every member and marks them offline",
+      "ok": true,
+      "detail": "offlineEvents=2 memberStatus=offline,offline"
+    },
+    {
+      "name": "cancelled team rejects further mutations",
+      "ok": true,
+      "detail": "tell after cancel rejected"
+    }
+  ]
+}
