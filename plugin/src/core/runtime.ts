@@ -13,6 +13,7 @@ import type {
   FileLock,
   MemberStatus,
   MemberUsage,
+  MemberUsageBreakdown,
   Performative,
   TeamEvent,
   TeamManager,
@@ -22,6 +23,7 @@ import type {
   TeamTask,
   TeamUsageLedger,
   TeamBudget,
+  TokenBreakdown,
 } from "./types.ts"
 
 export class TeamError extends Error {
@@ -55,6 +57,8 @@ export interface TeamHost {
   now(): number
   newID(prefix: string): string
   deliver(input: {
+    /** Optional host idempotency id: the same id on the same session returns the original inbox item. */
+    id?: string
     sessionID: string
     text: string
     description?: string
@@ -73,6 +77,11 @@ export interface TeamHost {
    * Undefined when the host cannot report it.
    */
   usage?(sessionID: string): Promise<number | undefined>
+  /**
+   * Same reading as `usage`, plus the cumulative split (`Session.Info.tokens`: input, output,
+   * reasoning, cache.read, cache.write). Used for diagnostics only; totals remain authoritative.
+   */
+  usageDetail?(sessionID: string): Promise<{ total: number; breakdown?: TokenBreakdown } | undefined>
   /** Best-effort agent/model of a session, used to inherit them when a manager creates a team. */
   sessionInfo?(sessionID: string): Promise<{ agent?: string; model?: unknown } | undefined>
   /** Creates a fresh root session for a team member (used by `team_create`). */
@@ -92,6 +101,10 @@ export interface RuntimeOptions {
   noticeMinIntervalMs?: number
   /** Maximum notice deliveries per member per minute (0 = no cap). */
   maxNoticeDeliveriesPerMinute?: number
+  /** A result-delivery claim older than this is considered abandoned and may be retried (ms). */
+  resultDeliveryLeaseMs?: number
+  /** Grace window after claiming a result delivery before re-reading the claim (ms). */
+  resultDeliverySettleMs?: number
 }
 
 /** Limits applied to teams created through the `team_create` management tool. */
@@ -153,6 +166,7 @@ export interface TeamResultView {
     role: string
     status: string
     tokensObserved: number
+    breakdown?: TokenBreakdown
   }>
   tasks: Array<{
     id: string
@@ -172,6 +186,7 @@ export interface TeamResultView {
     messagesSpent: number
     maxMessages: number
     messageUnits: number
+    breakdown?: TokenBreakdown
   }
   collaboration: {
     messages: number
@@ -180,6 +195,7 @@ export interface TeamResultView {
     readReceipts: number
     fileLocks: number
   }
+  overlaps?: TaskOverlap[]
   recentMessages: TeamView["recentMessages"]
   events: {
     total: number
@@ -189,10 +205,110 @@ export interface TeamResultView {
   updatedAt: number
 }
 
+/** Cross-instance claim for one team's final-result delivery (stored beside the team state). */
+export interface DeliveryClaim {
+  owner: string
+  at: number
+  key: string
+}
+
+/** Summary row for the read-only panel's team switcher (only fields the UI renders). */
+export interface PanelTeamSummary {
+  teamID: string
+  objective: string
+  status: TeamState["status"]
+  reason?: string
+  reward?: number
+  /** How the calling host session relates to this team. */
+  role: "manager" | "member"
+  memberID?: string
+  createdAt: number
+  updatedAt: number
+  eventSeq: number
+  counts: {
+    members: number
+    online: number
+    tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+    overlaps: number
+    unread?: number
+  }
+  budget: {
+    tokenBudget: number
+    tokensObserved: number
+    messagesSpent: number
+    maxMessages: number
+    breakdown?: TokenBreakdown
+  }
+  result?: { deliveredAt?: number; deliveryError?: string }
+}
+
+/** One independent acceptance record. Harmes v0.4.1 stores none yet; the list is empty, never inferred. */
+export interface PanelAcceptanceRecord {
+  id: string
+  at: number
+  source: string
+  status: "passed" | "failed" | "insufficient"
+  summary: string
+  evidence?: string
+  taskID?: string
+}
+
+/** Read-only projection of one team for the panel (no hidden reasoning, prompts or credentials). */
+export interface PanelSnapshot {
+  teamID: string
+  status: TeamState["status"]
+  reason?: string
+  reward?: number
+  goal: TeamState["goal"]
+  manager?: ManagerStatusView["manager"]
+  members: TeamView["members"]
+  tasks: TeamView["tasks"]
+  budget: TeamView["budget"]
+  fileLocks: TeamView["fileLocks"]
+  overlaps: TaskOverlap[]
+  world: TeamView["world"]
+  recentMessages: Array<
+    TeamView["recentMessages"][number] & {
+      /** Per-recipient host delivery outcome (v0.4.1 panel projection). */
+      deliveries?: Array<{ memberID: string; ok: boolean; error?: string }>
+    }
+  >
+  /** Independent acceptance records; empty means "no independent acceptance recorded". */
+  independentAcceptance: PanelAcceptanceRecord[]
+  resultDelivery?: { deliveredAt?: number; error?: string; idempotencyKey?: string }
+  eventSeq: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PanelScopeResult {
+  sessionID: string
+  teams: PanelTeamSummary[]
+}
+
+export interface PanelSnapshotResult {
+  sessionID: string
+  teamID: string
+  serverTime: number
+  eventSeq: number
+  snapshot: PanelSnapshot
+}
+
+export interface PanelEventsResult {
+  teamID: string
+  eventSeq: number
+  events: TeamEvent[]
+  truncated: boolean
+}
+
 export interface StateStore {
   load(teamID: string): Promise<TeamState | undefined>
   save(state: TeamState): Promise<void>
   list(): Promise<TeamState[]>
+  /** Optional claim slot used to serialise result delivery across runtime instances. */
+  loadDeliveryClaim?(teamID: string): Promise<DeliveryClaim | undefined>
+  saveDeliveryClaim?(teamID: string, claim: DeliveryClaim): Promise<void>
+  clearDeliveryClaim?(teamID: string, key: string): Promise<void>
 }
 
 export class KeyedMutex {
@@ -224,6 +340,208 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4))
 }
 
+// ------------------------------------------------------------------ token split helpers
+
+/**
+ * Folds one reported cumulative split into a member's split ledger. Component growth uses its
+ * own high-water mark, but the attributed growth is capped at the authoritative token delta so
+ * the observed split never claims more tokens than `tokensObserved`.
+ */
+export function growBreakdown(
+  current: MemberUsageBreakdown | undefined,
+  breakdown: TokenBreakdown,
+  tokenDelta: number,
+): { state: MemberUsageBreakdown; delta: TokenBreakdown } {
+  const prev = current?.lastObserved
+  const state: MemberUsageBreakdown = current
+    ? {
+        ...(current.baseline ? { baseline: { ...current.baseline } } : {}),
+        lastObserved: prev ? { ...prev } : { ...breakdown },
+        observed: { ...current.observed },
+      }
+    : { baseline: { ...breakdown }, lastObserved: { ...breakdown }, observed: zeroBreakdown() }
+  const keys: Array<keyof TokenBreakdown> = ["input", "output", "reasoning", "cacheRead", "cacheWrite"]
+  const raw = keys.map((key) => (prev ? Math.max(0, breakdown[key] - prev[key]) : 0))
+  for (const key of keys) state.lastObserved![key] = Math.max(state.lastObserved![key], breakdown[key])
+  let remaining = Math.max(0, tokenDelta)
+  const delta = zeroBreakdown()
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]
+    const take = Math.min(raw[index], remaining)
+    if (take > 0) {
+      delta[key] = take
+      state.observed[key] += take
+      remaining -= take
+    }
+  }
+  return { state, delta }
+}
+
+export function zeroBreakdown(): TokenBreakdown {
+  return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+}
+
+export function addBreakdown(a: TokenBreakdown, b: TokenBreakdown): TokenBreakdown {
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    reasoning: a.reasoning + b.reasoning,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+  }
+}
+
+export function breakdownSum(b: TokenBreakdown): number {
+  return b.input + b.output + b.reasoning + b.cacheRead + b.cacheWrite
+}
+
+/** Copies a reported split, dropping anything that is not a finite non-negative number. */
+export function cleanBreakdown(value: unknown): TokenBreakdown | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const record = value as Record<string, unknown>
+  const pick = (key: string): number | undefined =>
+    typeof record[key] === "number" && Number.isFinite(record[key]) ? Math.max(0, record[key] as number) : undefined
+  const input = pick("input")
+  const output = pick("output")
+  const reasoning = pick("reasoning")
+  const cacheRead = pick("cacheRead")
+  const cacheWrite = pick("cacheWrite")
+  if (input === undefined && output === undefined && reasoning === undefined && cacheRead === undefined && cacheWrite === undefined) {
+    return undefined
+  }
+  return {
+    input: input ?? 0,
+    output: output ?? 0,
+    reasoning: reasoning ?? 0,
+    cacheRead: cacheRead ?? 0,
+    cacheWrite: cacheWrite ?? 0,
+  }
+}
+
+// ------------------------------------------------------------------ overlap heuristic (advisory)
+
+const OVERLAP_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "that",
+  "this",
+  "into",
+  "task",
+  "tasks",
+  "todo",
+  "fix",
+  "add",
+])
+
+const FILE_PATTERN = /(?:[\w.-]+\/)*[\w.-]+\.(?:py|js|ts|tsx|jsx|mjs|cjs|md|json|txt|html|css|sh|yml|yaml|toml|go|rs|java|c|cpp|rb)/gi
+
+function overlapText(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[，。；：、！？（）【】「」《》"“”'‘’]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function overlapWords(normalized: string): Set<string> {
+  const out = new Set<string>()
+  for (const word of normalized.split(/[^a-z0-9_]+/)) {
+    if (word.length >= 2 && !OVERLAP_STOPWORDS.has(word)) out.add(word)
+  }
+  return out
+}
+
+function overlapFiles(title: string): Set<string> {
+  const out = new Set<string>()
+  for (const match of title.match(FILE_PATTERN) ?? []) {
+    const lower = match.toLowerCase().replace(/\\/g, "/").replace(/^\.\//, "")
+    out.add(lower)
+    const base = lower.split("/").pop()
+    if (base && base !== lower) out.add(base)
+  }
+  return out
+}
+
+function charBigrams(text: string): Set<string> {
+  const compact = text.replace(/\s+/g, "")
+  const out = new Set<string>()
+  if (compact.length <= 1) {
+    if (compact.length === 1) out.add(compact)
+    return out
+  }
+  for (let index = 0; index < compact.length - 1; index++) out.add(compact.slice(index, index + 2))
+  return out
+}
+
+function dice(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let shared = 0
+  for (const value of a) if (b.has(value)) shared++
+  return (2 * shared) / (a.size + b.size)
+}
+
+function intersect(a: Set<string>, b: Set<string>): string[] {
+  const out: string[] = []
+  for (const value of a) if (b.has(value)) out.push(value)
+  return out.sort()
+}
+
+/** Compares two task titles; returns a 0..1 advisory similarity with human-readable reasons. */
+export function compareTaskTitles(titleA: string, titleB: string): { score: number; reasons: string[] } {
+  const normA = overlapText(titleA)
+  const normB = overlapText(titleB)
+  const wordsA = overlapWords(normA)
+  const wordsB = overlapWords(normB)
+  const filesA = overlapFiles(titleA)
+  const filesB = overlapFiles(titleB)
+  const sharedFiles = intersect(filesA, filesB)
+  const sharedWords = intersect(wordsA, wordsB)
+  const bigramDice = dice(charBigrams(normA), charBigrams(normB))
+  const wordDice = dice(wordsA, wordsB)
+  let score = 0.6 * bigramDice + 0.4 * wordDice
+  if (sharedFiles.length > 0) score = Math.min(1, score + 0.15)
+  // Only flag when there is concrete shared surface (a file, several shared words, or near-identical titles).
+  const enough =
+    sharedFiles.length > 0 ||
+    (sharedWords.length >= 3 && bigramDice >= 0.5) ||
+    (sharedWords.length >= 2 && bigramDice >= 0.62)
+  if (!enough) score = Math.min(score, 0.49)
+  const reasons: string[] = []
+  if (sharedFiles.length > 0) reasons.push(`shared files: ${sharedFiles.join(", ")}`)
+  if (sharedWords.length > 0) reasons.push(`shared keywords: ${sharedWords.join(", ")}`)
+  reasons.push(`title similarity ${Math.round(bigramDice * 100)}%`)
+  return { score: Math.round(score * 100) / 100, reasons }
+}
+
+/** Finds likely-overlapping tasks (advisory only; never merges, cancels or reassigns anything). */
+export function findOverlappingTasks(state: TeamState): TaskOverlap[] {
+  const out: TaskOverlap[] = []
+  for (let i = 0; i < state.tasks.length; i++) {
+    for (let j = i + 1; j < state.tasks.length; j++) {
+      const a = state.tasks[i]
+      const b = state.tasks[j]
+      // Two finished tasks are history, not a live risk.
+      if ((a.status === "done" || a.status === "verified") && (b.status === "done" || b.status === "verified")) continue
+      const { score, reasons } = compareTaskTitles(a.title, b.title)
+      if (score < 0.55) continue
+      out.push({
+        a: a.id,
+        b: b.id,
+        score,
+        reasons,
+        titles: { a: a.title, b: b.title },
+        owners: { ...(a.owner ? { a: a.owner } : {}), ...(b.owner ? { b: b.owner } : {}) },
+        statuses: { a: a.status, b: b.status },
+      })
+    }
+  }
+  out.sort((x, y) => y.score - x.score || x.a.localeCompare(y.a) || x.b.localeCompare(y.b))
+  return out
+}
+
 /** One member's usage reading, as recorded in `usage.sampled` events. */
 export interface UsageSample {
   memberID: string
@@ -244,6 +562,10 @@ export interface UsageSample {
   stale?: boolean
   /** True when this reading established a deferred baseline (delta 0). */
   first?: boolean
+  /** Per-component delta attributed to this reading (only when the host reported a split). */
+  breakdownDelta?: TokenBreakdown
+  /** Member's cumulative team-attributable split after this reading. */
+  breakdown?: TokenBreakdown
   error?: string
 }
 
@@ -282,9 +604,18 @@ export interface TeamView {
     role: string
     status: string
     currentTask?: string
+    /** Title of the member's current (claimed) task, when it holds one. */
+    currentTaskTitle?: string
+    /** Locked paths currently held by this member. */
+    locks?: string[]
     /** Messages addressed to this member that have no read receipt from them yet. */
     unread: number
-    usage?: { baseline: number | null; lastObserved: number | null; tokensObserved: number }
+    usage?: {
+      baseline: number | null
+      lastObserved: number | null
+      tokensObserved: number
+      breakdown?: TokenBreakdown
+    }
   }>
   tasks: Array<{
     id: string
@@ -325,6 +656,35 @@ export interface TeamView {
   read?: { count: number; messageIDs: string[] }
   /** Cooperative file locks currently held by members. */
   fileLocks: Array<{ path: string; owner: string; taskID?: string; note?: string; acquiredAt: number }>
+  /** Heuristic overlap warnings between active tasks (never mutates or reassigns anything). */
+  overlaps: TaskOverlap[]
+  /**
+   * Shared world snapshot: what each member is doing right now (claimed task, held locks,
+   * unread mail, status). Derived from state; no hidden scheduler.
+   */
+  world: {
+    intents: Array<{
+      memberID: string
+      name: string
+      status: string
+      taskID?: string
+      taskTitle?: string
+      locks: string[]
+      unread: number
+    }>
+    overlaps: TaskOverlap[]
+  }
+}
+
+/** A heuristic overlap between two tasks (title/path keyword similarity). Advisory only. */
+export interface TaskOverlap {
+  a: string
+  b: string
+  score: number
+  reasons: string[]
+  titles: { a: string; b: string }
+  owners: { a?: string; b?: string }
+  statuses: { a: string; b: string }
 }
 
 export function formatTeamMessage(input: {
@@ -409,6 +769,16 @@ export function formatTeamResult(state: TeamState): string {
   lines.push(
     `Budget: observed tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget} · messages ${state.budget.messagesSpent}/${state.budget.maxMessages} · message-size estimate ${state.budget.messageUnits} units (audit only)`,
   )
+  const split = state.budget.usage?.breakdown
+  if (split && breakdownSum(split) > 0) {
+    const splitTotal = breakdownSum(split)
+    const share = (value: number) => `${Math.round((value / splitTotal) * 100)}%`
+    lines.push(
+      `Usage split (observed growth): input ${split.input} (${share(split.input)}) · output ${split.output} (${share(split.output)}) · ` +
+        `reasoning ${split.reasoning} (${share(split.reasoning)}) · cache read ${split.cacheRead} (${share(split.cacheRead)}) · ` +
+        `cache write ${split.cacheWrite} (${share(split.cacheWrite)})`,
+    )
+  }
   const byPerformative: Record<string, number> = {}
   let readReceipts = 0
   for (const message of state.messages) {
@@ -425,11 +795,28 @@ export function formatTeamResult(state: TeamState): string {
   return lines.join("\n")
 }
 
+/**
+ * Process-wide mutex registry: OpenCode can hold several live instances of the same plugin in
+ * one process (hot reload / repeated loads). A per-instance mutex would let two instances read
+ * the same team state and both deliver the terminal result; sharing the registry serializes them.
+ */
+const SHARED_MUTEX_KEY = Symbol.for("harmes.runtime.sharedMutex.v1")
+function sharedMutex(): KeyedMutex {
+  const scope = globalThis as unknown as Record<symbol, KeyedMutex | undefined>
+  if (!scope[SHARED_MUTEX_KEY]) scope[SHARED_MUTEX_KEY] = new KeyedMutex()
+  return scope[SHARED_MUTEX_KEY]!
+}
+
+/** Team states whose transaction asked for the final result to be delivered after commit. */
+const resultDeliveryRequests = new WeakSet<TeamState>()
+
 export class HarmesRuntime {
   private host: TeamHost
   private store: StateStore
-  private mutex = new KeyedMutex()
+  private mutex = sharedMutex()
   private options: Required<RuntimeOptions>
+  /** Identifies this runtime instance in persisted delivery claims. */
+  private instanceID: string
   /** Pending (coalesced) notice batches keyed by `${teamID}:${memberID}`. */
   private pendingNotices = new Map<
     string,
@@ -450,7 +837,10 @@ export class HarmesRuntime {
       noticeCoalesceMs: Math.max(0, options.noticeCoalesceMs ?? 0),
       noticeMinIntervalMs: Math.max(0, options.noticeMinIntervalMs ?? 0),
       maxNoticeDeliveriesPerMinute: Math.max(0, options.maxNoticeDeliveriesPerMinute ?? 0),
+      resultDeliveryLeaseMs: Math.max(1_000, options.resultDeliveryLeaseMs ?? 30_000),
+      resultDeliverySettleMs: Math.max(0, options.resultDeliverySettleMs ?? 20),
     }
+    this.instanceID = host.newID("rt")
   }
 
   // ------------------------------------------------------------------ infrastructure
@@ -480,6 +870,17 @@ export class HarmesRuntime {
       state.updatedAt = this.host.now()
       await this.store.save(state)
       for (const event of outbox) this.host.emit?.(event)
+      // Terminal transitions ask for the final result to be delivered after commit (never while
+      // the team state is still mid-transaction), so a slow or failed delivery cannot corrupt it.
+      const wantsDelivery = resultDeliveryRequests.has(state)
+      resultDeliveryRequests.delete(state)
+      if (wantsDelivery) {
+        try {
+          await this.deliverResultAfterCommit(state.id)
+        } catch {
+          // result delivery is recorded on the team state; it must not fail the mutation itself
+        }
+      }
       if (failure !== undefined) throw failure
       return result as T
     })
@@ -696,13 +1097,16 @@ export class HarmesRuntime {
     // the team budget. When the reading fails the baseline stays null and is taken on the first
     // successful sample instead (conservative: unknown history is never charged to the team).
     const members: TeamMember[] = []
+    const usageHost = !!(this.host.usage || this.host.usageDetail)
     for (const m of input.members) {
       let baseline: number | null = null
-      if (this.host.usage) {
-        try {
-          const value = await this.host.usage(m.sessionID)
-          if (typeof value === "number" && Number.isFinite(value) && value >= 0) baseline = value
-        } catch {
+      let baselineBreakdown: TokenBreakdown | undefined
+      if (usageHost) {
+        const reading = await this.readMemberUsage(m.sessionID)
+        if (typeof reading.current === "number" && reading.current >= 0) {
+          baseline = reading.current
+          baselineBreakdown = reading.breakdown
+        } else {
           baseline = null
         }
       }
@@ -713,7 +1117,25 @@ export class HarmesRuntime {
         role: m.role ?? "teammate",
         status: "available",
         joinedAt: now,
-        ...(this.host.usage ? { usage: { baseline, lastObserved: baseline, tokensObserved: 0, samples: 0 } } : {}),
+        ...(usageHost
+          ? {
+              usage: {
+                baseline,
+                lastObserved: baseline,
+                tokensObserved: 0,
+                samples: 0,
+                ...(baselineBreakdown
+                  ? {
+                      breakdown: {
+                        baseline: { ...baselineBreakdown },
+                        lastObserved: { ...baselineBreakdown },
+                        observed: zeroBreakdown(),
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
       })
     }
     const budget: TeamBudget = {
@@ -722,7 +1144,7 @@ export class HarmesRuntime {
       messageUnits: 0,
       maxMessages: input.maxMessages,
       messagesSpent: 0,
-      ...(this.host.usage
+      ...(usageHost
         ? { usage: { version: 1 as const, legacyObserved: 0, adoptedAt: now, syncedAt: now, syncs: 0 } }
         : {}),
     }
@@ -795,6 +1217,20 @@ export class HarmesRuntime {
           taskID: task.id,
           data: { title: task.title, deps: task.deps },
         })
+      }
+      const initialOverlaps = findOverlappingTasks(state)
+      if (initialOverlaps.length > 0) {
+        state.overlapWarned = initialOverlaps.map((pair) => `${pair.a}|${pair.b}`)
+        for (const pair of initialOverlaps) {
+          push("task.overlap_suspected", {
+            taskID: pair.b,
+            data: {
+              advisory: true,
+              note: "heuristic title/path similarity; nothing was merged, cancelled or reassigned",
+              overlaps: [pair],
+            },
+          })
+        }
       }
       await this.store.save(state)
       for (const event of created) this.host.emit?.(event)
@@ -913,6 +1349,34 @@ export class HarmesRuntime {
         ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
         : state.messages.slice(-12)
     const unread = member ? this.unreadFor(state, member.id) : []
+    const overlaps = findOverlappingTasks(state)
+    const locks = state.fileLocks ?? []
+    const members = state.members.map((m) => {
+      const current = this.currentTaskOf(state, m.id)
+      const currentTask = current?.id
+      const memberLocks = locks.filter((lock) => lock.owner === m.id).map((lock) => lock.path)
+      const split = m.usage?.breakdown?.observed
+      return {
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        status: m.status,
+        ...(currentTask !== undefined ? { currentTask } : {}),
+        ...(current?.title !== undefined ? { currentTaskTitle: current.title } : {}),
+        ...(memberLocks.length > 0 ? { locks: memberLocks } : {}),
+        unread: this.unreadFor(state, m.id).length,
+        ...(m.usage
+          ? {
+              usage: {
+                baseline: m.usage.baseline,
+                lastObserved: m.usage.lastObserved,
+                tokensObserved: m.usage.tokensObserved,
+                ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+              },
+            }
+          : {}),
+      }
+    })
     return {
       teamID: state.id,
       status: state.status,
@@ -920,26 +1384,7 @@ export class HarmesRuntime {
       ...(state.reward !== undefined ? { reward: state.reward } : {}),
       goal: state.goal,
       ...(member ? { you: { id: member.id, name: member.name, role: member.role, sessionID: member.sessionID } } : {}),
-      members: state.members.map((m) => {
-        const currentTask = this.currentTaskOf(state, m.id)?.id
-        return {
-          id: m.id,
-          name: m.name,
-          role: m.role,
-          status: m.status,
-          ...(currentTask !== undefined ? { currentTask } : {}),
-          unread: this.unreadFor(state, m.id).length,
-          ...(m.usage
-            ? {
-                usage: {
-                  baseline: m.usage.baseline,
-                  lastObserved: m.usage.lastObserved,
-                  tokensObserved: m.usage.tokensObserved,
-                },
-              }
-            : {}),
-        }
-      }),
+      members,
       tasks: state.tasks.map((t) => ({
         id: t.id,
         title: t.title,
@@ -974,13 +1419,26 @@ export class HarmesRuntime {
       })),
       unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
       ...(options.read ? { read: options.read } : {}),
-      fileLocks: (state.fileLocks ?? []).map((lock) => ({
+      fileLocks: locks.map((lock) => ({
         path: lock.path,
         owner: lock.owner,
         ...(lock.taskID !== undefined ? { taskID: lock.taskID } : {}),
         ...(lock.note !== undefined ? { note: lock.note } : {}),
         acquiredAt: lock.acquiredAt,
       })),
+      overlaps,
+      world: {
+        intents: members.map((m) => ({
+          memberID: m.id,
+          name: m.name,
+          status: m.status,
+          ...(m.currentTask !== undefined ? { taskID: m.currentTask } : {}),
+          ...(m.currentTaskTitle !== undefined ? { taskTitle: m.currentTaskTitle } : {}),
+          locks: m.locks ?? [],
+          unread: m.unread,
+        })),
+        overlaps,
+      },
     }
   }
 
@@ -1045,6 +1503,7 @@ export class HarmesRuntime {
     error: string | undefined,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     kind: "sample" | "event" = "sample",
+    breakdown?: TokenBreakdown,
   ): UsageSample {
     const now = this.host.now()
     const usage: MemberUsage =
@@ -1077,6 +1536,13 @@ export class HarmesRuntime {
     if (usage.baseline === null || usage.lastObserved === null) {
       usage.baseline = current
       usage.lastObserved = current
+      if (breakdown) {
+        usage.breakdown = {
+          baseline: { ...breakdown },
+          lastObserved: { ...breakdown },
+          observed: zeroBreakdown(),
+        }
+      }
       ev("usage.baseline_established", {
         memberID: member.id,
         data: { sessionID: member.sessionID, baseline: current, deferred: true },
@@ -1091,6 +1557,7 @@ export class HarmesRuntime {
         delta: 0,
         memberTokens: usage.tokensObserved,
         first: true,
+        ...(usage.breakdown ? { breakdown: { ...usage.breakdown.observed } } : {}),
       }
     }
     if (current > usage.lastObserved) {
@@ -1100,6 +1567,17 @@ export class HarmesRuntime {
       usage.tokensObserved += delta
       state.budget.tokensObserved += delta
       if (usage.rollbackAt !== undefined) delete usage.rollbackAt
+      let breakdownDelta: TokenBreakdown | undefined
+      if (breakdown) {
+        const grown = growBreakdown(usage.breakdown, breakdown, delta)
+        usage.breakdown = grown.state
+        if (breakdownSum(grown.delta) > 0) {
+          breakdownDelta = grown.delta
+          if (state.budget.usage) {
+            state.budget.usage.breakdown = addBreakdown(state.budget.usage.breakdown ?? zeroBreakdown(), grown.delta)
+          }
+        }
+      }
       return {
         memberID: member.id,
         sessionID: member.sessionID,
@@ -1109,6 +1587,8 @@ export class HarmesRuntime {
         previous,
         delta,
         memberTokens: usage.tokensObserved,
+        ...(breakdownDelta ? { breakdownDelta } : {}),
+        ...(usage.breakdown ? { breakdown: { ...usage.breakdown.observed } } : {}),
       }
     }
     if (current < usage.lastObserved) {
@@ -1161,12 +1641,34 @@ export class HarmesRuntime {
     }
   }
 
+  /** Reads one session's cumulative total and (when the host reports it) its token split. */
+  private async readMemberUsage(
+    sessionID: string,
+  ): Promise<{ current?: number; breakdown?: TokenBreakdown; error?: string }> {
+    try {
+      if (this.host.usageDetail) {
+        const detail = await this.host.usageDetail(sessionID)
+        if (detail && typeof detail.total === "number" && Number.isFinite(detail.total)) {
+          const split = detail.breakdown ? cleanBreakdown(detail.breakdown) : undefined
+          return { current: detail.total, ...(split ? { breakdown: split } : {}) }
+        }
+      }
+      if (this.host.usage) {
+        const current = await this.host.usage(sessionID)
+        if (typeof current === "number" && Number.isFinite(current)) return { current }
+      }
+      return { error: "host returned no usage for this session" }
+    } catch (cause) {
+      return { error: cause instanceof Error ? cause.message : String(cause) }
+    }
+  }
+
   private async syncObservedUsage(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     source: "observe" | "mutation" | "host-event" | "resume" = "observe",
   ): Promise<void> {
-    if (!this.host.usage) return
+    if (!this.host.usage && !this.host.usageDetail) return
     // budget_exhausted / cancelled are frozen: the breaker snapshot is final evidence, not a live counter.
     if (this.ledgerFrozen(state)) return
     const ledger = this.usageLedger(state, ev)
@@ -1174,18 +1676,16 @@ export class HarmesRuntime {
     let totalDelta = 0
     let noteworthy = false
     for (const member of state.members) {
-      let current: number | undefined
-      let error: string | undefined
-      try {
-        current = await this.host.usage(member.sessionID)
-        if (typeof current !== "number" || !Number.isFinite(current)) {
-          current = undefined
-          error = "host returned no usage for this session"
-        }
-      } catch (cause) {
-        error = cause instanceof Error ? cause.message : String(cause)
-      }
-      const sample = this.applyUsageReading(state, member, current, error, ev)
+      const reading = await this.readMemberUsage(member.sessionID)
+      const sample = this.applyUsageReading(
+        state,
+        member,
+        reading.current,
+        reading.error,
+        ev,
+        "sample",
+        reading.breakdown,
+      )
       if (sample.delta > 0) totalDelta += sample.delta
       if (sample.delta > 0 || sample.rollback || sample.first || !sample.ok) noteworthy = true
       samples.push(sample)
@@ -1227,9 +1727,10 @@ export class HarmesRuntime {
    * `session.step.ended` / `session.usage.recorded` with the session's cumulative tokens).
    * Best effort: the event stream is volatile, so observe/mutation syncs remain the source of truth.
    */
-  async noteUsage(sessionID: string, total: number): Promise<void> {
-    if (!this.host.usage) return
+  async noteUsage(sessionID: string, total: number, breakdown?: TokenBreakdown): Promise<void> {
+    if (!this.host.usage && !this.host.usageDetail) return
     if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return
+    const split = breakdown ? cleanBreakdown(breakdown) : undefined
     const teams = await this.store.list()
     for (const state of teams) {
       const member = state.members.find((m) => m.sessionID === sessionID)
@@ -1241,7 +1742,7 @@ export class HarmesRuntime {
         this.usageLedger(current, ev)
         const target = current.members.find((m) => m.id === member.id)
         if (!target) return
-        const sample = this.applyUsageReading(current, target, total, undefined, ev, "event")
+        const sample = this.applyUsageReading(current, target, total, undefined, ev, "event", split)
         if (sample.delta > 0 || sample.first || !sample.ok) {
           ev("usage.sampled", {
             data: {
@@ -1319,6 +1820,40 @@ export class HarmesRuntime {
       }
       state.tasks.push(task)
       ev("task.created", { memberID, taskID: id, data: { title, deps } })
+      // Advisory overlap check (shared-world signal): flag similar active tasks, never merge,
+      // cancel or reassign anything. Each task pair is warned about once.
+      const suspected = findOverlappingTasks(state).filter((pair) => pair.a === task.id || pair.b === task.id)
+      if (suspected.length > 0) {
+        const warned = new Set(state.overlapWarned ?? [])
+        const fresh = suspected.filter((pair) => !warned.has(`${pair.a}|${pair.b}`))
+        if (fresh.length > 0) {
+          state.overlapWarned = [...warned, ...fresh.map((pair) => `${pair.a}|${pair.b}`)]
+          ev("task.overlap_suspected", {
+            memberID,
+            taskID: task.id,
+            data: {
+              advisory: true,
+              note: "heuristic title/path similarity; nothing was merged, cancelled or reassigned",
+              overlaps: fresh,
+            },
+          })
+          const lines = fresh.map((pair) => {
+            const otherID = pair.a === task.id ? pair.b : pair.a
+            const other = state.tasks.find((t) => t.id === otherID)
+            const owner = other?.owner ? ` owner ${other.owner}` : " unclaimed"
+            return `${otherID} "${other?.title ?? ""}" (${other?.status ?? "open"},${owner}) — ${pair.reasons.join("; ")}`
+          })
+          await this.notice(
+            state,
+            ev,
+            `[Harmes · team ${state.id} · possible overlap]\n` +
+              `Task ${task.id} "${task.title}" looks similar to: ${lines.join(" | ")}.\n` +
+              `This is an advisory heuristic, not a decision: nothing was merged, cancelled or reassigned. ` +
+              `Check team_observe / the file locks and coordinate before duplicating work.`,
+            { taskID: task.id, dedupeKey: `overlap:${task.id}` },
+          )
+        }
+      }
       // A new task is pushed to the other members as a runtime notice (not charged to the
       // message budget): in run-2 members observed once before tasks existed and never saw them.
       await this.announceTask(state, ev, task)
@@ -1492,7 +2027,7 @@ export class HarmesRuntime {
     await this.notice(state, ev, "All tasks are verified. The team has completed the shared goal. Team reward: 1.0 (shared equally by every member).", {
       immediate: true,
     })
-    await this.deliverResult(state, ev)
+    this.requestResultDelivery(state)
   }
 
   // ------------------------------------------------------------------ communication
@@ -1652,11 +2187,14 @@ export class HarmesRuntime {
           baseline: m.usage?.baseline ?? null,
           lastObserved: m.usage?.lastObserved ?? null,
           tokensObserved: m.usage?.tokensObserved ?? 0,
+          ...(m.usage?.breakdown && breakdownSum(m.usage.breakdown.observed) > 0
+            ? { breakdown: { ...m.usage.breakdown.observed } }
+            : {}),
         })),
       },
     })
     await this.interruptAll(state, ev, "budget_exhausted")
-    await this.deliverResult(state, ev)
+    this.requestResultDelivery(state)
     throw new TeamError("budget_exhausted", `team budget exhausted: ${reason}`)
   }
 
@@ -1921,7 +2459,7 @@ export class HarmesRuntime {
   async cancel(teamID: string, reason?: string, actor?: string): Promise<TeamState> {
     return this.tx(teamID, async (state, ev) => {
       if (state.status === "cancelled") {
-        await this.deliverResult(state, ev)
+        this.requestResultDelivery(state)
         return state
       }
       if (state.status === "completed") {
@@ -1933,7 +2471,7 @@ export class HarmesRuntime {
       ev("team.cancelled", { data: { reason: state.reason, actor: actor ?? "user" } })
       await this.interruptAll(state, ev, "cancelled")
       this.clearAllLocks(state, ev, "cancelled")
-      await this.deliverResult(state, ev)
+      this.requestResultDelivery(state)
       return state
     })
   }
@@ -2320,6 +2858,178 @@ export class HarmesRuntime {
     }))
   }
 
+  // ------------------------------------------------------------------ read-only panel surface (v0.4.1)
+
+  /**
+   * Who is asking, according to the host-provided session id. OpenCode's RPC handler context
+   * (v2.7.0 `RpcCallContext`) carries no authenticated caller identity, so the panel passes the
+   * session id the host gave it (`props.sessionId`) and the server scopes strictly by ownership:
+   * a team is visible only to its manager session or to one of its member sessions. Never by
+   * team id alone, never by a client-side filter, and never by an `actor` label.
+   */
+  private panelAccess(state: TeamState, sessionID: string): { role: "manager" | "member"; memberID?: string } | undefined {
+    if (state.manager?.sessionID === sessionID) return { role: "manager" }
+    const member = state.members.find((m) => m.sessionID === sessionID)
+    if (member) return { role: "member", memberID: member.id }
+    return undefined
+  }
+
+  private panelMessages(state: TeamState, limit = 50): PanelSnapshot["recentMessages"] {
+    return state.messages.slice(-limit).map((m) => ({
+      id: m.id,
+      seq: m.seq,
+      at: m.at,
+      from: m.from,
+      to: m.to,
+      performative: m.performative,
+      text: m.text,
+      refs: m.refs,
+      ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
+      readBy: (m.reads ?? []).map((read) => read.memberID),
+      ...(m.deliveries && m.deliveries.length > 0
+        ? {
+            deliveries: m.deliveries.map((delivery) => ({
+              memberID: delivery.memberID,
+              ok: delivery.ok,
+              ...(delivery.error !== undefined ? { error: delivery.error } : {}),
+            })),
+          }
+        : {}),
+    }))
+  }
+
+  /** Teams visible to this host session (as manager or as a member), with summary counts only. */
+  async panelScope(sessionID: string): Promise<PanelScopeResult> {
+    const teams = await this.store.list()
+    const rows: PanelTeamSummary[] = []
+    for (const state of teams) {
+      const access = this.panelAccess(state, sessionID)
+      if (!access) continue
+      const overlaps = findOverlappingTasks(state)
+      const split = state.budget.usage?.breakdown
+      const unread = access.memberID ? this.unreadFor(state, access.memberID).length : undefined
+      rows.push({
+        teamID: state.id,
+        objective: state.goal.objective,
+        status: state.status,
+        ...(state.reason !== undefined ? { reason: state.reason } : {}),
+        ...(state.reward !== undefined ? { reward: state.reward } : {}),
+        role: access.role,
+        ...(access.memberID ? { memberID: access.memberID } : {}),
+        createdAt: state.createdAt,
+        updatedAt: state.updatedAt,
+        eventSeq: state.eventSeq,
+        counts: {
+          members: state.members.length,
+          online: state.members.filter((m) => m.status !== "offline").length,
+          tasks: {
+            total: state.tasks.length,
+            open: state.tasks.filter((t) => t.status === "open").length,
+            claimed: state.tasks.filter((t) => t.status === "claimed").length,
+            done: state.tasks.filter((t) => t.status === "done").length,
+            verified: state.tasks.filter((t) => t.status === "verified").length,
+          },
+          overlaps: overlaps.length,
+          ...(unread !== undefined ? { unread } : {}),
+        },
+        budget: {
+          tokenBudget: state.budget.tokenBudget,
+          tokensObserved: state.budget.tokensObserved,
+          messagesSpent: state.budget.messagesSpent,
+          maxMessages: state.budget.maxMessages,
+          ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+        },
+        ...(state.manager
+          ? {
+              result: {
+                ...(state.manager.resultDeliveredAt !== undefined ? { deliveredAt: state.manager.resultDeliveredAt } : {}),
+                ...(state.manager.resultDeliveryError !== undefined ? { deliveryError: state.manager.resultDeliveryError } : {}),
+              },
+            }
+          : {}),
+      })
+    }
+    rows.sort((a, b) => {
+      if (a.role !== b.role) return a.role === "manager" ? -1 : 1
+      return b.createdAt - a.createdAt
+    })
+    return { sessionID, teams: rows }
+  }
+
+  /**
+   * One read-only snapshot. Pure read of the stored state: it does not sample sessions, does not
+   * wake anyone and never calls a model. Live changes arrive as `rpc.harmes.team.event` events;
+   * the panel buffers them while fetching this snapshot and reconciles by `eventSeq`.
+   */
+  async panelSnapshot(sessionID: string, teamID: string): Promise<PanelSnapshotResult> {
+    const state = await this.store.load(teamID)
+    if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+    if (!this.panelAccess(state, sessionID)) {
+      throw new TeamError(
+        "panel_forbidden",
+        `session ${sessionID} is neither the manager nor a member of team ${teamID}; the panel can only show teams that session owns or belongs to`,
+      )
+    }
+    const view = this.view(state)
+    const manager = state.manager
+    const snapshot: PanelSnapshot = {
+      teamID: state.id,
+      status: state.status,
+      ...(state.reason !== undefined ? { reason: state.reason } : {}),
+      ...(state.reward !== undefined ? { reward: state.reward } : {}),
+      goal: state.goal,
+      ...(manager ? { manager: this.managerInfo(manager) } : {}),
+      members: view.members,
+      tasks: view.tasks,
+      budget: view.budget,
+      fileLocks: view.fileLocks,
+      overlaps: view.overlaps,
+      world: view.world,
+      recentMessages: this.panelMessages(state),
+      // Harmes stores no independent acceptance records in v0.4.1: the list stays empty instead
+      // of being inferred from team status, reward or member-written "tests passed" messages.
+      independentAcceptance: [],
+      ...(manager
+        ? {
+            resultDelivery: {
+              ...(manager.resultDeliveredAt !== undefined ? { deliveredAt: manager.resultDeliveredAt } : {}),
+              ...(manager.resultDeliveryError !== undefined ? { error: manager.resultDeliveryError } : {}),
+              idempotencyKey: `harmes-result-${state.id}`,
+            },
+          }
+        : {}),
+      eventSeq: state.eventSeq,
+      createdAt: state.createdAt,
+      updatedAt: state.updatedAt,
+    }
+    return { sessionID, teamID: state.id, serverTime: this.host.now(), eventSeq: state.eventSeq, snapshot }
+  }
+
+  /** Events after `afterSeq` (ascending), scoped like `panelSnapshot`. Read-only, capped. */
+  async panelEvents(
+    sessionID: string,
+    teamID: string,
+    options: { afterSeq?: number; limit?: number } = {},
+  ): Promise<PanelEventsResult> {
+    const state = await this.store.load(teamID)
+    if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+    if (!this.panelAccess(state, sessionID)) {
+      throw new TeamError(
+        "panel_forbidden",
+        `session ${sessionID} is neither the manager nor a member of team ${teamID}; the panel can only show teams that session owns or belongs to`,
+      )
+    }
+    const after = Math.max(0, Math.floor(options.afterSeq ?? 0))
+    const limit = Math.min(5000, Math.max(1, Math.floor(options.limit ?? 2000)))
+    const matching = state.events.filter((event) => event.seq > after)
+    return {
+      teamID: state.id,
+      eventSeq: state.eventSeq,
+      events: matching.slice(0, limit),
+      truncated: matching.length > limit,
+    }
+  }
+
   /** Manager-oriented status view (same state as team_observe, plus manager/result metadata). */
   async managerStatus(teamID: string, sessionID: string): Promise<ManagerStatusView> {
     return this.tx(teamID, async (state, ev) => {
@@ -2394,13 +3104,17 @@ export class HarmesRuntime {
         ...(state.reward !== undefined ? { reward: state.reward } : {}),
         goal: state.goal,
         ...(state.manager ? { manager: this.managerInfo(state.manager) } : {}),
-        members: state.members.map((member) => ({
-          id: member.id,
-          name: member.name,
-          role: member.role,
-          status: member.status,
-          tokensObserved: member.usage?.tokensObserved ?? 0,
-        })),
+        members: state.members.map((member) => {
+          const split = member.usage?.breakdown?.observed
+          return {
+            id: member.id,
+            name: member.name,
+            role: member.role,
+            status: member.status,
+            tokensObserved: member.usage?.tokensObserved ?? 0,
+            ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+          }
+        }),
         tasks: state.tasks.map((task) => ({
           id: task.id,
           title: task.title,
@@ -2419,7 +3133,11 @@ export class HarmesRuntime {
           messagesSpent: state.budget.messagesSpent,
           maxMessages: state.budget.maxMessages,
           messageUnits: state.budget.messageUnits ?? 0,
+          ...(state.budget.usage?.breakdown && breakdownSum(state.budget.usage.breakdown) > 0
+            ? { breakdown: { ...state.budget.usage.breakdown } }
+            : {}),
         },
+        ...(view.overlaps.length > 0 ? { overlaps: view.overlaps } : {}),
         collaboration: {
           messages: state.messages.length,
           byPerformative,
@@ -2435,15 +3153,118 @@ export class HarmesRuntime {
     })
   }
 
-  /** Delivers the final result to the manager session once per team (best effort, recorded). */
-  private async deliverResult(
-    state: TeamState,
-    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
-  ): Promise<void> {
+  // ------------------------------------------------------------------ final result delivery (idempotent)
+
+  private async readDeliveryClaim(teamID: string): Promise<DeliveryClaim | undefined> {
+    if (this.store.loadDeliveryClaim) {
+      try {
+        return await this.store.loadDeliveryClaim(teamID)
+      } catch {
+        return undefined
+      }
+    }
+    const state = await this.store.load(teamID)
+    return state?.manager?.resultDeliveryClaim
+  }
+
+  private async writeDeliveryClaim(teamID: string, claim: DeliveryClaim): Promise<void> {
+    if (this.store.saveDeliveryClaim) {
+      await this.store.saveDeliveryClaim(teamID, claim)
+      return
+    }
+    const state = await this.store.load(teamID)
+    if (state?.manager) {
+      state.manager.resultDeliveryClaim = claim
+      await this.store.save(state)
+    }
+  }
+
+  private async clearDeliveryClaim(teamID: string, key: string): Promise<void> {
+    if (this.store.clearDeliveryClaim) {
+      await this.store.clearDeliveryClaim(teamID, key)
+      return
+    }
+    const state = await this.store.load(teamID)
+    if (state?.manager?.resultDeliveryClaim?.key === key) {
+      delete state.manager.resultDeliveryClaim
+      await this.store.save(state)
+    }
+  }
+
+  /** Marks the team for a post-commit final-result delivery (consumed by `tx`). */
+  private requestResultDelivery(state: TeamState): void {
+    resultDeliveryRequests.add(state)
+  }
+
+  /**
+   * Delivers the final result to the manager session once per team.
+   *
+   * Runs after the terminal transaction committed, still under the team mutex. Duplicate-delivery
+   * guard, in three layers:
+   *  1. `manager.resultDeliveredAt` — persisted on the team state; any later call is a no-op.
+   *  2. A persisted claim beside the team state (`DeliveryClaim`): an instance that finds a live
+   *     foreign claim backs off; concurrent claimants settle over `resultDeliverySettleMs` and
+   *     re-read twice, so only the last writer (whose claim survives) delivers. This covers
+   *     several plugin instances / workers in one host, where the in-process mutex does not reach.
+   *  3. A deterministic host idempotency id passed to the host inbox (`msg_` + alphanumeric form of
+   *     `harmes-result-<teamID>`; the real host requires the `msg_` prefix), so even a replayed or
+   *     racing synthetic call resolves to the same inbox item.
+   */
+  private async deliverResultAfterCommit(teamID: string): Promise<void> {
+    const initial = await this.store.load(teamID)
+    if (!initial?.manager || initial.manager.resultDeliveredAt !== undefined) return
+    const now = this.host.now()
+    let existing: DeliveryClaim | undefined
+    try {
+      existing = await this.readDeliveryClaim(teamID)
+    } catch {
+      existing = undefined
+    }
+    if (existing && existing.owner !== this.instanceID && now - existing.at < this.options.resultDeliveryLeaseMs) return
+    const claim: DeliveryClaim = { owner: this.instanceID, at: now, key: this.host.newID("dlv") }
+    try {
+      await this.writeDeliveryClaim(teamID, claim)
+    } catch {
+      // claim slot unavailable: fall through, the host idempotency id still prevents duplicates
+    }
+    const settle = this.options.resultDeliverySettleMs
+    const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, settle))
+    if (settle > 0) await sleep()
+    let current: DeliveryClaim | undefined
+    try {
+      current = await this.readDeliveryClaim(teamID)
+    } catch {
+      current = undefined
+    }
+    if (!current || current.key !== claim.key) return
+    // Second confirm: an instance that wrote its claim while we settled has replaced ours.
+    if (settle > 0) await sleep()
+    try {
+      current = await this.readDeliveryClaim(teamID)
+    } catch {
+      current = undefined
+    }
+    if (!current || current.key !== claim.key) return
+
+    const state = await this.store.load(teamID)
+    if (!state?.manager) return
     const manager = state.manager
-    if (!manager || manager.resultDeliveredAt !== undefined) return
+    if (manager.resultDeliveredAt !== undefined) return
+    const idempotencyKey = `harmes-result-${state.id}`
+    // The real host validates synthetic message ids as `msg_*` (SchemaError otherwise), so the
+    // deterministic key is sent in an alphanumeric `msg_` form; the readable key stays in metadata.
+    const hostMessageID = `msg_${idempotencyKey.replace(/[^A-Za-z0-9]/g, "")}`
+    const deliveryKey = `${state.id}:result:${state.status}`
+    const outbox: TeamEvent[] = []
+    const ev = (type: string, fields: Partial<TeamEvent> = {}): TeamEvent => {
+      const event: TeamEvent = { teamID: state.id, seq: ++state.eventSeq, at: this.host.now(), type, ...fields }
+      state.events.push(event)
+      outbox.push(event)
+      return event
+    }
     try {
       await this.host.deliver({
+        id: hostMessageID,
         sessionID: manager.sessionID,
         text: formatTeamResult(state),
         description: `Harmes team ${state.id}: final result`,
@@ -2452,6 +3273,7 @@ export class HarmesRuntime {
             teamID: state.id,
             kind: "result",
             status: state.status,
+            deliveryKey,
             ...(state.reward !== undefined ? { reward: state.reward } : {}),
           },
         },
@@ -2459,14 +3281,35 @@ export class HarmesRuntime {
       })
       manager.resultDeliveredAt = this.host.now()
       delete manager.resultDeliveryError
+      delete manager.resultDeliveryClaim
+      try {
+        await this.clearDeliveryClaim(state.id, claim.key)
+      } catch {
+        // the claim expires by lease; the delivered flag is authoritative
+      }
       ev("team.result_delivered", {
-        data: { sessionID: manager.sessionID, status: state.status, reward: state.reward ?? null },
+        data: {
+          sessionID: manager.sessionID,
+          status: state.status,
+          reward: state.reward ?? null,
+          deliveryKey,
+          idempotencyKey,
+        },
       })
     } catch (error) {
       manager.resultDeliveryError = String(error)
+      delete manager.resultDeliveryClaim
+      try {
+        await this.clearDeliveryClaim(state.id, claim.key)
+      } catch {
+        // claim expiry covers a failed clear
+      }
       ev("team.result_delivery_failed", {
         data: { sessionID: manager.sessionID, status: state.status, error: manager.resultDeliveryError },
       })
     }
+    state.updatedAt = this.host.now()
+    await this.store.save(state)
+    for (const event of outbox) this.host.emit?.(event)
   }
 }

@@ -1,24 +1,24 @@
 {
-  "teamID": "team_si18dr2k",
+  "teamID": "team_jkitleyi",
   "sessions": [
     {
       "id": "A",
-      "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax"
+      "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq"
     },
     {
       "id": "B",
-      "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5"
+      "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF"
     },
     {
       "id": "C",
-      "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27"
+      "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ"
     }
   ],
   "checks": [
     {
       "name": "real host loaded the harmes.team plugin as active",
       "ok": true,
-      "detail": "{\"id\":\"harmes.team\",\"source\":{\"type\":\"local\",\"path\":\"E:\\\\hermes\\\\plugin\"},\"features\":{\"server\":true},\"state\":{\"status\":\"active\"}}"
+      "detail": "{\"id\":\"harmes.team\",\"source\":{\"type\":\"local\",\"path\":\"E:\\\\hermes\\\\plugin\"},\"features\":{\"server\":true,\"gui\":true},\"state\":{\"status\":\"active\"}}"
     },
     {
       "name": "Harmes and team-collaboration skills are discovered as available skills",
@@ -28,7 +28,7 @@
     {
       "name": "global (config skills/) and project (.opencode/skills/) discovery paths both work",
       "ok": true,
-      "detail": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md | C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+      "detail": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\config\\skills\\harmes\\SKILL.md | C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
     },
     {
       "name": "tool team_create_task executed twice",
@@ -48,12 +48,12 @@
     {
       "name": "B received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_si18dr2k · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting"
+      "detail": "[Harmes · team team_jkitleyi · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting"
     },
     {
       "name": "C received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_si18dr2k · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting"
+      "detail": "[Harmes · team team_jkitleyi · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting"
     },
     {
       "name": "A (creator) did not receive its own task notice",
@@ -93,17 +93,17 @@
     {
       "name": "team_observe markRead records a read receipt for m1 by A",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798558517994}]"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798562304145}]"
     },
     {
       "name": "message.read event records member, message and via=observe",
       "ok": true,
-      "detail": "[{\"teamID\":\"team_si18dr2k\",\"seq\":59,\"at\":1798558517994,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
+      "detail": "[{\"teamID\":\"team_jkitleyi\",\"seq\":59,\"at\":1798562304145,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
     },
     {
       "name": "markRead is idempotent and read receipts are not charged to the message budget",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798558517994}] events=1 messagesSpent=1"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798562304145}] events=1 messagesSpent=1"
     },
     {
       "name": "tool team_complete executed by B",
@@ -153,7 +153,7 @@
     {
       "name": "event sequence records the message read receipt",
       "ok": true,
-      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798558517994}]}]"
+      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798562304145}]}]"
     },
     {
       "name": "every member's activity is recorded as member.busy and member.idle events",
@@ -173,7 +173,7 @@
     {
       "name": "post-completion tool call rejected with team_not_running",
       "ok": true,
-      "detail": "ERROR [team_not_running]: team team_si18dr2k is completed (all tasks verified)"
+      "detail": "ERROR [team_not_running]: team team_jkitleyi is completed (all tasks verified)"
     },
     {
       "name": "rejected call did not change team state",

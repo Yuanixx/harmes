@@ -43,6 +43,26 @@ export interface TeamGoal {
  *   - lastObserved  high-water mark of the session total seen so far
  *   - tokensObserved sum of positive deltas above the baseline
  */
+/**
+ * Token usage split reported by the host (`Session.Info.tokens`), as session-lifetime cumulative
+ * counts. `cacheRead` is included in `tokensObserved` (ADR-0006); the split is diagnostic only.
+ */
+export interface TokenBreakdown {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+/** Per-member cumulative split deltas, maintained with the same high-water-mark rule as totals. */
+export interface MemberUsageBreakdown {
+  baseline?: TokenBreakdown
+  lastObserved?: TokenBreakdown
+  /** Team-attributable split counted for this member (sum of positive component deltas). */
+  observed: TokenBreakdown
+}
+
 export interface MemberUsage {
   /** Session-lifetime cumulative tokens when the baseline was taken; null until first readable. */
   baseline: number | null
@@ -50,6 +70,8 @@ export interface MemberUsage {
   lastObserved: number | null
   /** Team-attributable tokens counted for this member: sum of positive deltas since baseline. */
   tokensObserved: number
+  /** Optional diagnostic split of the observed tokens (input / output / reasoning / cache read/write). */
+  breakdown?: MemberUsageBreakdown
   /** Successful usage readings applied to this ledger. */
   samples?: number
   lastSampledAt?: number
@@ -128,6 +150,8 @@ export interface TeamUsageLedger {
   syncedAt?: number
   /** Number of sync passes (observe / mutation / host event). */
   syncs?: number
+  /** Team-wide observed split (sum of member breakdowns), present when the host reports a split. */
+  breakdown?: TokenBreakdown
 }
 
 export interface TeamBudget {
@@ -167,6 +191,11 @@ export interface TeamManager {
   /** Set once the terminal result notice has been delivered to the manager session. */
   resultDeliveredAt?: number
   resultDeliveryError?: string
+  /**
+   * Short-lived claim written to the KV before the synthetic result is delivered, so a second
+   * plugin instance (hot reload, another server process) does not send a duplicate notice.
+   */
+  resultDeliveryClaim?: { owner: string; at: number; key: string }
 }
 
 /** A cooperative file lock: protects a path from concurrent edits by two members. */
@@ -211,6 +240,8 @@ export interface TeamState {
   members: TeamMember[]
   /** Cooperative file locks held by members (v0.4). */
   fileLocks?: FileLock[]
+  /** Overlap pairs already announced (`minID|maxID`), so each pair warns once (v0.4.1). */
+  overlapWarned?: string[]
   tasks: TeamTask[]
   messages: TeamMessage[]
   events: TeamEvent[]

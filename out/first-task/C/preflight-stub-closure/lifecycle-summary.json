@@ -1,13 +1,13 @@
 {
-  "teamID": "team_mlyuwwtb",
+  "teamID": "team_auuhdge6",
   "sessions": [
     {
       "id": "A",
-      "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf"
+      "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP"
     },
     {
       "id": "B",
-      "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli"
+      "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE"
     }
   ],
   "events": [
@@ -45,7 +45,7 @@
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "status": "working",
         "reason": "execution_started"
       }
@@ -55,7 +55,7 @@
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
         "status": "working",
         "reason": "execution_started"
       }
@@ -72,19 +72,56 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+            "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
             "ok": true,
             "observed": 130,
             "baseline": 0,
             "previous": 0,
             "delta": 130,
-            "memberTokens": 130
+            "memberTokens": 130,
+            "breakdownDelta": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "breakdown": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
           }
         ]
       }
     },
     {
       "seq": 7,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
+        "status": "available",
+        "reason": "execution_finished",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "seq": 8,
+      "type": "member.idle_wake",
+      "memberID": "A",
+      "data": {
+        "openTasks": [
+          "t1"
+        ],
+        "unread": [],
+        "signature": "open:t1|unread:"
+      }
+    },
+    {
+      "seq": 9,
       "type": "usage.sampled",
       "memberID": null,
       "data": {
@@ -95,38 +132,29 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+            "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
             "ok": true,
             "observed": 130,
             "baseline": 0,
             "previous": 0,
             "delta": 130,
-            "memberTokens": 130
+            "memberTokens": 130,
+            "breakdownDelta": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "breakdown": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
           }
         ]
-      }
-    },
-    {
-      "seq": 8,
-      "type": "member.idle",
-      "memberID": "A",
-      "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
-        "status": "available",
-        "reason": "execution_finished",
-        "outcome": "session.execution.succeeded"
-      }
-    },
-    {
-      "seq": 9,
-      "type": "member.idle_wake",
-      "memberID": "A",
-      "data": {
-        "openTasks": [
-          "t1"
-        ],
-        "unread": [],
-        "signature": "open:t1|unread:"
       }
     },
     {
@@ -141,13 +169,27 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+            "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
             "ok": true,
             "observed": 260,
             "baseline": 0,
             "previous": 130,
             "delta": 130,
-            "memberTokens": 260
+            "memberTokens": 260,
+            "breakdownDelta": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "breakdown": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
           }
         ]
       }
@@ -157,7 +199,7 @@
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
         "status": "available",
         "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
@@ -191,7 +233,7 @@
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "status": "working",
         "reason": "execution_started"
       }
@@ -208,13 +250,27 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+            "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
             "ok": true,
             "observed": 260,
             "baseline": 0,
             "previous": 130,
             "delta": 130,
-            "memberTokens": 260
+            "memberTokens": 260,
+            "breakdownDelta": {
+              "input": 120,
+              "output": 10,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "breakdown": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
           }
         ]
       }
@@ -224,7 +280,7 @@
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "status": "available",
         "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
@@ -244,7 +300,7 @@
       "type": "member.interrupted",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "why": "paused"
       }
     },
@@ -253,7 +309,7 @@
       "type": "member.interrupted",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
         "why": "paused"
       }
     },
@@ -270,7 +326,7 @@
       "type": "member.resumed",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf"
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP"
       }
     },
     {
@@ -278,7 +334,7 @@
       "type": "member.resumed",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli"
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE"
       }
     },
     {
@@ -306,7 +362,7 @@
       "type": "member.offline",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "status": "offline",
         "reason": "cancelled"
       }
@@ -316,7 +372,7 @@
       "type": "member.offline",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
         "status": "offline",
         "reason": "cancelled"
       }

@@ -1,7 +1,7 @@
 {
   "closure": {
     "schemaVersion": 1,
-    "id": "team_si18dr2k",
+    "id": "team_jkitleyi",
     "goal": {
       "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
       "acceptance": [
@@ -17,57 +17,126 @@
       {
         "id": "A",
         "name": "Ada",
-        "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+        "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558516324,
+        "joinedAt": 1798562302509,
         "usage": {
           "baseline": 0,
           "lastObserved": 2600,
           "tokensObserved": 2600,
           "samples": 32,
-          "lastSampledAt": 1798558519177
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 2400,
+              "output": 200,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 2400,
+              "output": 200,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562305111
         },
         "lastIdleWake": {
-          "at": 1798558518406,
+          "at": 1798562304584,
           "signature": "open:t2|unread:"
         }
       },
       {
         "id": "B",
         "name": "Bo",
-        "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+        "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558516324,
+        "joinedAt": 1798562302509,
         "usage": {
           "baseline": 0,
           "lastObserved": 1690,
           "tokensObserved": 1690,
           "samples": 25,
-          "lastSampledAt": 1798558519050
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 1560,
+              "output": 130,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 1560,
+              "output": 130,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562305014
         },
         "lastIdleWake": {
-          "at": 1798558518230,
+          "at": 1798562304411,
           "signature": "open:t2|unread:"
         }
       },
       {
         "id": "C",
         "name": "Cy",
-        "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+        "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558516324,
+        "joinedAt": 1798562302509,
         "usage": {
           "baseline": 0,
           "lastObserved": 1040,
           "tokensObserved": 1040,
           "samples": 20,
-          "lastSampledAt": 1798558519048
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 960,
+              "output": 80,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 960,
+              "output": 80,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562305011
         },
         "lastIdleWake": {
-          "at": 1798558517053,
+          "at": 1798562303214,
           "signature": "open:t1|unread:"
         }
       }
@@ -79,8 +148,8 @@
         "status": "verified",
         "createdBy": "A",
         "deps": [],
-        "createdAt": 1798558516821,
-        "updatedAt": 1798558518343,
+        "createdAt": 1798562302996,
+        "updatedAt": 1798562304510,
         "owner": "B",
         "summary": "t1 produced the answer",
         "evidence": "answer.txt written by the team",
@@ -95,8 +164,8 @@
         "deps": [
           "t1"
         ],
-        "createdAt": 1798558517070,
-        "updatedAt": 1798558518831,
+        "createdAt": 1798562303252,
+        "updatedAt": 1798562304844,
         "owner": "C",
         "summary": "t2 review passed",
         "evidence": "checked answer.txt against acceptance",
@@ -108,7 +177,7 @@
       {
         "id": "m1",
         "seq": 1,
-        "at": 1798558517667,
+        "at": 1798562303807,
         "from": "B",
         "to": [
           "A"
@@ -126,16 +195,16 @@
         "reads": [
           {
             "memberID": "A",
-            "at": 1798558517994
+            "at": 1798562304145
           }
         ]
       }
     ],
     "events": [
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 1,
-        "at": 1798558516324,
+        "at": 1798562302509,
         "type": "team.created",
         "data": {
           "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
@@ -147,54 +216,54 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 2,
-        "at": 1798558516347,
+        "at": 1798562302527,
         "type": "team.bootstrapped",
         "data": {
           "members": 3
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 3,
-        "at": 1798558516379,
+        "at": 1798562302555,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 4,
-        "at": 1798558516398,
+        "at": 1798562302573,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 5,
-        "at": 1798558516418,
+        "at": 1798562302588,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 6,
-        "at": 1798558516514,
+        "at": 1798562302684,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -204,21 +273,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 7,
-        "at": 1798558516545,
+        "at": 1798562302710,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -228,21 +311,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 8,
-        "at": 1798558516547,
+        "at": 1798562302711,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -252,72 +349,86 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 9,
-        "at": 1798558516548,
+        "at": 1798562302713,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 10,
-        "at": 1798558516549,
+        "at": 1798562302714,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 11,
-        "at": 1798558516550,
+        "at": 1798562302715,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 12,
-        "at": 1798558516785,
+        "at": 1798562302963,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 13,
-        "at": 1798558516821,
+        "at": 1798562302996,
         "type": "task.created",
         "memberID": "A",
         "taskID": "t1",
@@ -327,9 +438,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 14,
-        "at": 1798558516846,
+        "at": 1798562303019,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -339,21 +450,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 15,
-        "at": 1798558516879,
+        "at": 1798562303050,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -363,34 +488,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 16,
-        "at": 1798558516881,
+        "at": 1798562303052,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 17,
-        "at": 1798558516881,
+        "at": 1798562303052,
         "type": "member.idle_wake",
         "memberID": "A",
         "data": {
@@ -402,45 +541,45 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 18,
-        "at": 1798558516908,
+        "at": 1798562303075,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 19,
-        "at": 1798558516931,
+        "at": 1798562303096,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 20,
-        "at": 1798558516963,
+        "at": 1798562303124,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 21,
-        "at": 1798558517000,
+        "at": 1798562303158,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -450,21 +589,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 22,
-        "at": 1798558517048,
+        "at": 1798562303209,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -474,21 +627,35 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 23,
-        "at": 1798558517050,
+        "at": 1798562303211,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -498,34 +665,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 520,
               "baseline": 0,
               "previous": 390,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 24,
-        "at": 1798558517051,
+        "at": 1798562303212,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 25,
-        "at": 1798558517051,
+        "at": 1798562303212,
         "type": "member.idle_wake",
         "memberID": "B",
         "data": {
@@ -537,9 +718,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 26,
-        "at": 1798558517051,
+        "at": 1798562303212,
         "type": "notice.rate_limited",
         "memberID": "B",
         "data": {
@@ -550,22 +731,22 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 27,
-        "at": 1798558517053,
+        "at": 1798562303214,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 28,
-        "at": 1798558517053,
+        "at": 1798562303214,
         "type": "member.idle_wake",
         "memberID": "C",
         "data": {
@@ -577,9 +758,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 29,
-        "at": 1798558517053,
+        "at": 1798562303214,
         "type": "notice.rate_limited",
         "memberID": "C",
         "data": {
@@ -590,9 +771,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 30,
-        "at": 1798558517070,
+        "at": 1798562303252,
         "type": "task.created",
         "memberID": "A",
         "taskID": "t2",
@@ -604,9 +785,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 31,
-        "at": 1798558517097,
+        "at": 1798562303276,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -616,21 +797,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 650,
               "baseline": 0,
               "previous": 520,
               "delta": 130,
-              "memberTokens": 650
+              "memberTokens": 650,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 600,
+                "output": 50,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 32,
-        "at": 1798558517117,
+        "at": 1798562303295,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -640,34 +835,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 780,
               "baseline": 0,
               "previous": 650,
               "delta": 130,
-              "memberTokens": 780
+              "memberTokens": 780,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 720,
+                "output": 60,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 33,
-        "at": 1798558517123,
+        "at": 1798562303300,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 34,
-        "at": 1798558517368,
+        "at": 1798562303542,
         "type": "notice.coalesced",
         "memberID": "B",
         "data": {
@@ -677,27 +886,27 @@
           ],
           "reason": "timer",
           "texts": [
-            "[Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting: open tasks ready to claim: t1.\nCall te",
-            "[Harmes · team team_si18dr2k · new task t2]\nAda (A) created task t2: closure t2: review answer (deps: t1).\nCall team_obs"
+            "[Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting: open tasks ready to claim: t1.\nCall te",
+            "[Harmes · team team_jkitleyi · new task t2]\nAda (A) created task t2: closure t2: review answer (deps: t1).\nCall team_obs"
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 35,
-        "at": 1798558517392,
+        "at": 1798562303562,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 36,
-        "at": 1798558517398,
+        "at": 1798562303566,
         "type": "notice.coalesced",
         "memberID": "C",
         "data": {
@@ -707,27 +916,27 @@
           ],
           "reason": "timer",
           "texts": [
-            "[Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting: open tasks ready to claim: t1.\nCall te",
-            "[Harmes · team team_si18dr2k · new task t2]\nAda (A) created task t2: closure t2: review answer (deps: t1).\nCall team_obs"
+            "[Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting: open tasks ready to claim: t1.\nCall te",
+            "[Harmes · team team_jkitleyi · new task t2]\nAda (A) created task t2: closure t2: review answer (deps: t1).\nCall team_obs"
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 37,
-        "at": 1798558517426,
+        "at": 1798562303585,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 38,
-        "at": 1798558517462,
+        "at": 1798562303615,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -737,21 +946,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 39,
-        "at": 1798558517477,
+        "at": 1798562303627,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -761,59 +984,73 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 40,
-        "at": 1798558517478,
+        "at": 1798562303629,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 41,
-        "at": 1798558517479,
+        "at": 1798562303630,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 42,
-        "at": 1798558517540,
+        "at": 1798562303687,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 43,
-        "at": 1798558517558,
+        "at": 1798562303711,
         "type": "task.claimed",
         "memberID": "B",
         "taskID": "t1",
@@ -822,9 +1059,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 44,
-        "at": 1798558517577,
+        "at": 1798562303729,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -834,21 +1071,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 520,
               "baseline": 0,
               "previous": 390,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 45,
-        "at": 1798558517609,
+        "at": 1798562303750,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -858,21 +1109,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 650,
               "baseline": 0,
               "previous": 520,
               "delta": 130,
-              "memberTokens": 650
+              "memberTokens": 650,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 600,
+                "output": 50,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 46,
-        "at": 1798558517667,
+        "at": 1798562303807,
         "type": "message",
         "memberID": "B",
         "messageID": "m1",
@@ -886,9 +1151,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 47,
-        "at": 1798558517690,
+        "at": 1798562303833,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -898,33 +1163,47 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 780,
               "baseline": 0,
               "previous": 650,
               "delta": 130,
-              "memberTokens": 780
+              "memberTokens": 780,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 720,
+                "output": 60,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 48,
-        "at": 1798558517726,
+        "at": 1798562303854,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 49,
-        "at": 1798558517774,
+        "at": 1798562303902,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -934,21 +1213,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 910,
               "baseline": 0,
               "previous": 780,
               "delta": 130,
-              "memberTokens": 910
+              "memberTokens": 910,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 840,
+                "output": 70,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 50,
-        "at": 1798558517789,
+        "at": 1798562303915,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -958,34 +1251,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 910,
               "baseline": 0,
               "previous": 780,
               "delta": 130,
-              "memberTokens": 910
+              "memberTokens": 910,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 840,
+                "output": 70,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 51,
-        "at": 1798558517792,
+        "at": 1798562303918,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 52,
-        "at": 1798558517792,
+        "at": 1798562303918,
         "type": "member.idle_wake",
         "memberID": "A",
         "data": {
@@ -997,21 +1304,21 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 53,
-        "at": 1798558517836,
+        "at": 1798562303963,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 54,
-        "at": 1798558517884,
+        "at": 1798562304026,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1021,21 +1328,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1040,
               "baseline": 0,
               "previous": 910,
               "delta": 130,
-              "memberTokens": 1040
+              "memberTokens": 1040,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 960,
+                "output": 80,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 55,
-        "at": 1798558517916,
+        "at": 1798562304059,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1045,21 +1366,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1170,
               "baseline": 0,
               "previous": 1040,
               "delta": 130,
-              "memberTokens": 1170
+              "memberTokens": 1170,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1080,
+                "output": 90,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 56,
-        "at": 1798558517937,
+        "at": 1798562304085,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1069,46 +1404,60 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1300,
               "baseline": 0,
               "previous": 1170,
               "delta": 130,
-              "memberTokens": 1300
+              "memberTokens": 1300,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1200,
+                "output": 100,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 57,
-        "at": 1798558517939,
+        "at": 1798562304087,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 58,
-        "at": 1798558517979,
+        "at": 1798562304128,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 59,
-        "at": 1798558517994,
+        "at": 1798562304145,
         "type": "message.read",
         "memberID": "A",
         "messageID": "m1",
@@ -1119,9 +1468,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 60,
-        "at": 1798558518014,
+        "at": 1798562304166,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1131,21 +1480,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1430,
               "baseline": 0,
               "previous": 1300,
               "delta": 130,
-              "memberTokens": 1430
+              "memberTokens": 1430,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1320,
+                "output": 110,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 61,
-        "at": 1798558518034,
+        "at": 1798562304192,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1155,46 +1518,60 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1560,
               "baseline": 0,
               "previous": 1430,
               "delta": 130,
-              "memberTokens": 1560
+              "memberTokens": 1560,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1440,
+                "output": 120,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 62,
-        "at": 1798558518035,
+        "at": 1798562304195,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 63,
-        "at": 1798558518071,
+        "at": 1798562304238,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 64,
-        "at": 1798558518118,
+        "at": 1798562304276,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1204,21 +1581,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1690,
               "baseline": 0,
               "previous": 1560,
               "delta": 130,
-              "memberTokens": 1690
+              "memberTokens": 1690,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1560,
+                "output": 130,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 65,
-        "at": 1798558518137,
+        "at": 1798562304298,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1228,34 +1619,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1820,
               "baseline": 0,
               "previous": 1690,
               "delta": 130,
-              "memberTokens": 1820
+              "memberTokens": 1820,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1680,
+                "output": 140,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 66,
-        "at": 1798558518138,
+        "at": 1798562304300,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 67,
-        "at": 1798558518189,
+        "at": 1798562304355,
         "type": "task.completed",
         "memberID": "B",
         "taskID": "t1",
@@ -1264,22 +1669,22 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 68,
-        "at": 1798558518189,
+        "at": 1798562304355,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "available",
           "reason": "task_completed",
           "taskID": "t1"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 69,
-        "at": 1798558518207,
+        "at": 1798562304375,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1289,21 +1694,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1040,
               "baseline": 0,
               "previous": 910,
               "delta": 130,
-              "memberTokens": 1040
+              "memberTokens": 1040,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 960,
+                "output": 80,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 70,
-        "at": 1798558518228,
+        "at": 1798562304409,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1313,21 +1732,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1170,
               "baseline": 0,
               "previous": 1040,
               "delta": 130,
-              "memberTokens": 1170
+              "memberTokens": 1170,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1080,
+                "output": 90,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 71,
-        "at": 1798558518230,
+        "at": 1798562304411,
         "type": "member.idle_wake",
         "memberID": "B",
         "data": {
@@ -1339,33 +1772,33 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 72,
-        "at": 1798558518260,
+        "at": 1798562304443,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 73,
-        "at": 1798558518305,
+        "at": 1798562304465,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 74,
-        "at": 1798558518343,
+        "at": 1798562304511,
         "type": "task.verified",
         "memberID": "A",
         "taskID": "t1",
@@ -1375,9 +1808,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 75,
-        "at": 1798558518345,
+        "at": 1798562304513,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1387,34 +1820,48 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1300,
               "baseline": 0,
               "previous": 1170,
               "delta": 130,
-              "memberTokens": 1300
+              "memberTokens": 1300,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1200,
+                "output": 100,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 76,
-        "at": 1798558518367,
+        "at": 1798562304538,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 77,
-        "at": 1798558518369,
+        "at": 1798562304541,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1424,21 +1871,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 1950,
               "baseline": 0,
               "previous": 1820,
               "delta": 130,
-              "memberTokens": 1950
+              "memberTokens": 1950,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1800,
+                "output": 150,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 78,
-        "at": 1798558518404,
+        "at": 1798562304579,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1448,34 +1909,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 2080,
               "baseline": 0,
               "previous": 1950,
               "delta": 130,
-              "memberTokens": 2080
+              "memberTokens": 2080,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1920,
+                "output": 160,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 79,
-        "at": 1798558518406,
+        "at": 1798562304584,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 80,
-        "at": 1798558518406,
+        "at": 1798562304584,
         "type": "member.idle_wake",
         "memberID": "A",
         "data": {
@@ -1487,33 +1962,33 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 81,
-        "at": 1798558518448,
+        "at": 1798562304620,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 82,
-        "at": 1798558518495,
+        "at": 1798562304645,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 83,
-        "at": 1798558518552,
+        "at": 1798562304675,
         "type": "task.claimed",
         "memberID": "C",
         "taskID": "t2",
@@ -1522,9 +1997,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 84,
-        "at": 1798558518554,
+        "at": 1798562304676,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1534,34 +2009,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 2210,
               "baseline": 0,
               "previous": 2080,
               "delta": 130,
-              "memberTokens": 2210
+              "memberTokens": 2210,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 2040,
+                "output": 170,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 85,
-        "at": 1798558518587,
+        "at": 1798562304695,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 86,
-        "at": 1798558518590,
+        "at": 1798562304697,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1571,21 +2060,35 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 520,
               "baseline": 0,
               "previous": 390,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 87,
-        "at": 1798558518621,
+        "at": 1798562304717,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1595,21 +2098,35 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 650,
               "baseline": 0,
               "previous": 520,
               "delta": 130,
-              "memberTokens": 650
+              "memberTokens": 650,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 600,
+                "output": 50,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 88,
-        "at": 1798558518710,
+        "at": 1798562304761,
         "type": "task.completed",
         "memberID": "C",
         "taskID": "t2",
@@ -1618,22 +2135,22 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 89,
-        "at": 1798558518710,
+        "at": 1798562304761,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "available",
           "reason": "task_completed",
           "taskID": "t2"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 90,
-        "at": 1798558518742,
+        "at": 1798562304781,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1643,21 +2160,35 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 780,
               "baseline": 0,
               "previous": 650,
               "delta": 130,
-              "memberTokens": 780
+              "memberTokens": 780,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 720,
+                "output": 60,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 91,
-        "at": 1798558518774,
+        "at": 1798562304801,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1667,33 +2198,47 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 910,
               "baseline": 0,
               "previous": 780,
               "delta": 130,
-              "memberTokens": 910
+              "memberTokens": 910,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 840,
+                "output": 70,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 92,
-        "at": 1798558518812,
+        "at": 1798562304831,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 93,
-        "at": 1798558518831,
+        "at": 1798562304844,
         "type": "task.verified",
         "memberID": "B",
         "taskID": "t2",
@@ -1703,9 +2248,9 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 94,
-        "at": 1798558518831,
+        "at": 1798562304844,
         "type": "team.completed",
         "data": {
           "reward": 1,
@@ -1713,45 +2258,45 @@
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 95,
-        "at": 1798558518831,
+        "at": 1798562304844,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+          "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 96,
-        "at": 1798558518831,
+        "at": 1798562304844,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+          "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 97,
-        "at": 1798558518831,
+        "at": 1798562304844,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+          "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 98,
-        "at": 1798558518862,
+        "at": 1798562304871,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1761,21 +2306,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1430,
               "baseline": 0,
               "previous": 1300,
               "delta": 130,
-              "memberTokens": 1430
+              "memberTokens": 1430,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1320,
+                "output": 110,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 99,
-        "at": 1798558518957,
+        "at": 1798562304947,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1785,21 +2344,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1560,
               "baseline": 0,
               "previous": 1430,
               "delta": 130,
-              "memberTokens": 1560
+              "memberTokens": 1560,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1440,
+                "output": 120,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 100,
-        "at": 1798558519012,
+        "at": 1798562304977,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1809,21 +2382,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 2340,
               "baseline": 0,
               "previous": 2210,
               "delta": 130,
-              "memberTokens": 2340
+              "memberTokens": 2340,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 2160,
+                "output": 180,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 101,
-        "at": 1798558519048,
+        "at": 1798562305011,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1833,21 +2420,35 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8efba6ffeVZmi8PMOzoXm27",
+              "sessionID": "ses_d3d5535deffe6ZVvCD6pmaBUKQ",
               "ok": true,
               "observed": 1040,
               "baseline": 0,
               "previous": 910,
               "delta": 130,
-              "memberTokens": 1040
+              "memberTokens": 1040,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 960,
+                "output": 80,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 102,
-        "at": 1798558519050,
+        "at": 1798562305014,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1857,21 +2458,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8efbb1ffe7urWP6qpcYdts5",
+              "sessionID": "ses_d3d5535e6ffeMXPtyG2pOcRaqF",
               "ok": true,
               "observed": 1690,
               "baseline": 0,
               "previous": 1560,
               "delta": 130,
-              "memberTokens": 1690
+              "memberTokens": 1690,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1560,
+                "output": 130,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 103,
-        "at": 1798558519153,
+        "at": 1798562305089,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1881,21 +2496,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 2470,
               "baseline": 0,
               "previous": 2340,
               "delta": 130,
-              "memberTokens": 2470
+              "memberTokens": 2470,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 2280,
+                "output": 190,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_si18dr2k",
+        "teamID": "team_jkitleyi",
         "seq": 104,
-        "at": 1798558519177,
+        "at": 1798562305112,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -1905,13 +2534,27 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8efbc0ffewWoCuuwc1jvVax",
+              "sessionID": "ses_d3d5535f3ffej2IzFnkrV5R1Iq",
               "ok": true,
               "observed": 2600,
               "baseline": 0,
               "previous": 2470,
               "delta": 130,
-              "memberTokens": 2600
+              "memberTokens": 2600,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 2400,
+                "output": 200,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
@@ -1926,22 +2569,29 @@
       "usage": {
         "version": 1,
         "legacyObserved": 0,
-        "adoptedAt": 1798558516324,
-        "syncedAt": 1798558518831,
-        "syncs": 12
+        "adoptedAt": 1798562302509,
+        "syncedAt": 1798562304844,
+        "syncs": 12,
+        "breakdown": {
+          "input": 4920,
+          "output": 410,
+          "reasoning": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        }
       }
     },
     "taskSeq": 2,
     "messageSeq": 1,
     "eventSeq": 104,
-    "createdAt": 1798558516324,
-    "updatedAt": 1798558519180,
+    "createdAt": 1798562302509,
+    "updatedAt": 1798562305113,
     "reason": "all tasks verified",
     "reward": 1
   },
   "lifecycle": {
     "schemaVersion": 1,
-    "id": "team_mlyuwwtb",
+    "id": "team_auuhdge6",
     "goal": {
       "objective": "real-host no-model lifecycle check: pause, resume, cancel",
       "acceptance": [
@@ -1957,38 +2607,84 @@
       {
         "id": "A",
         "name": "Ada",
-        "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+        "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
         "role": "teammate",
         "status": "offline",
-        "joinedAt": 1798558519243,
+        "joinedAt": 1798562305158,
         "usage": {
           "baseline": 0,
           "lastObserved": 260,
           "tokensObserved": 260,
           "samples": 4,
-          "lastSampledAt": 1798558519626
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562305507
         },
         "lastIdleWake": {
-          "at": 1798558519380,
+          "at": 1798562305231,
           "signature": "open:t1|unread:"
         }
       },
       {
         "id": "B",
         "name": "Bo",
-        "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+        "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
         "role": "teammate",
         "status": "offline",
-        "joinedAt": 1798558519243,
+        "joinedAt": 1798562305158,
         "usage": {
           "baseline": 0,
           "lastObserved": 260,
           "tokensObserved": 260,
           "samples": 4,
-          "lastSampledAt": 1798558519627
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 240,
+              "output": 20,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562305507
         },
         "lastIdleWake": {
-          "at": 1798558519418,
+          "at": 1798562305304,
           "signature": "open:t1|unread:"
         }
       }
@@ -2000,16 +2696,16 @@
         "status": "open",
         "createdBy": "A",
         "deps": [],
-        "createdAt": 1798558519243,
-        "updatedAt": 1798558519243
+        "createdAt": 1798562305158,
+        "updatedAt": 1798562305158
       }
     ],
     "messages": [],
     "events": [
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 1,
-        "at": 1798558519243,
+        "at": 1798562305158,
         "type": "team.created",
         "data": {
           "objective": "real-host no-model lifecycle check: pause, resume, cancel",
@@ -2020,9 +2716,9 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 2,
-        "at": 1798558519243,
+        "at": 1798562305158,
         "type": "task.created",
         "memberID": "A",
         "taskID": "t1",
@@ -2032,42 +2728,42 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 3,
-        "at": 1798558519258,
+        "at": 1798562305166,
         "type": "team.bootstrapped",
         "data": {
           "members": 2
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 4,
-        "at": 1798558519284,
+        "at": 1798562305180,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 5,
-        "at": 1798558519299,
+        "at": 1798562305191,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+          "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 6,
-        "at": 1798558519376,
+        "at": 1798562305230,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2077,21 +2773,62 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+              "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 7,
-        "at": 1798558519378,
+        "at": 1798562305231,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
+          "status": "available",
+          "reason": "execution_finished",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_auuhdge6",
+        "seq": 8,
+        "at": 1798562305231,
+        "type": "member.idle_wake",
+        "memberID": "A",
+        "data": {
+          "openTasks": [
+            "t1"
+          ],
+          "unread": [],
+          "signature": "open:t1|unread:"
+        }
+      },
+      {
+        "teamID": "team_auuhdge6",
+        "seq": 9,
+        "at": 1798562305259,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2101,48 +2838,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+              "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
-        "seq": 8,
-        "at": 1798558519380,
-        "type": "member.idle",
-        "memberID": "A",
-        "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
-          "status": "available",
-          "reason": "execution_finished",
-          "outcome": "session.execution.succeeded"
-        }
-      },
-      {
-        "teamID": "team_mlyuwwtb",
-        "seq": 9,
-        "at": 1798558519380,
-        "type": "member.idle_wake",
-        "memberID": "A",
-        "data": {
-          "openTasks": [
-            "t1"
-          ],
-          "unread": [],
-          "signature": "open:t1|unread:"
-        }
-      },
-      {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 10,
-        "at": 1798558519417,
+        "at": 1798562305302,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2152,34 +2876,48 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+              "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 11,
-        "at": 1798558519418,
+        "at": 1798562305304,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+          "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 12,
-        "at": 1798558519418,
+        "at": 1798562305304,
         "type": "member.idle_wake",
         "memberID": "B",
         "data": {
@@ -2191,9 +2929,9 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 13,
-        "at": 1798558519418,
+        "at": 1798562305304,
         "type": "notice.rate_limited",
         "memberID": "B",
         "data": {
@@ -2204,21 +2942,21 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 14,
-        "at": 1798558519442,
+        "at": 1798562305327,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 15,
-        "at": 1798558519462,
+        "at": 1798562305347,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2228,34 +2966,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+              "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 16,
-        "at": 1798558519464,
+        "at": 1798562305348,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 17,
-        "at": 1798558519594,
+        "at": 1798562305484,
         "type": "team.paused",
         "data": {
           "reason": "preflight pause",
@@ -2263,60 +3015,60 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 18,
-        "at": 1798558519595,
+        "at": 1798562305485,
         "type": "member.interrupted",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
           "why": "paused"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 19,
-        "at": 1798558519596,
+        "at": 1798562305486,
         "type": "member.interrupted",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+          "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
           "why": "paused"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 20,
-        "at": 1798558519627,
+        "at": 1798562305507,
         "type": "team.resumed",
         "data": {
           "actor": "preflight"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 21,
-        "at": 1798558519627,
+        "at": 1798562305507,
         "type": "member.resumed",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf"
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 22,
-        "at": 1798558519627,
+        "at": 1798562305507,
         "type": "member.resumed",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli"
+          "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 23,
-        "at": 1798558519627,
+        "at": 1798562305507,
         "type": "notice.rate_limited",
         "memberID": "A",
         "data": {
@@ -2327,9 +3079,9 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 24,
-        "at": 1798558519635,
+        "at": 1798562305517,
         "type": "team.cancelled",
         "data": {
           "reason": "preflight cancel",
@@ -2337,25 +3089,25 @@
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 25,
-        "at": 1798558519636,
+        "at": 1798562305518,
         "type": "member.offline",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8ef04fffeb5G67M58j46Hjf",
+          "sessionID": "ses_d3d552b87ffeEqRyCvjg0R3cyP",
           "status": "offline",
           "reason": "cancelled"
         }
       },
       {
-        "teamID": "team_mlyuwwtb",
+        "teamID": "team_auuhdge6",
         "seq": 26,
-        "at": 1798558519637,
+        "at": 1798562305519,
         "type": "member.offline",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8ef041ffeWRx4vSi8OSdNli",
+          "sessionID": "ses_d3d552b80ffeEEOnRDCgS9KjcE",
           "status": "offline",
           "reason": "cancelled"
         }
@@ -2370,22 +3122,29 @@
       "usage": {
         "version": 1,
         "legacyObserved": 0,
-        "adoptedAt": 1798558519243,
-        "syncedAt": 1798558519627,
-        "syncs": 2
+        "adoptedAt": 1798562305158,
+        "syncedAt": 1798562305507,
+        "syncs": 2,
+        "breakdown": {
+          "input": 480,
+          "output": 40,
+          "reasoning": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        }
       }
     },
     "taskSeq": 0,
     "messageSeq": 0,
     "eventSeq": 26,
-    "createdAt": 1798558519243,
-    "updatedAt": 1798558519921,
+    "createdAt": 1798562305158,
+    "updatedAt": 1798562305805,
     "reason": "preflight cancel",
     "reward": 0
   },
   "managed": {
     "schemaVersion": 1,
-    "id": "team_wj4rr33b",
+    "id": "team_2eft5opb",
     "goal": {
       "objective": "real-host managed team check: create a team from an ordinary session",
       "acceptance": [
@@ -2398,59 +3157,128 @@
     },
     "status": "completed",
     "manager": {
-      "sessionID": "ses_d3d8eee96ffecx0QzMGIg3KuSl",
+      "sessionID": "ses_d3d5529fcffe0DLckA8gXltt0R",
       "agent": "build",
-      "createdAt": 1798558519750,
-      "resultDeliveredAt": 1798558521473
+      "createdAt": 1798562305623,
+      "resultDeliveredAt": 1798562307750
     },
     "members": [
       {
         "id": "A",
         "name": "Agent A",
-        "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+        "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558519750,
+        "joinedAt": 1798562305623,
         "usage": {
           "baseline": 0,
           "lastObserved": 2080,
           "tokensObserved": 2080,
           "samples": 26,
-          "lastSampledAt": 1798558521744
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 1920,
+              "output": 160,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 1920,
+              "output": 160,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562307946
         },
         "lastIdleWake": {
-          "at": 1798558521104,
+          "at": 1798562307137,
           "signature": "open:t1|unread:"
         }
       },
       {
         "id": "B",
         "name": "Agent B",
-        "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+        "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558519750,
+        "joinedAt": 1798562305623,
         "usage": {
           "baseline": 0,
           "lastObserved": 1300,
           "tokensObserved": 1300,
           "samples": 20,
-          "lastSampledAt": 1798558521744
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 1200,
+              "output": 100,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 1200,
+              "output": 100,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562307946
         }
       },
       {
         "id": "C",
         "name": "Agent C",
-        "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+        "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
         "role": "teammate",
         "status": "idle",
-        "joinedAt": 1798558519750,
+        "joinedAt": 1798562305623,
         "usage": {
           "baseline": 0,
           "lastObserved": 520,
           "tokensObserved": 520,
           "samples": 14,
-          "lastSampledAt": 1798558521745
+          "breakdown": {
+            "baseline": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "lastObserved": {
+              "input": 480,
+              "output": 40,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "observed": {
+              "input": 480,
+              "output": 40,
+              "reasoning": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            }
+          },
+          "lastSampledAt": 1798562307947
         }
       }
     ],
@@ -2461,8 +3289,8 @@
         "status": "verified",
         "createdBy": "A",
         "deps": [],
-        "createdAt": 1798558521066,
-        "updatedAt": 1798558521464,
+        "createdAt": 1798562307103,
+        "updatedAt": 1798562307613,
         "owner": "B",
         "summary": "managed deliverable produced",
         "evidence": "out/managed.txt",
@@ -2473,9 +3301,9 @@
     "messages": [],
     "events": [
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 1,
-        "at": 1798558519750,
+        "at": 1798562305623,
         "type": "team.created",
         "data": {
           "objective": "real-host managed team check: create a team from an ordinary session",
@@ -2487,54 +3315,54 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 2,
-        "at": 1798558519759,
+        "at": 1798562305635,
         "type": "team.bootstrapped",
         "data": {
           "members": 3
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 3,
-        "at": 1798558519786,
+        "at": 1798562305686,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 4,
-        "at": 1798558519797,
+        "at": 1798562305700,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 5,
-        "at": 1798558519808,
+        "at": 1798562305715,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 6,
-        "at": 1798558519882,
+        "at": 1798562305819,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2544,21 +3372,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 7,
-        "at": 1798558519893,
+        "at": 1798562305835,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2568,21 +3410,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 8,
-        "at": 1798558519894,
+        "at": 1798562305837,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2592,72 +3448,86 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+              "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
               "ok": true,
               "observed": 130,
               "baseline": 0,
               "previous": 0,
               "delta": 130,
-              "memberTokens": 130
+              "memberTokens": 130,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 9,
-        "at": 1798558519895,
+        "at": 1798562305838,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 10,
-        "at": 1798558519896,
+        "at": 1798562305841,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 11,
-        "at": 1798558519897,
+        "at": 1798562305842,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 12,
-        "at": 1798558520299,
+        "at": 1798562306319,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 13,
-        "at": 1798558520331,
+        "at": 1798562306354,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2667,21 +3537,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 14,
-        "at": 1798558520353,
+        "at": 1798562306374,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2691,46 +3575,60 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 15,
-        "at": 1798558520355,
+        "at": 1798562306375,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 16,
-        "at": 1798558520383,
+        "at": 1798562306416,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 17,
-        "at": 1798558520417,
+        "at": 1798562306454,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2740,21 +3638,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 520,
               "baseline": 0,
               "previous": 390,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 18,
-        "at": 1798558520434,
+        "at": 1798562306485,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2764,34 +3676,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 650,
               "baseline": 0,
               "previous": 520,
               "delta": 130,
-              "memberTokens": 650
+              "memberTokens": 650,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 600,
+                "output": 50,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 19,
-        "at": 1798558520435,
+        "at": 1798562306487,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 20,
-        "at": 1798558520485,
+        "at": 1798562306538,
         "type": "team.paused",
         "data": {
           "reason": "managed pause",
@@ -2799,117 +3725,117 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 21,
-        "at": 1798558520485,
+        "at": 1798562306539,
         "type": "member.interrupted",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "why": "paused"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 22,
-        "at": 1798558520486,
+        "at": 1798562306539,
         "type": "member.interrupted",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "why": "paused"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 23,
-        "at": 1798558520486,
+        "at": 1798562306540,
         "type": "member.interrupted",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "why": "paused"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 24,
-        "at": 1798558520574,
+        "at": 1798562306617,
         "type": "team.resumed",
         "data": {
           "actor": "manager"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 25,
-        "at": 1798558520574,
+        "at": 1798562306617,
         "type": "member.resumed",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m"
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 26,
-        "at": 1798558520574,
+        "at": 1798562306617,
         "type": "member.resumed",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc"
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 27,
-        "at": 1798558520574,
+        "at": 1798562306617,
         "type": "member.resumed",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1"
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 28,
-        "at": 1798558520643,
+        "at": 1798562306679,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 29,
-        "at": 1798558520660,
+        "at": 1798562306697,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 30,
-        "at": 1798558520680,
+        "at": 1798562306715,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 31,
-        "at": 1798558520747,
+        "at": 1798562306769,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2919,21 +3845,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 780,
               "baseline": 0,
               "previous": 650,
               "delta": 130,
-              "memberTokens": 780
+              "memberTokens": 780,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 720,
+                "output": 60,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 32,
-        "at": 1798558520761,
+        "at": 1798562306781,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2943,21 +3883,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 33,
-        "at": 1798558520763,
+        "at": 1798562306783,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -2967,72 +3921,86 @@
           "members": [
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+              "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
               "ok": true,
               "observed": 260,
               "baseline": 0,
               "previous": 130,
               "delta": 130,
-              "memberTokens": 260
+              "memberTokens": 260,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 240,
+                "output": 20,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 34,
-        "at": 1798558520765,
+        "at": 1798562306785,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 35,
-        "at": 1798558520767,
+        "at": 1798562306786,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 36,
-        "at": 1798558520768,
+        "at": 1798562306788,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 37,
-        "at": 1798558520792,
+        "at": 1798562306808,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 38,
-        "at": 1798558520810,
+        "at": 1798562306824,
         "type": "file.locked",
         "memberID": "A",
         "data": {
@@ -3042,9 +4010,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 39,
-        "at": 1798558520826,
+        "at": 1798562306839,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3054,21 +4022,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 910,
               "baseline": 0,
               "previous": 780,
               "delta": 130,
-              "memberTokens": 910
+              "memberTokens": 910,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 840,
+                "output": 70,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 40,
-        "at": 1798558520845,
+        "at": 1798562306857,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3078,46 +4060,60 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1040,
               "baseline": 0,
               "previous": 910,
               "delta": 130,
-              "memberTokens": 1040
+              "memberTokens": 1040,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 960,
+                "output": 80,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 41,
-        "at": 1798558520847,
+        "at": 1798562306858,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 42,
-        "at": 1798558520874,
+        "at": 1798562306885,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 43,
-        "at": 1798558520908,
+        "at": 1798562306915,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3127,21 +4123,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 44,
-        "at": 1798558520934,
+        "at": 1798562306934,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3151,46 +4161,60 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 520,
               "baseline": 0,
               "previous": 390,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 45,
-        "at": 1798558520935,
+        "at": 1798562306936,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 46,
-        "at": 1798558520964,
+        "at": 1798562306965,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 47,
-        "at": 1798558520981,
+        "at": 1798562306979,
         "type": "file.unlocked",
         "memberID": "A",
         "data": {
@@ -3199,9 +4223,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 48,
-        "at": 1798558520997,
+        "at": 1798562306995,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3211,21 +4235,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1170,
               "baseline": 0,
               "previous": 1040,
               "delta": 130,
-              "memberTokens": 1170
+              "memberTokens": 1170,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1080,
+                "output": 90,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 49,
-        "at": 1798558521015,
+        "at": 1798562307012,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3235,46 +4273,60 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1300,
               "baseline": 0,
               "previous": 1170,
               "delta": 130,
-              "memberTokens": 1300
+              "memberTokens": 1300,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1200,
+                "output": 100,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 50,
-        "at": 1798558521017,
+        "at": 1798562307014,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 51,
-        "at": 1798558521053,
+        "at": 1798562307090,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 52,
-        "at": 1798558521066,
+        "at": 1798562307103,
         "type": "task.created",
         "memberID": "A",
         "taskID": "t1",
@@ -3284,9 +4336,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 53,
-        "at": 1798558521066,
+        "at": 1798562307103,
         "type": "notice.rate_limited",
         "memberID": "B",
         "data": {
@@ -3297,9 +4349,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 54,
-        "at": 1798558521066,
+        "at": 1798562307103,
         "type": "notice.rate_limited",
         "memberID": "C",
         "data": {
@@ -3310,9 +4362,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 55,
-        "at": 1798558521083,
+        "at": 1798562307119,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3322,21 +4374,35 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1430,
               "baseline": 0,
               "previous": 1300,
               "delta": 130,
-              "memberTokens": 1430
+              "memberTokens": 1430,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1320,
+                "output": 110,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 56,
-        "at": 1798558521102,
+        "at": 1798562307136,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3346,34 +4412,48 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1560,
               "baseline": 0,
               "previous": 1430,
               "delta": 130,
-              "memberTokens": 1560
+              "memberTokens": 1560,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1440,
+                "output": 120,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 57,
-        "at": 1798558521104,
+        "at": 1798562307137,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 58,
-        "at": 1798558521104,
+        "at": 1798562307137,
         "type": "member.idle_wake",
         "memberID": "A",
         "data": {
@@ -3385,9 +4465,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 59,
-        "at": 1798558521104,
+        "at": 1798562307137,
         "type": "notice.rate_limited",
         "memberID": "A",
         "data": {
@@ -3398,45 +4478,45 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 60,
-        "at": 1798558521132,
+        "at": 1798562307166,
         "type": "member.busy",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 61,
-        "at": 1798558521187,
+        "at": 1798562307194,
         "type": "member.busy",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 62,
-        "at": 1798558521206,
+        "at": 1798562307217,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 63,
-        "at": 1798558521266,
+        "at": 1798562307286,
         "type": "usage.sampled",
         "data": {
           "source": "mutation",
@@ -3446,17 +4526,31 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 1690,
               "baseline": 0,
               "previous": 1560,
               "delta": 130,
-              "memberTokens": 1690
+              "memberTokens": 1690,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1560,
+                "output": 130,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             },
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 520,
               "baseline": 0,
@@ -3466,21 +4560,35 @@
             },
             {
               "memberID": "C",
-              "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+              "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
               "ok": true,
               "observed": 390,
               "baseline": 0,
               "previous": 260,
               "delta": 130,
-              "memberTokens": 390
+              "memberTokens": 390,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 360,
+                "output": 30,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 64,
-        "at": 1798558521266,
+        "at": 1798562307286,
         "type": "task.claimed",
         "memberID": "B",
         "taskID": "t1",
@@ -3489,35 +4597,35 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 65,
-        "at": 1798558521286,
+        "at": 1798562307307,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 66,
-        "at": 1798558521288,
+        "at": 1798562307309,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "available",
           "reason": "execution_finished",
           "outcome": "session.execution.succeeded"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 67,
-        "at": 1798558521294,
+        "at": 1798562307310,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3527,21 +4635,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 650,
               "baseline": 0,
               "previous": 520,
               "delta": 130,
-              "memberTokens": 650
+              "memberTokens": 650,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 600,
+                "output": 50,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 68,
-        "at": 1798558521324,
+        "at": 1798562307363,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3551,21 +4673,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 780,
               "baseline": 0,
               "previous": 650,
               "delta": 130,
-              "memberTokens": 780
+              "memberTokens": 780,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 720,
+                "output": 60,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 69,
-        "at": 1798558521341,
+        "at": 1798562307393,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3575,21 +4711,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 910,
               "baseline": 0,
               "previous": 780,
               "delta": 130,
-              "memberTokens": 910
+              "memberTokens": 910,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 840,
+                "output": 70,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 70,
-        "at": 1798558521382,
+        "at": 1798562307482,
         "type": "task.completed",
         "memberID": "B",
         "taskID": "t1",
@@ -3598,22 +4748,22 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 71,
-        "at": 1798558521382,
+        "at": 1798562307482,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "available",
           "reason": "task_completed",
           "taskID": "t1"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 72,
-        "at": 1798558521400,
+        "at": 1798562307510,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3623,21 +4773,35 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 1040,
               "baseline": 0,
               "previous": 910,
               "delta": 130,
-              "memberTokens": 1040
+              "memberTokens": 1040,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 960,
+                "output": 80,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 73,
-        "at": 1798558521418,
+        "at": 1798562307542,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3647,33 +4811,47 @@
           "members": [
             {
               "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
               "observed": 1170,
               "baseline": 0,
               "previous": 1040,
               "delta": 130,
-              "memberTokens": 1170
+              "memberTokens": 1170,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1080,
+                "output": 90,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 74,
-        "at": 1798558521445,
+        "at": 1798562307583,
         "type": "member.busy",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "working",
           "reason": "execution_started"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 75,
-        "at": 1798558521464,
+        "at": 1798562307613,
         "type": "task.verified",
         "memberID": "A",
         "taskID": "t1",
@@ -3683,9 +4861,9 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 76,
-        "at": 1798558521464,
+        "at": 1798562307613,
         "type": "team.completed",
         "data": {
           "reward": 1,
@@ -3693,56 +4871,58 @@
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 77,
-        "at": 1798558521464,
+        "at": 1798562307613,
         "type": "member.idle",
         "memberID": "A",
         "data": {
-          "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+          "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 78,
-        "at": 1798558521464,
+        "at": 1798562307613,
         "type": "member.idle",
         "memberID": "B",
         "data": {
-          "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+          "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 79,
-        "at": 1798558521464,
+        "at": 1798562307613,
         "type": "member.idle",
         "memberID": "C",
         "data": {
-          "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+          "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
           "status": "idle",
           "reason": "team_completed"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 80,
-        "at": 1798558521473,
+        "at": 1798562307751,
         "type": "team.result_delivered",
         "data": {
-          "sessionID": "ses_d3d8eee96ffecx0QzMGIg3KuSl",
+          "sessionID": "ses_d3d5529fcffe0DLckA8gXltt0R",
           "status": "completed",
-          "reward": 1
+          "reward": 1,
+          "deliveryKey": "team_2eft5opb:result:completed",
+          "idempotencyKey": "harmes-result-team_2eft5opb"
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 81,
-        "at": 1798558521492,
+        "at": 1798562307782,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3751,22 +4931,36 @@
           "tokenBudget": 50000,
           "members": [
             {
-              "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "memberID": "B",
+              "sessionID": "ses_d3d5529b8ffevsHlXdiYVLvBLi",
               "ok": true,
-              "observed": 1820,
+              "observed": 1300,
               "baseline": 0,
-              "previous": 1690,
+              "previous": 1170,
               "delta": 130,
-              "memberTokens": 1820
+              "memberTokens": 1300,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1200,
+                "output": 100,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 82,
-        "at": 1798558521572,
+        "at": 1798562307787,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3775,22 +4969,36 @@
           "tokenBudget": 50000,
           "members": [
             {
-              "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "memberID": "C",
+              "sessionID": "ses_d3d5529b0ffexE9mLvOV19B13k",
               "ok": true,
-              "observed": 1950,
+              "observed": 520,
               "baseline": 0,
-              "previous": 1820,
+              "previous": 390,
               "delta": 130,
-              "memberTokens": 1950
+              "memberTokens": 520,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 480,
+                "output": 40,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 83,
-        "at": 1798558521626,
+        "at": 1798562307793,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3799,22 +5007,36 @@
           "tokenBudget": 50000,
           "members": [
             {
-              "memberID": "B",
-              "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc",
+              "memberID": "A",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
-              "observed": 1300,
+              "observed": 1820,
               "baseline": 0,
-              "previous": 1170,
+              "previous": 1690,
               "delta": 130,
-              "memberTokens": 1300
+              "memberTokens": 1820,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1680,
+                "output": 140,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 84,
-        "at": 1798558521677,
+        "at": 1798562307859,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3823,22 +5045,36 @@
           "tokenBudget": 50000,
           "members": [
             {
-              "memberID": "C",
-              "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1",
+              "memberID": "A",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
-              "observed": 520,
+              "observed": 1950,
               "baseline": 0,
-              "previous": 390,
+              "previous": 1820,
               "delta": 130,
-              "memberTokens": 520
+              "memberTokens": 1950,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1800,
+                "output": 150,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
       },
       {
-        "teamID": "team_wj4rr33b",
+        "teamID": "team_2eft5opb",
         "seq": 85,
-        "at": 1798558521679,
+        "at": 1798562307888,
         "type": "usage.sampled",
         "data": {
           "source": "host-event",
@@ -3848,13 +5084,27 @@
           "members": [
             {
               "memberID": "A",
-              "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m",
+              "sessionID": "ses_d3d5529c1ffeX1lh9rnnmzwdoD",
               "ok": true,
               "observed": 2080,
               "baseline": 0,
               "previous": 1950,
               "delta": 130,
-              "memberTokens": 2080
+              "memberTokens": 2080,
+              "breakdownDelta": {
+                "input": 120,
+                "output": 10,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              },
+              "breakdown": {
+                "input": 1920,
+                "output": 160,
+                "reasoning": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0
+              }
             }
           ]
         }
@@ -3869,16 +5119,23 @@
       "usage": {
         "version": 1,
         "legacyObserved": 0,
-        "adoptedAt": 1798558519750,
-        "syncedAt": 1798558521745,
-        "syncs": 10
+        "adoptedAt": 1798562305623,
+        "syncedAt": 1798562307947,
+        "syncs": 10,
+        "breakdown": {
+          "input": 3600,
+          "output": 300,
+          "reasoning": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        }
       }
     },
     "taskSeq": 1,
     "messageSeq": 0,
     "eventSeq": 85,
-    "createdAt": 1798558519750,
-    "updatedAt": 1798558521745,
+    "createdAt": 1798562305623,
+    "updatedAt": 1798562307947,
     "fileLocks": [],
     "reason": "all tasks verified",
     "reward": 1

@@ -22,8 +22,8 @@
  */
 
 import { HarmesRuntime, TeamError } from "./core/runtime.ts"
-import type { CreateTeamInput, StateStore, TeamHost } from "./core/runtime.ts"
-import type { TeamEvent, TeamState } from "./core/types.ts"
+import type { CreateTeamInput, DeliveryClaim, StateStore, TeamHost } from "./core/runtime.ts"
+import type { TeamEvent, TeamState, TokenBreakdown } from "./core/types.ts"
 import { buildToolSpecs } from "./core/tools.ts"
 import { RPC_ID, buildRpcDefinition } from "./core/rpc.ts"
 import { issuesToText } from "./core/schema.ts"
@@ -81,6 +81,8 @@ export interface HarmesInstallOptions {
   noticeCoalesceMs?: number
   noticeMinIntervalMs?: number
   maxNoticeDeliveriesPerMinute?: number
+  /** Grace window after claiming a result delivery before re-reading the claim (default 20ms). */
+  resultDeliverySettleMs?: number
 }
 
 export interface HarmesInstallHandle {
@@ -128,6 +130,31 @@ export function sumTokens(tokens: unknown): number | undefined {
   return found ? sum : undefined
 }
 
+/** Splits `Session.Info.tokens` into the five components counted by `sumTokens`; undefined for flat totals. */
+export function tokenBreakdown(tokens: unknown): TokenBreakdown | undefined {
+  if (typeof tokens !== "object" || tokens === null) return undefined
+  const record = tokens as Record<string, unknown>
+  const num = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
+  const cache =
+    typeof record.cache === "object" && record.cache !== null ? (record.cache as Record<string, unknown>) : undefined
+  const input = num(record.input)
+  const output = num(record.output)
+  const reasoning = num(record.reasoning)
+  const cacheRead = cache ? num(cache.read) : undefined
+  const cacheWrite = cache ? num(cache.write) : undefined
+  if (input === undefined && output === undefined && reasoning === undefined && cacheRead === undefined && cacheWrite === undefined) {
+    return undefined
+  }
+  return {
+    input: input ?? 0,
+    output: output ?? 0,
+    reasoning: reasoning ?? 0,
+    cacheRead: cacheRead ?? 0,
+    cacheWrite: cacheWrite ?? 0,
+  }
+}
+
 /** `Session.create` takes a `Location.Ref` (`{ directory, workspaceID? }`), not a full `Location.Info`. */
 function toLocationRef(location: unknown): Record<string, unknown> | undefined {
   if (typeof location !== "object" || location === null) return undefined
@@ -166,6 +193,7 @@ export function resolveOptions(
   nonNegative("noticeCoalesceMs")
   nonNegative("noticeMinIntervalMs")
   nonNegative("maxNoticeDeliveriesPerMinute")
+  nonNegative("resultDeliverySettleMs")
   return { ...out, ...explicit }
 }
 
@@ -217,6 +245,22 @@ export function createKvStore(storage: HarmesPluginContext["storage"]): StateSto
       }
       return out
     },
+    async loadDeliveryClaim(teamID) {
+      const raw = await storage.get(`delivery/${teamID}`)
+      if (typeof raw !== "object" || raw === null) return undefined
+      const record = raw as Partial<DeliveryClaim>
+      if (typeof record.owner !== "string" || typeof record.at !== "number" || typeof record.key !== "string") return undefined
+      return { owner: record.owner, at: record.at, key: record.key }
+    },
+    async saveDeliveryClaim(teamID, claim) {
+      await storage.set(`delivery/${teamID}`, claim)
+    },
+    async clearDeliveryClaim(teamID, key) {
+      const raw = await storage.get(`delivery/${teamID}`)
+      if (typeof raw !== "object" || raw === null || (raw as Partial<DeliveryClaim>).key !== key) return
+      if (typeof storage.remove === "function") await storage.remove(`delivery/${teamID}`)
+      else await storage.set(`delivery/${teamID}`, null)
+    },
   }
 }
 
@@ -224,6 +268,17 @@ function toolFailure(code: string, message: string) {
   return {
     output: { ok: false, error: { code, message } },
     content: `ERROR [${code}]: ${message}`,
+  }
+}
+
+/** Structured error for the read-only panel RPCs (never leaks stack traces or host internals). */
+function panelError(error: unknown) {
+  if (error instanceof TeamError) {
+    return { ok: false as const, error: { code: error.code, message: error.message } }
+  }
+  return {
+    ok: false as const,
+    error: { code: "internal", message: error instanceof Error ? error.message : String(error) },
   }
 }
 
@@ -239,6 +294,10 @@ export async function installHarmes(
     newID: (prefix) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`,
     async deliver(input) {
       await ctx.session.synthetic({
+        // Deterministic id for the final result, already `msg_*`-shaped: the real host rejects any
+        // synthetic id that does not start with `msg_` (SchemaError). A same-id replay resolves
+        // to the same inbox item, so concurrent or replayed deliveries stay single.
+        ...(input.id ? { id: input.id } : {}),
         sessionID: input.sessionID,
         text: input.text,
         description: input.description,
@@ -265,6 +324,13 @@ export async function installHarmes(
       // treats a failed reading as unknown, never as zero usage).
       const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
       return sumTokens(info?.tokens)
+    },
+    async usageDetail(sessionID) {
+      const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
+      const total = sumTokens(info?.tokens)
+      if (total === undefined) return undefined
+      const breakdown = tokenBreakdown(info?.tokens)
+      return { total, ...(breakdown ? { breakdown } : {}) }
     },
     async sessionInfo(sessionID) {
       // Best effort: Session.Info carries `agent` (the model follows the agent config); some hosts
@@ -293,6 +359,7 @@ export async function installHarmes(
     noticeCoalesceMs: effective.noticeCoalesceMs ?? 30,
     noticeMinIntervalMs: effective.noticeMinIntervalMs ?? 500,
     maxNoticeDeliveriesPerMinute: effective.maxNoticeDeliveriesPerMinute ?? 20,
+    ...(effective.resultDeliverySettleMs !== undefined ? { resultDeliverySettleMs: effective.resultDeliverySettleMs } : {}),
   })
 
   // Keep member status truthful from real session lifecycle events (best effort: the host may not
@@ -308,7 +375,7 @@ export async function installHarmes(
           try {
             if (event.type === "session.usage.updated") {
               const total = sumTokens(data?.tokens)
-              if (total !== undefined) await runtime.noteUsage(sessionID, total)
+              if (total !== undefined) await runtime.noteUsage(sessionID, total, tokenBreakdown(data?.tokens))
               continue
             }
             await runtime.noteSessionEvent(event.type, sessionID)
@@ -390,6 +457,35 @@ export async function installHarmes(
     resume: async (input) => {
       const state = await runtime.resume(input.teamID, input.actor)
       return { teamID: state.id, status: state.status }
+    },
+    // Read-only panel surface. Errors are returned as structured `{ ok: false, error }` values so
+    // the panel can tell "permission denied" apart from "empty list" and from transport failures.
+    panelScope: async (input) => {
+      try {
+        return { ok: true as const, ...(await runtime.panelScope(input.sessionID)) }
+      } catch (error) {
+        return panelError(error)
+      }
+    },
+    panelSnapshot: async (input) => {
+      try {
+        return { ok: true as const, ...(await runtime.panelSnapshot(input.sessionID, input.teamID)) }
+      } catch (error) {
+        return panelError(error)
+      }
+    },
+    panelEvents: async (input) => {
+      try {
+        return {
+          ok: true as const,
+          ...(await runtime.panelEvents(input.sessionID, input.teamID, {
+            afterSeq: input.afterSeq,
+            ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          })),
+        }
+      } catch (error) {
+        return panelError(error)
+      }
     },
   }
 

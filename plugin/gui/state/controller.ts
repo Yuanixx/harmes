@@ -1,0 +1,727 @@
+/**
+ * Harmes panel controller — host-agnostic state machine behind the read-only panel.
+ *
+ * The controller owns one session's view of the data source (real RPC adapter or fixture
+ * adapter), the snapshot + incremental event sync, terminal-notice dedupe and the small amount
+ * of UI state (tab, filters, selection). It never calls a model, never mutates a team and never
+ * polls: every refresh is either triggered by a live event that exposed a gap/unknown type, by
+ * a reconnect, or by an explicit user action.
+ */
+
+import {
+  EventStreamSync,
+  TerminalNoticeTracker,
+  buildPanelView,
+} from "../model.ts"
+import type {
+  ActivityFilter,
+  ActivityKind,
+  LoadState,
+  PanelDataSource,
+  PanelEvent,
+  PanelSnapshot,
+  PanelTeamSummary,
+  PanelView,
+  TerminalNotice,
+} from "../model.ts"
+
+export type TabID = "overview" | "tasks" | "activity" | "results"
+export type ConnectionState = "connected" | "offline" | "demo" | "unknown"
+export type Phase = "idle" | "loading" | "ready" | "empty" | "forbidden" | "error"
+
+export const TAB_ORDER: TabID[] = ["overview", "tasks", "activity", "results"]
+
+export interface PanelUiState {
+  sessionID: string
+  demo: boolean
+  phase: Phase
+  scopeTeams: PanelTeamSummary[]
+  teamID: string | null
+  snapshot: PanelSnapshot | null
+  view: PanelView | null
+  events: PanelEvent[]
+  connection: ConnectionState
+  stale: boolean
+  loading: boolean
+  refreshing: boolean
+  forbiddenMessage?: string
+  errorMessage?: string
+  refreshError?: string
+  probeForbidden?: string
+  tab: TabID
+  selectedTaskID: string | null
+  taskOwnerFilter: string
+  taskHintsOnly: boolean
+  showDependencyGraph: boolean
+  activityMember: string
+  activityKind: ActivityKind | "all"
+  activityTaskID: string | null
+  showUsageSamples: boolean
+  budgetOpen: boolean
+  notice: TerminalNotice | null
+  lastRefreshAt: number
+  eventsTruncated: boolean
+  historyFloor: number
+  revision: number
+}
+
+export interface PanelControllerOptions {
+  source: PanelDataSource
+  demo?: boolean
+  now?: () => number
+  onChange?: () => void
+  /** Called once per team per terminal transition (fresh notice only). */
+  notify?: (notice: TerminalNotice) => void
+  onNoticeKeys?: (keys: string[]) => void
+  initialNoticeKeys?: string[]
+  /** Demo only: a team the viewer is NOT allowed to read, to show the permission error. */
+  probeTeamID?: string
+  historyLimit?: number
+  eventsPage?: number
+}
+
+export class PanelController {
+  private source: PanelDataSource
+  private demo: boolean
+  private now: () => number
+  private onChange?: () => void
+  private notify?: (notice: TerminalNotice) => void
+  private onNoticeKeys?: (keys: string[]) => void
+  private probeTeamID?: string
+  private historyLimit: number
+  private eventsPage: number
+
+  private notices: TerminalNoticeTracker
+
+  private sessionID = ""
+  private phase: Phase = "idle"
+  private scopeTeams: PanelTeamSummary[] = []
+  private teamID: string | null = null
+  private snapshot: PanelSnapshot | null = null
+  private view: PanelView | null = null
+  private sync: EventStreamSync | null = null
+  private historyEvents: PanelEvent[] = []
+  private liveEvents: PanelEvent[] = []
+  private connection: ConnectionState
+  private stale = false
+  private loading = false
+  private refreshing = false
+  private refreshQueued = false
+  private forbiddenMessage?: string
+  private errorMessage?: string
+  private refreshError?: string
+  private probeForbidden?: string
+  private tab: TabID = "overview"
+  private selectedTaskID: string | null = null
+  private taskOwnerFilter = "all"
+  private taskHintsOnly = false
+  private showDependencyGraph = false
+  private activityMember = "all"
+  private activityKind: ActivityKind | "all" = "all"
+  private activityTaskID: string | null = null
+  private showUsageSamples = false
+  private budgetOpen = false
+  private notice: TerminalNotice | null = null
+  private lastRefreshAt = 0
+  private eventsTruncated = false
+  private historyFloor = 0
+  private loadToken = 0
+  private revision = 0
+  private batch = 0
+  private dirty = false
+
+  constructor(options: PanelControllerOptions) {
+    this.source = options.source
+    this.demo = options.demo === true
+    this.now = options.now ?? (() => Date.now())
+    this.onChange = options.onChange
+    this.notify = options.notify
+    this.onNoticeKeys = options.onNoticeKeys
+    this.probeTeamID = options.probeTeamID
+    this.historyLimit = Math.max(100, options.historyLimit ?? 2000)
+    this.eventsPage = Math.max(50, options.eventsPage ?? 500)
+    this.connection = this.demo ? "demo" : "unknown"
+    this.notices = new TerminalNoticeTracker(options.initialNoticeKeys ?? [])
+  }
+
+  get revision_(): number {
+    return this.revision
+  }
+
+  get demoMode(): boolean {
+    return this.demo
+  }
+
+  /** True when the panel already holds (or is loading) data for this session. */
+  isOpenFor(sessionID: string): boolean {
+    return this.sessionID === sessionID && this.phase !== "idle"
+  }
+
+  state(): PanelUiState {
+    return {
+      sessionID: this.sessionID,
+      demo: this.demo,
+      phase: this.phase,
+      scopeTeams: this.scopeTeams,
+      teamID: this.teamID,
+      snapshot: this.snapshot,
+      view: this.view,
+      events: this.allEvents(),
+      connection: this.connection,
+      stale: this.stale,
+      loading: this.loading,
+      refreshing: this.refreshing,
+      ...(this.forbiddenMessage !== undefined ? { forbiddenMessage: this.forbiddenMessage } : {}),
+      ...(this.errorMessage !== undefined ? { errorMessage: this.errorMessage } : {}),
+      ...(this.refreshError !== undefined ? { refreshError: this.refreshError } : {}),
+      ...(this.probeForbidden !== undefined ? { probeForbidden: this.probeForbidden } : {}),
+      tab: this.tab,
+      selectedTaskID: this.selectedTaskID,
+      taskOwnerFilter: this.taskOwnerFilter,
+      taskHintsOnly: this.taskHintsOnly,
+      showDependencyGraph: this.showDependencyGraph,
+      activityMember: this.activityMember,
+      activityKind: this.activityKind,
+      activityTaskID: this.activityTaskID,
+      showUsageSamples: this.showUsageSamples,
+      budgetOpen: this.budgetOpen,
+      notice: this.notice,
+      lastRefreshAt: this.lastRefreshAt,
+      eventsTruncated: this.eventsTruncated,
+      historyFloor: this.historyFloor,
+      revision: this.revision,
+    }
+  }
+
+  // ------------------------------------------------------------------ change notification
+
+  private touch(): void {
+    if (this.batch > 0) {
+      this.dirty = true
+      return
+    }
+    this.revision += 1
+    this.onChange?.()
+  }
+
+  private beginBatch(): void {
+    this.batch += 1
+  }
+
+  private endBatch(): void {
+    this.batch = Math.max(0, this.batch - 1)
+    if (this.batch === 0 && this.dirty) {
+      this.dirty = false
+      this.revision += 1
+      this.onChange?.()
+    }
+  }
+
+  // ------------------------------------------------------------------ session lifecycle
+
+  /** Loads the panel for a session. Safe to call repeatedly; reloads only when released. */
+  async openSession(sessionID: string): Promise<void> {
+    if (!sessionID) return
+    if (this.sessionID === sessionID && this.phase !== "idle") return
+    this.resetForSession(sessionID)
+    this.source.setSession(sessionID)
+    this.phase = "loading"
+    this.touch()
+    await this.loadScope()
+  }
+
+  private resetForSession(sessionID: string): void {
+    this.loadToken += 1
+    this.sessionID = sessionID
+    this.phase = "idle"
+    this.scopeTeams = []
+    this.teamID = null
+    this.snapshot = null
+    this.view = null
+    this.sync = null
+    this.historyEvents = []
+    this.liveEvents = []
+    this.stale = false
+    this.loading = false
+    this.refreshing = false
+    this.refreshQueued = false
+    this.forbiddenMessage = undefined
+    this.errorMessage = undefined
+    this.refreshError = undefined
+    this.probeForbidden = undefined
+    this.tab = "overview"
+    this.selectedTaskID = null
+    this.taskOwnerFilter = "all"
+    this.taskHintsOnly = false
+    this.showDependencyGraph = false
+    this.activityMember = "all"
+    this.activityKind = "all"
+    this.activityTaskID = null
+    this.showUsageSamples = false
+    this.budgetOpen = false
+    this.notice = null
+    this.lastRefreshAt = 0
+    this.eventsTruncated = false
+    this.historyFloor = 0
+  }
+
+  /** Releases data when the panel closes; a later open reloads from scratch. */
+  release(): void {
+    this.loadToken += 1
+    this.snapshot = null
+    this.view = null
+    this.sync = null
+    this.historyEvents = []
+    this.liveEvents = []
+    this.notice = null
+    this.teamID = null
+    this.phase = "idle"
+    this.loading = false
+    this.refreshing = false
+    this.refreshQueued = false
+    this.selectedTaskID = null
+    this.activityTaskID = null
+    this.eventsTruncated = false
+  }
+
+  // ------------------------------------------------------------------ loading
+
+  private async loadScope(preferredTeamID?: string): Promise<void> {
+    const token = ++this.loadToken
+    const result = await this.source.scope()
+    if (result.status === "stale" || token !== this.loadToken) return
+    if (result.status === "forbidden") {
+      this.phase = "forbidden"
+      this.forbiddenMessage = result.message
+      this.loading = false
+      this.touch()
+      return
+    }
+    if (result.status === "error") {
+      this.phase = "error"
+      this.errorMessage = result.message
+      this.loading = false
+      this.touch()
+      return
+    }
+    this.scopeTeams = result.data.teams
+    if (this.probeTeamID) void this.probePermission(token, this.probeTeamID)
+    if (result.data.teams.length === 0) {
+      this.phase = "empty"
+      this.teamID = null
+      this.snapshot = null
+      this.view = null
+      this.sync = null
+      this.historyEvents = []
+      this.liveEvents = []
+      this.loading = false
+      this.touch()
+      return
+    }
+    const wanted =
+      preferredTeamID && result.data.teams.some((team) => team.teamID === preferredTeamID)
+        ? preferredTeamID
+        : this.teamID && result.data.teams.some((team) => team.teamID === this.teamID)
+          ? this.teamID
+          : result.data.teams[0].teamID
+    await this.loadTeam(wanted)
+  }
+
+  /** Demo helper: requests a team the viewer cannot read to surface the real forbidden error. */
+  private async probePermission(token: number, teamID: string): Promise<void> {
+    const result = await this.source.snapshot(teamID)
+    if (token !== this.loadToken) return
+    if (result.status === "forbidden") {
+      this.probeForbidden = result.message
+      this.touch()
+    }
+  }
+
+  async loadTeam(teamID: string): Promise<void> {
+    const token = ++this.loadToken
+    this.teamID = teamID
+    this.snapshot = null
+    this.view = null
+    this.sync = null
+    this.historyEvents = []
+    this.liveEvents = []
+    this.selectedTaskID = null
+    this.activityTaskID = null
+    this.activityMember = "all"
+    this.notice = null
+    this.eventsTruncated = false
+    this.historyFloor = 0
+    this.forbiddenMessage = undefined
+    this.errorMessage = undefined
+    this.refreshError = undefined
+    this.stale = false
+    this.loading = true
+    this.refreshing = false
+    this.refreshQueued = false
+    this.touch()
+
+    const snapRes = await this.source.snapshot(teamID)
+    if (snapRes.status === "stale" || token !== this.loadToken) return
+    if (snapRes.status === "forbidden") {
+      this.phase = "forbidden"
+      this.forbiddenMessage = snapRes.message
+      this.loading = false
+      this.touch()
+      return
+    }
+    if (snapRes.status === "error") {
+      this.phase = "error"
+      this.errorMessage = snapRes.message
+      this.loading = false
+      this.touch()
+      return
+    }
+    const snapshot = snapRes.data.snapshot
+    this.snapshot = snapshot
+    this.sync = EventStreamSync.fromSnapshot(snapshot)
+    this.phase = "ready"
+    this.loading = false
+    this.lastRefreshAt = this.now()
+    this.observeTerminal(snapshot)
+    this.beginBatch()
+    try {
+      await this.loadHistory(token, teamID, snapshot.eventSeq)
+    } finally {
+      this.endBatch()
+    }
+    if (token !== this.loadToken) return
+    this.recompute()
+    this.touch()
+  }
+
+  /** Fetches the recent event window ending at the snapshot, and feeds newer ones to the sync. */
+  private async loadHistory(token: number, teamID: string, eventSeq: number): Promise<void> {
+    const limit = this.historyLimit
+    const after = Math.max(0, eventSeq - limit)
+    const res = await this.source.events(teamID, after, limit)
+    if (res.status === "stale" || token !== this.loadToken) return
+    if (res.status === "forbidden" || res.status === "error") {
+      this.refreshError = res.message
+      return
+    }
+    if (this.teamID !== teamID) return
+    const history: PanelEvent[] = []
+    const newer: PanelEvent[] = []
+    for (const event of res.data.events) {
+      if (event.teamID !== teamID) continue
+      if (event.seq <= eventSeq) history.push(event)
+      else newer.push(event)
+    }
+    history.sort((a, b) => a.seq - b.seq)
+    this.historyEvents = history
+    this.eventsTruncated = res.data.truncated || after > 0
+    this.historyFloor = after
+    for (const event of newer) this.receiveEvent(event)
+  }
+
+  // ------------------------------------------------------------------ live events & sync
+
+  private allEvents(): PanelEvent[] {
+    const bySeq = new Map<number, PanelEvent>()
+    for (const event of this.historyEvents) bySeq.set(event.seq, event)
+    for (const event of this.liveEvents) bySeq.set(event.seq, event)
+    return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+  }
+
+  private recompute(): void {
+    if (!this.snapshot) {
+      this.view = null
+      return
+    }
+    const filter: ActivityFilter = {
+      kind: this.activityKind,
+      ...(this.activityMember !== "all" ? { memberID: this.activityMember } : {}),
+      ...(this.activityTaskID ? { taskID: this.activityTaskID } : {}),
+      showUsageSamples: this.showUsageSamples,
+    }
+    this.view = buildPanelView(this.snapshot, this.allEvents(), filter)
+  }
+
+  /** Applies one live event envelope (`rpc.harmes.team.event`). Ignores other teams. */
+  receiveEvent(raw: unknown): void {
+    if (!this.sync) return
+    const res = this.sync.receive(raw)
+    if (res.accepted.length > 0) {
+      this.liveEvents.push(...res.accepted)
+      if (this.liveEvents.length > this.historyLimit * 2) this.liveEvents = this.liveEvents.slice(-this.historyLimit)
+      this.recompute()
+      this.touch()
+    }
+    if (res.needsRefresh) this.scheduleRefresh()
+  }
+
+  /** Coalesces gap / unknown-event / reconnect refreshes into one snapshot fetch at a time. */
+  private scheduleRefresh(): void {
+    if (!this.sync || !this.snapshot) return
+    if (this.refreshing) {
+      this.refreshQueued = true
+      return
+    }
+    if (!this.sync.requestRefresh()) return
+    this.refreshing = true
+    void this.refreshSnapshot().finally(() => {
+      this.refreshing = false
+      if (this.refreshQueued) {
+        this.refreshQueued = false
+        this.scheduleRefresh()
+      }
+    })
+  }
+
+  async refreshSnapshot(): Promise<void> {
+    const teamID = this.teamID
+    const token = this.loadToken
+    if (!teamID || !this.sync) return
+    const res = await this.source.snapshot(teamID)
+    if (res.status === "stale" || token !== this.loadToken || this.teamID !== teamID) return
+    if (res.status === "forbidden") {
+      this.phase = "forbidden"
+      this.forbiddenMessage = res.message
+      this.snapshot = null
+      this.view = null
+      this.sync = null
+      this.touch()
+      return
+    }
+    if (res.status === "error") {
+      this.refreshError = res.message
+      this.touch()
+      return
+    }
+    const snapshot = res.data.snapshot
+    this.snapshot = snapshot
+    const drained = this.sync.applySnapshot(snapshot)
+    const merged = [...this.liveEvents.filter((event) => event.seq > snapshot.eventSeq), ...drained]
+    const bySeq = new Map<number, PanelEvent>()
+    for (const event of merged) bySeq.set(event.seq, event)
+    this.liveEvents = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+    this.lastRefreshAt = this.now()
+    this.refreshError = undefined
+    this.observeTerminal(snapshot)
+    this.beginBatch()
+    try {
+      await this.loadHistory(token, teamID, snapshot.eventSeq)
+    } finally {
+      this.endBatch()
+    }
+    if (token !== this.loadToken || this.teamID !== teamID) return
+    this.recompute()
+    this.touch()
+  }
+
+  /** Pulls events after the snapshot in pages (used after reconnect). */
+  private async catchUp(token: number, teamID: string): Promise<void> {
+    let cursor = this.snapshot?.eventSeq ?? 0
+    for (let page = 0; page < 6; page++) {
+      const res = await this.source.events(teamID, cursor, this.eventsPage)
+      if (res.status !== "ok" || token !== this.loadToken || this.teamID !== teamID) return
+      const events = res.data.events.filter((event) => event.teamID === teamID && event.seq > cursor)
+      for (const event of events) this.receiveEvent(event)
+      if (events.length === 0) return
+      cursor = Math.max(cursor, ...events.map((event) => event.seq))
+      if (res.data.events.length < this.eventsPage) return
+    }
+  }
+
+  /** Called on connection changes. Offline keeps the last snapshot marked stale; reconnect resyncs once. */
+  setConnected(connected: boolean): void {
+    if (this.demo) {
+      this.connection = "demo"
+      return
+    }
+    const wasOffline = this.connection === "offline"
+    this.connection = connected ? "connected" : "offline"
+    if (this.sync) this.sync.markStale(!connected)
+    this.stale = !connected && this.snapshot !== null
+    this.touch()
+    if (connected && wasOffline && this.teamID && this.phase === "ready") void this.resync()
+  }
+
+  async resync(): Promise<void> {
+    const teamID = this.teamID
+    const token = this.loadToken
+    if (!teamID || !this.sync) return
+    this.beginBatch()
+    try {
+      await this.refreshSnapshot()
+      if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
+    } finally {
+      this.endBatch()
+    }
+    if (token === this.loadToken && this.teamID === teamID) {
+      this.recompute()
+      this.touch()
+    }
+    void this.refreshScopeQuietly()
+  }
+
+  private async refreshScopeQuietly(): Promise<void> {
+    const result: LoadState<{ sessionID: string; teams: PanelTeamSummary[] }> = await this.source.scope()
+    if (result.status !== "ok" || result.data.sessionID !== this.sessionID) return
+    this.scopeTeams = result.data.teams
+    this.touch()
+  }
+
+  /** Manual refresh (button / `r` key): invalidates in-flight reads and reloads snapshot + events. */
+  async refresh(): Promise<void> {
+    if (this.phase !== "ready" || !this.teamID) {
+      this.loading = true
+      this.touch()
+      await this.loadScope(this.teamID ?? undefined)
+      return
+    }
+    const token = this.loadToken
+    const teamID = this.teamID
+    this.source.invalidate()
+    this.loading = true
+    this.refreshError = undefined
+    this.touch()
+    void this.refreshScopeQuietly()
+    this.beginBatch()
+    try {
+      await this.refreshSnapshot()
+      if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
+    } finally {
+      this.endBatch()
+    }
+    if (token === this.loadToken && this.teamID === teamID) this.recompute()
+    this.loading = false
+    this.touch()
+  }
+
+  // ------------------------------------------------------------------ terminal notice
+
+  private observeTerminal(snapshot: PanelSnapshot): void {
+    const fresh = this.notices.observe(snapshot)
+    if (fresh) {
+      this.notice = fresh
+      this.notify?.(fresh)
+      this.onNoticeKeys?.(this.notices.keys())
+      return
+    }
+    if (this.notice && this.notice.teamID !== snapshot.teamID) this.notice = null
+  }
+
+  dismissNotice(): void {
+    if (!this.notice) return
+    this.notices.dismiss(this.notice.key)
+    this.notice = null
+    this.onNoticeKeys?.(this.notices.keys())
+    this.touch()
+  }
+
+  // ------------------------------------------------------------------ user actions
+
+  async switchTeam(teamID: string): Promise<void> {
+    if (!teamID || teamID === this.teamID) return
+    if (!this.scopeTeams.some((team) => team.teamID === teamID)) return
+    await this.loadTeam(teamID)
+  }
+
+  setTab(tab: TabID): void {
+    if (!TAB_ORDER.includes(tab) || this.tab === tab) return
+    this.tab = tab
+    this.touch()
+  }
+
+  cycleTab(delta: number): void {
+    const index = TAB_ORDER.indexOf(this.tab)
+    const next = TAB_ORDER[(index + delta + TAB_ORDER.length) % TAB_ORDER.length]
+    this.setTab(next)
+  }
+
+  selectTask(taskID: string | null): void {
+    if (taskID !== null && this.snapshot && !this.snapshot.tasks.some((task) => task.id === taskID)) return
+    if (this.selectedTaskID === taskID) return
+    this.selectedTaskID = taskID
+    this.touch()
+  }
+
+  setTaskOwnerFilter(owner: string): void {
+    if (this.taskOwnerFilter === owner) return
+    this.taskOwnerFilter = owner
+    this.touch()
+  }
+
+  toggleTaskHintsOnly(): void {
+    this.taskHintsOnly = !this.taskHintsOnly
+    this.touch()
+  }
+
+  toggleDependencyGraph(): void {
+    this.showDependencyGraph = !this.showDependencyGraph
+    this.touch()
+  }
+
+  setActivityMember(memberID: string): void {
+    if (this.activityMember === memberID) return
+    this.activityMember = memberID
+    this.recompute()
+    this.touch()
+  }
+
+  setActivityKind(kind: ActivityKind | "all"): void {
+    if (this.activityKind === kind) return
+    this.activityKind = kind
+    this.recompute()
+    this.touch()
+  }
+
+  setActivityTask(taskID: string | null): void {
+    if (this.activityTaskID === taskID) return
+    this.activityTaskID = taskID
+    this.recompute()
+    this.touch()
+  }
+
+  toggleUsageSamples(): void {
+    this.showUsageSamples = !this.showUsageSamples
+    this.recompute()
+    this.touch()
+  }
+
+  setBudgetOpen(open: boolean): void {
+    if (this.budgetOpen === open) return
+    this.budgetOpen = open
+    this.touch()
+  }
+
+  toggleBudget(): void {
+    this.budgetOpen = !this.budgetOpen
+    this.touch()
+  }
+
+  goToAttention(target: { view: TabID; id?: string }): void {
+    this.tab = target.view
+    if (target.view === "tasks" && target.id && this.snapshot?.tasks.some((task) => task.id === target.id)) {
+      this.selectedTaskID = target.id
+    }
+    if (target.view === "activity" && target.id === "budget") this.budgetOpen = true
+    if (target.view === "activity" && target.id && target.id !== "budget") this.activityTaskID = target.id
+    this.recompute()
+    this.touch()
+  }
+
+  /** Opens the activity timeline filtered to one task (from the task detail). */
+  showTaskActivity(taskID: string): void {
+    this.activityTaskID = taskID
+    this.activityKind = "all"
+    this.tab = "activity"
+    this.recompute()
+    this.touch()
+  }
+
+  /** Clears a task filter set from the task detail. */
+  clearActivityTask(): void {
+    this.setActivityTask(null)
+  }
+
+  copySummaryText(): string {
+    return this.view?.result.summaryText ?? ""
+  }
+}

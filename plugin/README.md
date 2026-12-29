@@ -1,9 +1,9 @@
-# Harmes OpenCode Plugin (v0.4.0-dev)
+# Harmes OpenCode Plugin (v0.4.1-dev)
 
 Harmes 团队运行时的 **TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主，41 例 = plugin 26 + budget 15）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露 23/23/重启持久化/消息读取回执/成员生命周期事件/管理入口与结果回传/文件锁/唤醒治理/Skills 发现，verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25）/ CI Passed（PR #1 已合入 `main`；第十二轮 v0.4 提交 `76e1fad`/`0b04e00` 由 `main` run `52554707251` 验证两 job success，含 `sync.mjs --check`）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）、成员生命周期事件（ADR-0010）与 v0.4 团队管理入口（ADR-0011）已实现、未 Live Verified`。
+> 状态：`Implemented / Unit Tested（本地假宿主，95 例 = plugin 26 + budget 15 + v041 6 + panel 19 + gui-controller 12 + gui-render 17）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露 23/23/重启持久化/消息读取回执/成员生命周期事件/管理入口与结果回传/文件锁/唤醒治理/Skills 发现/终态投递 `msg_` id，verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25、K10）/ CI Passed（PR #1 已合入 `main`；v0.4 提交 `76e1fad`/`0b04e00` 由 run `52554707251` 验证；v0.4.1 见 EVIDENCE K）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）、成员生命周期事件（ADR-0010）、v0.4 团队管理入口（ADR-0011）与 v0.4.1 用量拆分/终态幂等/重叠启发式/只读面板（ADR-0012）已实现、未 Live Verified`。
 > 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
 > 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
 > 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。
@@ -12,7 +12,7 @@ Harmes 团队运行时的 **TypeScript 实现**：一个不修改 OpenCode 核�
 
 ```bash
 cd E:/hermes/plugin
-node --test test/*.test.ts      # 41 个用例（plugin 26 + budget 15），约 0.8s
+node --test test/*.test.ts      # 95 个用例（plugin 26 + budget 15 + v041 6 + panel 19 + gui-controller 12 + gui-render 17），约 1s
 ```
 
 ## 真实宿主运行记录（OpenCode v2.7.0 `serve`，2026-12-29）
@@ -104,6 +104,9 @@ HTTP 路径按已核实规则：`POST /api/rpc/harmes.team/<method>`，body `{ i
 | `tell` | `{ teamID, to: memberID \| "ALL", text, actor? }` | 用户以 `from:"user"` 身份给成员/全队发消息（消息事件含 `actor`） |
 | `pause` | `{ teamID, reason?, actor? }` | `{ teamID, status:"paused", reason }`：暂停并 interrupt 全体，变更类工具被拒 |
 | `resume` | `{ teamID, actor? }` | `{ teamID, status:"running" }`：恢复并向全体发通知唤醒 |
+| `panelScope` | `{}` | `{ sessionID, teams[{teamID, objective, status, role, memberID?, unread, counts, createdAt}] }`：只列调用会话作为 manager 或成员的团队（只读，ADR-0012） |
+| `panelSnapshot` | `{ teamID }` | `{ sessionID, teamID, serverTime, eventSeq, snapshot }`：仅界面字段（目标、成员、用量拆分、任务、文件锁、重叠、最近消息、独立验收记录、预算、结果投递）；无权 `panel_forbidden` |
+| `panelEvents` | `{ teamID, afterSeq?, limit? }` | `{ sessionID, teamID, eventSeq, events[], truncated }`：按序号分页（只读） |
 
 `create` 的执行顺序：先为每个成员 `ctx.session.create({ title, metadata:{harmes:{teamID,memberID,name,kind:"member"}}, agent?, model?, location: {directory} })`，
 再用成员真实 `sessionID` 写入团队状态，最后 `bootstrap` 把共享目标简报（目标、验收、约束、队友、预算、工具说明）
@@ -186,13 +189,26 @@ src/core/schema.ts    最小 Standard Schema v1 + Standard JSON Schema V1 实现
 src/core/types.ts     TeamState 数据模型（纯 JSON）
 src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定/管理入口/结果回传/通知治理/空闲唤醒/文件锁 + 每队互斥锁 + 会话事件同步
 src/core/tools.ts     23 个 team_* 工具定义与可读输出渲染（含 renderManagerStatus / renderResult）
-src/core/rpc.ts       harmes.team RPC 定义（9 方法）与输入 schema
+src/core/rpc.ts       harmes.team RPC 定义（12 方法，含 panelScope/panelSnapshot/panelEvents）与输入 schema
 src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
 src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
 test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、sessionInfo、spawnMember、permission.assert、event.subscribe、flushNotices
 test/plugin.test.ts   26 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、任务动作的成员生命周期事件与离线约束、暂停/恢复/中断/恢复事件与 actor 审计、23 个工具都暴露 draft-2020-12 JSON Schema、id/姓名寻址与重名、任务创建通知与初始任务通知、view 无 undefined 属性、v0.4 管理入口/权限与防递归/结果回传与失败记录/预算耗尽回传/文件锁/通知合并限流与空闲唤醒）
+test/v041.test.ts     6 个 v0.4.1 用例（终态投递三层幂等/并发双实例/宿主重放/失败重试、用量分量账本、重叠启发式、只读面板 RPC 范围与脱敏、旧状态兼容）
+test/panel.test.ts    19 个面板模型/夹具用例（视图模型、预算超额、独立验收缺失、事件去重与缺序、跨会话隔离、权限不足、重连、终态通知去重、脱敏摘要）
+test/gui-controller.test.ts 12 个面板控制器用例（会话切换丢弃迟到响应、事件缓冲与缺序刷新、重连、团队切换与筛选、释放重载）
+test/gui-render.test.ts     17 个视图渲染用例（manifest/包导出/图标/入口、全部 gui TS 语法剥离、12 夹具 × 4 页签 × 3 宽度 × 深/浅渲染、9 演示场景、键盘与语义色 token）
+test/fake-ui.ts       假 `ui` 库与 `view`（记录描述树，供渲染测试）
 test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读取、回退、部分失败与恢复、延迟基线、已有会话基线、重启恢复、并发观察与熔断一次、变更触发熔断、估算与 tokenBudget 分离、旧状态兼容、session.usage.updated 事件、重复/乱序 stale 事件幂等、多成员并发事件、熔断冻结与 member.offline）
 ```
+
+## 只读团队面板（v0.4.1，实验性 GUI 插件）
+
+- 代码在 `plugin/gui/`（`plugin.toml`：`id="harmes"`、`contract="1.23"`、`capabilities=["server-rpc"]`、`entry="init.ts"`），`package.json` 以 `exports["./gui-experimental"]` 指向它；服务端 RPC ID 仍为 `harmes.team`。
+- `init.ts` 注册命令「Harmes: 打开团队面板」（`/harmes`）与面板 `team-panel`（宽 420，移动端 tab）；只调用 `Server.RpcAsync("harmes.team", "panelScope" | "panelSnapshot" | "panelEvents")` 并订阅 `rpc.harmes.team.event`，不调用模型、不改变团队状态。
+- 视图模型（`model.ts`）、夹具（`fixtures.ts`，12 夹具 / 9 演示场景）、控制器（`state/controller.ts`）与视图（`views/*`）与宿主解耦；真实数据源与夹具数据源实现同一接口；演示模式恒显「演示数据 · 离线夹具」。
+- 完整说明、字段来源表与核验边界见 `docs/PANEL.md`；离线交互原型见 `tools/panel-demo/`（仅演示数据，UI 质量经反馈不佳、优化暂停）。
+- 已核验：真实 Desktop v2.7.0（隔离配置）插件列表加载 `Harmes 0.4.1-dev`；**面板本体尚未在真实宿主中打开截图**。
 
 闭环最小修复（ADR-0007）：`team_create_task` 向其他成员投递 `kind:"notice"`（不计消息预算）；`team_message` / `team_handoff` / `tell` 的收件人支持成员 id 或精确姓名（大小写不敏感；重名 `ambiguous_member`、未知 `member_not_found` 列出有效 id）；持有 claimed 任务时 `team_observe` 与 `team_claim` 提示 `team_complete → team_verify`。
 

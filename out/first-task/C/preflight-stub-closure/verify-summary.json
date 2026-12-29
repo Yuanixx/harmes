@@ -1,12 +1,12 @@
 {
   "base": "http://127.0.0.1:4198",
-  "at": "2026-12-29T15:35:22.096Z",
+  "at": "2026-12-29T16:38:29.107Z",
   "ok": true,
   "checks": [
     {
       "name": "real host loaded the harmes.team plugin as active",
       "ok": true,
-      "detail": "{\"id\":\"harmes.team\",\"source\":{\"type\":\"local\",\"path\":\"E:\\\\hermes\\\\plugin\"},\"features\":{\"server\":true},\"state\":{\"status\":\"active\"}}"
+      "detail": "{\"id\":\"harmes.team\",\"source\":{\"type\":\"local\",\"path\":\"E:\\\\hermes\\\\plugin\"},\"features\":{\"server\":true,\"gui\":true},\"state\":{\"status\":\"active\"}}"
     },
     {
       "name": "Harmes and team-collaboration skills are discovered as available skills",
@@ -16,7 +16,7 @@
     {
       "name": "global (config skills/) and project (.opencode/skills/) discovery paths both work",
       "ok": true,
-      "detail": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md | C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+      "detail": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\config\\skills\\harmes\\SKILL.md | C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
     },
     {
       "name": "tool team_create_task executed twice",
@@ -36,12 +36,12 @@
     {
       "name": "B received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_si18dr2k · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting"
+      "detail": "[Harmes · team team_jkitleyi · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting"
     },
     {
       "name": "C received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_si18dr2k · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_si18dr2k · idle wake]\nYou are idle and there is work waiting"
+      "detail": "[Harmes · team team_jkitleyi · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_jkitleyi · idle wake]\nYou are idle and there is work waiting"
     },
     {
       "name": "A (creator) did not receive its own task notice",
@@ -81,17 +81,17 @@
     {
       "name": "team_observe markRead records a read receipt for m1 by A",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798558517994}]"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798562304145}]"
     },
     {
       "name": "message.read event records member, message and via=observe",
       "ok": true,
-      "detail": "[{\"teamID\":\"team_si18dr2k\",\"seq\":59,\"at\":1798558517994,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
+      "detail": "[{\"teamID\":\"team_jkitleyi\",\"seq\":59,\"at\":1798562304145,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
     },
     {
       "name": "markRead is idempotent and read receipts are not charged to the message budget",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798558517994}] events=1 messagesSpent=1"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798562304145}] events=1 messagesSpent=1"
     },
     {
       "name": "tool team_complete executed by B",
@@ -141,7 +141,7 @@
     {
       "name": "event sequence records the message read receipt",
       "ok": true,
-      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798558517994}]}]"
+      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798562304145}]}]"
     },
     {
       "name": "every member's activity is recorded as member.busy and member.idle events",
@@ -161,7 +161,7 @@
     {
       "name": "post-completion tool call rejected with team_not_running",
       "ok": true,
-      "detail": "ERROR [team_not_running]: team team_si18dr2k is completed (all tasks verified)"
+      "detail": "ERROR [team_not_running]: team team_jkitleyi is completed (all tasks verified)"
     },
     {
       "name": "rejected call did not change team state",
@@ -221,17 +221,17 @@
     {
       "name": "an ordinary session is created as the team manager (agent build, model stub/stub-model)",
       "ok": true,
-      "detail": "manager=ses_d3d8eee96ffecx0QzMGIg3KuSl agent=build"
+      "detail": "manager=ses_d3d5529fcffe0DLckA8gXltt0R agent=build"
     },
     {
       "name": "ordinary session calls team_create and gets a teamID with 3 members",
       "ok": true,
-      "detail": "Created Harmes team team_wj4rr33b with 3 independent members: A=Agent A (ses_d3d8eee51ffea5aVi7oPIklr8m), B=Agent B (ses_d3d8eee48ffem7FVpwYuv7kUTc), C=Agent C "
+      "detail": "Created Harmes team team_2eft5opb with 3 independent members: A=Agent A (ses_d3d5529c1ffeX1lh9rnnmzwdoD), B=Agent B (ses_d3d5529b8ffevsHlXdiYVLvBLi), C=Agent C "
     },
     {
       "name": "team records the creating session as manager and creates A/B/C members inheriting its agent",
       "ok": true,
-      "detail": "manager=ses_d3d8eee96ffecx0QzMGIg3KuSl members=A:ses_d3d8eee51ffea5aVi7oPIklr8m,B:ses_d3d8eee48ffem7FVpwYuv7kUTc,C:ses_d3d8eee40ffe7jqyUoBqfsFxM1"
+      "detail": "manager=ses_d3d5529fcffe0DLckA8gXltt0R members=A:ses_d3d5529c1ffeX1lh9rnnmzwdoD,B:ses_d3d5529b8ffevsHlXdiYVLvBLi,C:ses_d3d5529b0ffexE9mLvOV19B13k"
     },
     {
       "name": "all 3 managed-team members received the shared goal brief",
@@ -241,17 +241,17 @@
     {
       "name": "team_list shows the manager's team",
       "ok": true,
-      "detail": "- team_wj4rr33b [running] tasks 0/0 verified · tokens 390/50000 · messages 0/30 · real-host managed team check: create a team from an ordinary session"
+      "detail": "- team_2eft5opb [running] tasks 0/0 verified · tokens 390/50000 · messages 0/30 · real-host managed team check: create a team from an ordinary session"
     },
     {
       "name": "team_status returns the manager view with manager metadata",
       "ok": true,
-      "detail": "Team team_wj4rr33b [running]\nGoal v1: real-host managed team check: create a team from an ordinary session\nAcceptance: 1) team created with 3 members, managed f"
+      "detail": "Team team_2eft5opb [running]\nGoal v1: real-host managed team check: create a team from an ordinary session\nAcceptance: 1) team created with 3 members, managed f"
     },
     {
       "name": "a manager cannot run a second active team at the same time (team_limit)",
       "ok": true,
-      "detail": "ERROR [team_limit]: session ses_d3d8eee96ffecx0QzMGIg3KuSl already manages 1 active team(s) (team_wj4rr33b); finish, cancel or reuse it before creating another "
+      "detail": "ERROR [team_limit]: session ses_d3d5529fcffe0DLckA8gXltt0R already manages 1 active team(s) (team_2eft5opb); finish, cancel or reuse it before creating another "
     },
     {
       "name": "team_create rejects budgets above the configured cap (budget_limit)",
@@ -261,12 +261,12 @@
     {
       "name": "a team member cannot create a nested team (member_cannot_create_team)",
       "ok": true,
-      "detail": "ERROR [member_cannot_create_team]: session ses_d3d8eee51ffea5aVi7oPIklr8m is a member of a Harmes team; team members cannot create nested teams"
+      "detail": "ERROR [member_cannot_create_team]: session ses_d3d5529c1ffeX1lh9rnnmzwdoD is a member of a Harmes team; team members cannot create nested teams"
     },
     {
       "name": "a team member cannot manage the team (not_team_manager)",
       "ok": true,
-      "detail": "ERROR [not_team_manager]: session ses_d3d8eee51ffea5aVi7oPIklr8m is not the manager of team team_wj4rr33b; only the session that called team_create can manage i"
+      "detail": "ERROR [not_team_manager]: session ses_d3d5529c1ffeX1lh9rnnmzwdoD is not the manager of team team_2eft5opb; only the session that called team_create can manage i"
     },
     {
       "name": "team_pause pauses the managed team",
@@ -306,12 +306,12 @@
     {
       "name": "team_result returns the full structured record and marks the result delivered once",
       "ok": true,
-      "detail": "Team team_wj4rr33b final result: completed (all tasks verified) · reward 1\nObjective: real-host managed team check: create a team from an ordinary session\nAccep"
+      "detail": "Team team_2eft5opb final result: completed (all tasks verified) · reward 1\nObjective: real-host managed team check: create a team from an ordinary session\nAccep"
     },
     {
       "name": "a terminal team frees the manager to create another; team_cancel ends it and delivers a cancelled result",
       "ok": true,
-      "detail": "team2=team_ri7dmbbt status=cancelled result=cancelled"
+      "detail": "team2=team_v2w26k9z status=cancelled result=cancelled"
     },
     {
       "name": "all 23 team_* tools were registered and exposed to the model",
@@ -319,7 +319,7 @@
       "detail": "seen=23 missing=- extra=-"
     }
   ],
-  "closureTeamID": "team_si18dr2k",
-  "lifecycleTeamID": "team_mlyuwwtb",
-  "managedTeamID": "team_wj4rr33b"
+  "closureTeamID": "team_jkitleyi",
+  "lifecycleTeamID": "team_auuhdge6",
+  "managedTeamID": "team_2eft5opb"
 }

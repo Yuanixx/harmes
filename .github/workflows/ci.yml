@@ -52,6 +52,9 @@ jobs:
       - name: small-tasks dryrun (no model)
         run: node tools/small-tasks/run.ts
 
+      - name: offline panel prototype bundle is up to date
+        run: node tools/panel-demo/build.mjs --check
+
       - name: upload dryrun evidence bundle
         uses: actions/upload-artifact@v4
         with:

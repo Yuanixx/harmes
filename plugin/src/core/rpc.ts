@@ -78,6 +78,23 @@ export const resumeSchema = object({
   actor: optional(S.string()),
 })
 
+/** Read-only panel scope: which teams the given host session may see (manager or member only). */
+export const panelScopeSchema = object({
+  sessionID: S.nonEmptyString(),
+})
+
+export const panelSnapshotSchema = object({
+  sessionID: S.nonEmptyString(),
+  teamID: S.nonEmptyString(),
+})
+
+export const panelEventsSchema = object({
+  sessionID: S.nonEmptyString(),
+  teamID: S.nonEmptyString(),
+  afterSeq: optional(S.number()),
+  limit: optional(S.positiveInt()),
+})
+
 export const eventEnvelopeSchema = object({
   teamID: S.nonEmptyString(),
   seq: S.number(),
@@ -102,6 +119,10 @@ export function buildRpcDefinition() {
       tell: { input: tellSchema, output: S.any() },
       pause: { input: pauseSchema, output: S.any() },
       resume: { input: resumeSchema, output: S.any() },
+      // Read-only panel surface (v0.4.1): scoped by the host-provided session id, never by team id alone.
+      panelScope: { input: panelScopeSchema, output: S.any() },
+      panelSnapshot: { input: panelSnapshotSchema, output: S.any() },
+      panelEvents: { input: panelEventsSchema, output: S.any() },
     },
     events: {
       event: { schema: eventEnvelopeSchema },

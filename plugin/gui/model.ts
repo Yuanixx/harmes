@@ -1,0 +1,2416 @@
+/**
+ * Harmes panel view model — pure TypeScript, no host or Node imports.
+ *
+ * Shared by the OpenCode GUI plugin (native, contract 1.23) and the offline prototype:
+ * both feed the same `PanelSnapshot` / `PanelEvent` shapes through the same data-source
+ * interface, so rendering never depends on where the data came from. The model never calls a
+ * model, never mutates a team and never fills gaps with guesses: missing data is reported as
+ * missing ("暂无拆分", "尚无独立验收记录", "未收到已读回执").
+ */
+
+// ------------------------------------------------------------------ shared types
+
+export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info"
+export type Severity = "high" | "medium" | "low" | "info"
+export type TeamStatus = "running" | "paused" | "completed" | "cancelled" | "budget_exhausted"
+
+export interface TokenBreakdown {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+export interface PanelGoal {
+  objective: string
+  acceptance: string[]
+  constraints: string[]
+  version?: number
+}
+
+export interface PanelUsage {
+  baseline: number | null
+  lastObserved: number | null
+  tokensObserved: number
+  breakdown?: TokenBreakdown
+}
+
+export interface PanelMember {
+  id: string
+  name: string
+  role: string
+  status: string
+  currentTask?: string
+  currentTaskTitle?: string
+  locks?: string[]
+  unread: number
+  usage?: PanelUsage
+}
+
+export interface PanelTask {
+  id: string
+  title: string
+  status: string
+  owner?: string
+  createdBy: string
+  deps: string[]
+  summary?: string
+  evidence?: string
+  verifiedBy?: string
+  verifyEvidence?: string
+}
+
+export interface PanelFileLock {
+  path: string
+  owner: string
+  taskID?: string
+  note?: string
+  acquiredAt: number
+}
+
+export interface TaskOverlap {
+  a: string
+  b: string
+  score: number
+  reasons: string[]
+  titles: { a: string; b: string }
+  owners: { a?: string; b?: string }
+  statuses: { a: string; b: string }
+}
+
+export interface PanelMessage {
+  id: string
+  seq: number
+  at: number
+  from: string
+  to: string[]
+  performative: string
+  text: string
+  refs: string[]
+  evidence?: string
+  readBy: string[]
+  deliveries?: Array<{ memberID: string; ok: boolean; error?: string }>
+}
+
+export interface PanelAcceptanceRecord {
+  id: string
+  at: number
+  source: string
+  status: "passed" | "failed" | "insufficient"
+  summary: string
+  evidence?: string
+  taskID?: string
+}
+
+export interface PanelManager {
+  sessionID: string
+  agent?: string
+  model?: unknown
+  createdAt: number
+  resultDeliveredAt?: number
+  resultDeliveryError?: string
+}
+
+export interface PanelBudget {
+  tokenBudget: number
+  tokensObserved: number
+  messageUnits?: number
+  maxMessages: number
+  messagesSpent: number
+  usage?: { breakdown?: TokenBreakdown }
+}
+
+export interface PanelWorldIntent {
+  memberID: string
+  name: string
+  status: string
+  taskID?: string
+  taskTitle?: string
+  locks: string[]
+  unread: number
+}
+
+export interface PanelSnapshot {
+  teamID: string
+  status: TeamStatus | string
+  reason?: string
+  reward?: number
+  goal: PanelGoal
+  manager?: PanelManager
+  members: PanelMember[]
+  tasks: PanelTask[]
+  budget: PanelBudget
+  fileLocks: PanelFileLock[]
+  overlaps: TaskOverlap[]
+  world: { intents: PanelWorldIntent[]; overlaps: TaskOverlap[] }
+  recentMessages: PanelMessage[]
+  independentAcceptance: PanelAcceptanceRecord[]
+  resultDelivery?: { deliveredAt?: number; error?: string; idempotencyKey?: string }
+  /** Optional cost figure; only present when the data source actually has one (never invented). */
+  usageCost?: { amount: number; currency: string; source?: string }
+  eventSeq: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PanelEvent {
+  teamID: string
+  seq: number
+  at: number
+  type: string
+  memberID?: string
+  taskID?: string
+  messageID?: string
+  data?: unknown
+}
+
+export interface PanelTeamSummary {
+  teamID: string
+  objective: string
+  status: TeamStatus | string
+  reason?: string
+  reward?: number
+  role: "manager" | "member"
+  memberID?: string
+  createdAt: number
+  updatedAt: number
+  eventSeq: number
+  counts: {
+    members: number
+    online: number
+    tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+    overlaps: number
+    unread?: number
+  }
+  budget: {
+    tokenBudget: number
+    tokensObserved: number
+    messagesSpent: number
+    maxMessages: number
+    breakdown?: TokenBreakdown
+  }
+  result?: { deliveredAt?: number; deliveryError?: string }
+}
+
+// ------------------------------------------------------------------ small helpers
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function toNum(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function toStr(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback
+}
+
+function toStrArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []
+}
+
+export function formatInt(value: number): string {
+  const safe = Number.isFinite(value) ? Math.round(value) : 0
+  return String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+}
+
+/** `ratio` is 0..1 (may exceed 1); 0.8 → "80%", 1.0015 → "100.2%". */
+export function formatPercent(ratio: number): string {
+  if (!Number.isFinite(ratio)) return "0%"
+  const value = ratio * 100
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+export function formatClock(at: number): string {
+  if (!Number.isFinite(at) || at <= 0) return "--:--:--"
+  const date = new Date(at)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—"
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+export function formatModel(model: unknown): string {
+  if (typeof model === "string") return model
+  if (!isRecord(model)) return ""
+  const provider = toStr(model.providerID)
+  const id = toStr(model.id)
+  const variant = toStr(model.variant)
+  const base = provider && id ? `${provider}/${id}` : id || provider
+  return variant ? `${base} · ${variant}` : base
+}
+
+export function normalizeBreakdown(raw: unknown): TokenBreakdown | undefined {
+  if (!isRecord(raw)) return undefined
+  const keys = ["input", "output", "reasoning", "cacheRead", "cacheWrite"] as const
+  if (!keys.some((key) => typeof raw[key] === "number" && Number.isFinite(raw[key]))) return undefined
+  return {
+    input: Math.max(0, toNum(raw.input)),
+    output: Math.max(0, toNum(raw.output)),
+    reasoning: Math.max(0, toNum(raw.reasoning)),
+    cacheRead: Math.max(0, toNum(raw.cacheRead)),
+    cacheWrite: Math.max(0, toNum(raw.cacheWrite)),
+  }
+}
+
+export function breakdownTotal(b: TokenBreakdown): number {
+  return b.input + b.output + b.reasoning + b.cacheRead + b.cacheWrite
+}
+
+export function isTerminalStatus(status: string): boolean {
+  return status === "completed" || status === "cancelled" || status === "budget_exhausted"
+}
+
+const STATUS_LABELS: Record<string, { label: string; tone: Tone }> = {
+  running: { label: "运行中", tone: "accent" },
+  paused: { label: "已暂停", tone: "warning" },
+  completed: { label: "已完成", tone: "success" },
+  cancelled: { label: "已取消", tone: "neutral" },
+  budget_exhausted: { label: "预算耗尽", tone: "danger" },
+}
+
+export function statusView(status: string): { label: string; tone: Tone; terminal: boolean } {
+  const meta = STATUS_LABELS[status] ?? { label: status || "未知", tone: "neutral" as Tone }
+  return { ...meta, terminal: isTerminalStatus(status) }
+}
+
+const MEMBER_STATUS: Record<string, { label: string; tone: Tone }> = {
+  working: { label: "工作中", tone: "accent" },
+  available: { label: "空闲可用", tone: "success" },
+  idle: { label: "空闲", tone: "neutral" },
+  offline: { label: "离线", tone: "danger" },
+}
+
+export function memberStatusView(status: string): { label: string; tone: Tone } {
+  return MEMBER_STATUS[status] ?? { label: status || "未知", tone: "neutral" }
+}
+
+const TASK_STATUS: Record<string, { label: string; tone: Tone }> = {
+  open: { label: "待认领", tone: "neutral" },
+  claimed: { label: "进行中", tone: "accent" },
+  done: { label: "已完成待验证", tone: "warning" },
+  verified: { label: "已验证", tone: "success" },
+}
+
+export function taskStatusView(status: string): { label: string; tone: Tone } {
+  return TASK_STATUS[status] ?? { label: status || "未知", tone: "neutral" }
+}
+
+export const TERMINAL_NOTICE_NOTE = "查看面板不会替成员标记已读，也不会改变团队状态。"
+
+// ------------------------------------------------------------------ normalisation (old states never crash)
+
+export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnapshot {
+  const record = isRecord(raw) ? raw : {}
+  const goalRaw = isRecord(record.goal) ? record.goal : {}
+  const goal: PanelGoal = {
+    objective: toStr(goalRaw.objective),
+    acceptance: toStrArray(goalRaw.acceptance),
+    constraints: toStrArray(goalRaw.constraints),
+    version: typeof goalRaw.version === "number" ? goalRaw.version : undefined,
+  }
+  const membersRaw = Array.isArray(record.members) ? record.members : []
+  const members: PanelMember[] = membersRaw.filter(isRecord).map((m) => {
+    const usageRaw = isRecord(m.usage) ? m.usage : undefined
+    const breakdown = usageRaw ? normalizeBreakdown(usageRaw.breakdown) : undefined
+    return {
+      id: toStr(m.id),
+      name: toStr(m.name, toStr(m.id, "?")),
+      role: toStr(m.role, "teammate"),
+      status: toStr(m.status, "available"),
+      ...(typeof m.currentTask === "string" ? { currentTask: m.currentTask } : {}),
+      ...(typeof m.currentTaskTitle === "string" ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      ...(Array.isArray(m.locks) ? { locks: toStrArray(m.locks) } : {}),
+      unread: Math.max(0, toNum(m.unread)),
+      ...(usageRaw
+        ? {
+            usage: {
+              baseline: typeof usageRaw.baseline === "number" ? usageRaw.baseline : null,
+              lastObserved: typeof usageRaw.lastObserved === "number" ? usageRaw.lastObserved : null,
+              tokensObserved: Math.max(0, toNum(usageRaw.tokensObserved)),
+              ...(breakdown ? { breakdown } : {}),
+            },
+          }
+        : {}),
+    }
+  })
+  const tasksRaw = Array.isArray(record.tasks) ? record.tasks : []
+  const tasks: PanelTask[] = tasksRaw.filter(isRecord).map((t) => ({
+    id: toStr(t.id),
+    title: toStr(t.title, "(无标题)"),
+    status: toStr(t.status, "open"),
+    ...(typeof t.owner === "string" ? { owner: t.owner } : {}),
+    createdBy: toStr(t.createdBy),
+    deps: toStrArray(t.deps),
+    ...(typeof t.summary === "string" ? { summary: t.summary } : {}),
+    ...(typeof t.evidence === "string" ? { evidence: t.evidence } : {}),
+    ...(typeof t.verifiedBy === "string" ? { verifiedBy: t.verifiedBy } : {}),
+    ...(typeof t.verifyEvidence === "string" ? { verifyEvidence: t.verifyEvidence } : {}),
+  }))
+  const budgetRaw = isRecord(record.budget) ? record.budget : {}
+  const ledger = isRecord(budgetRaw.usage) ? budgetRaw.usage : undefined
+  const budgetBreakdown = normalizeBreakdown(ledger?.breakdown) ?? normalizeBreakdown(budgetRaw.breakdown)
+  const budget: PanelBudget = {
+    tokenBudget: Math.max(0, toNum(budgetRaw.tokenBudget)),
+    tokensObserved: Math.max(0, toNum(budgetRaw.tokensObserved)),
+    messageUnits: Math.max(0, toNum(budgetRaw.messageUnits)),
+    maxMessages: Math.max(0, toNum(budgetRaw.maxMessages)),
+    messagesSpent: Math.max(0, toNum(budgetRaw.messagesSpent)),
+    ...(budgetBreakdown ? { usage: { breakdown: budgetBreakdown } } : {}),
+  }
+  const fileLocks: PanelFileLock[] = (Array.isArray(record.fileLocks) ? record.fileLocks : [])
+    .filter(isRecord)
+    .map((lock) => ({
+      path: toStr(lock.path),
+      owner: toStr(lock.owner),
+      ...(typeof lock.taskID === "string" ? { taskID: lock.taskID } : {}),
+      ...(typeof lock.note === "string" ? { note: lock.note } : {}),
+      acquiredAt: toNum(lock.acquiredAt),
+    }))
+  const overlaps: TaskOverlap[] = (Array.isArray(record.overlaps) ? record.overlaps : [])
+    .filter(isRecord)
+    .map((o) => ({
+      a: toStr(o.a),
+      b: toStr(o.b),
+      score: toNum(o.score),
+      reasons: toStrArray(o.reasons),
+      titles: { a: toStr(isRecord(o.titles) ? o.titles.a : ""), b: toStr(isRecord(o.titles) ? o.titles.b : "") },
+      owners: {
+        ...(isRecord(o.owners) && typeof o.owners.a === "string" ? { a: o.owners.a } : {}),
+        ...(isRecord(o.owners) && typeof o.owners.b === "string" ? { b: o.owners.b } : {}),
+      },
+      statuses: {
+        a: toStr(isRecord(o.statuses) ? o.statuses.a : "open", "open"),
+        b: toStr(isRecord(o.statuses) ? o.statuses.b : "open", "open"),
+      },
+    }))
+  const messages: PanelMessage[] = (Array.isArray(record.recentMessages) ? record.recentMessages : [])
+    .filter(isRecord)
+    .map((m) => ({
+      id: toStr(m.id),
+      seq: toNum(m.seq),
+      at: toNum(m.at),
+      from: toStr(m.from),
+      to: toStrArray(m.to),
+      performative: toStr(m.performative, "message"),
+      text: toStr(m.text),
+      refs: toStrArray(m.refs),
+      ...(typeof m.evidence === "string" ? { evidence: m.evidence } : {}),
+      readBy: toStrArray(m.readBy),
+      ...(Array.isArray(m.deliveries)
+        ? {
+            deliveries: m.deliveries.filter(isRecord).map((d) => ({
+              memberID: toStr(d.memberID),
+              ok: d.ok !== false,
+              ...(typeof d.error === "string" ? { error: d.error } : {}),
+            })),
+          }
+        : {}),
+    }))
+  const acceptanceRaw = Array.isArray(record.independentAcceptance) ? record.independentAcceptance : []
+  const independentAcceptance: PanelAcceptanceRecord[] = acceptanceRaw
+    .filter(isRecord)
+    .filter((a) => a.status === "passed" || a.status === "failed" || a.status === "insufficient")
+    .map((a) => ({
+      id: toStr(a.id),
+      at: toNum(a.at),
+      source: toStr(a.source, "independent"),
+      status: a.status as PanelAcceptanceRecord["status"],
+      summary: toStr(a.summary),
+      ...(typeof a.evidence === "string" ? { evidence: a.evidence } : {}),
+      ...(typeof a.taskID === "string" ? { taskID: a.taskID } : {}),
+    }))
+  const managerRaw = isRecord(record.manager) ? record.manager : undefined
+  const manager: PanelManager | undefined = managerRaw
+    ? {
+        sessionID: toStr(managerRaw.sessionID),
+        ...(typeof managerRaw.agent === "string" ? { agent: managerRaw.agent } : {}),
+        ...(managerRaw.model !== undefined ? { model: managerRaw.model } : {}),
+        createdAt: toNum(managerRaw.createdAt),
+        ...(typeof managerRaw.resultDeliveredAt === "number" ? { resultDeliveredAt: managerRaw.resultDeliveredAt } : {}),
+        ...(typeof managerRaw.resultDeliveryError === "string" ? { resultDeliveryError: managerRaw.resultDeliveryError } : {}),
+      }
+    : undefined
+  const deliveryRaw = isRecord(record.resultDelivery) ? record.resultDelivery : undefined
+  const deliveredAt =
+    typeof deliveryRaw?.deliveredAt === "number"
+      ? deliveryRaw.deliveredAt
+      : typeof manager?.resultDeliveredAt === "number"
+        ? manager.resultDeliveredAt
+        : undefined
+  const deliveryError =
+    typeof deliveryRaw?.error === "string" ? deliveryRaw.error : manager?.resultDeliveryError
+  const teamID = toStr(record.teamID, fallbackTeamID)
+  const worldRaw = isRecord(record.world) ? record.world : undefined
+  const intents: PanelWorldIntent[] = Array.isArray(worldRaw?.intents)
+    ? (worldRaw!.intents as unknown[]).filter(isRecord).map((intent) => ({
+        memberID: toStr(intent.memberID),
+        name: toStr(intent.name),
+        status: toStr(intent.status),
+        ...(typeof intent.taskID === "string" ? { taskID: intent.taskID } : {}),
+        ...(typeof intent.taskTitle === "string" ? { taskTitle: intent.taskTitle } : {}),
+        locks: toStrArray(intent.locks),
+        unread: Math.max(0, toNum(intent.unread)),
+      }))
+    : members.map((m) => ({
+        memberID: m.id,
+        name: m.name,
+        status: m.status,
+        ...(m.currentTask ? { taskID: m.currentTask } : {}),
+        ...(m.currentTaskTitle ? { taskTitle: m.currentTaskTitle } : {}),
+        locks: m.locks ?? [],
+        unread: m.unread,
+      }))
+  const costRaw = isRecord(record.usageCost) ? record.usageCost : undefined
+  const usageCost =
+    costRaw && typeof costRaw.amount === "number" && Number.isFinite(costRaw.amount)
+      ? {
+          amount: costRaw.amount,
+          currency: toStr(costRaw.currency, "USD"),
+          ...(typeof costRaw.source === "string" ? { source: costRaw.source } : {}),
+        }
+      : undefined
+  return {
+    teamID,
+    status: toStr(record.status, "running"),
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    ...(typeof record.reward === "number" ? { reward: record.reward } : {}),
+    goal,
+    ...(manager ? { manager } : {}),
+    members,
+    tasks,
+    budget,
+    fileLocks,
+    overlaps,
+    world: { intents, overlaps },
+    recentMessages: messages,
+    independentAcceptance,
+    ...(deliveryRaw || deliveredAt !== undefined || deliveryError !== undefined
+      ? {
+          resultDelivery: {
+            ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+            ...(deliveryError !== undefined ? { error: deliveryError } : {}),
+            idempotencyKey: toStr(deliveryRaw?.idempotencyKey, `harmes-result-${teamID}`),
+          },
+        }
+      : {}),
+    ...(usageCost ? { usageCost } : {}),
+    eventSeq: Math.max(0, toNum(record.eventSeq)),
+    createdAt: toNum(record.createdAt),
+    updatedAt: toNum(record.updatedAt),
+  }
+}
+
+export function normalizeEvent(raw: unknown): PanelEvent | null {
+  if (!isRecord(raw)) return null
+  const seq = toNum(raw.seq, NaN)
+  const type = toStr(raw.type)
+  const teamID = toStr(raw.teamID)
+  if (!Number.isFinite(seq) || seq <= 0 || type.length === 0 || teamID.length === 0) return null
+  return {
+    teamID,
+    seq,
+    at: toNum(raw.at),
+    type,
+    ...(typeof raw.memberID === "string" ? { memberID: raw.memberID } : {}),
+    ...(typeof raw.taskID === "string" ? { taskID: raw.taskID } : {}),
+    ...(typeof raw.messageID === "string" ? { messageID: raw.messageID } : {}),
+    ...(raw.data !== undefined ? { data: raw.data } : {}),
+  }
+}
+
+// ------------------------------------------------------------------ budget & usage
+
+export interface BreakdownPart {
+  key: keyof TokenBreakdown
+  label: string
+  value: number
+  share: number
+}
+
+export interface BudgetView {
+  tokenBudget: number
+  tokensObserved: number
+  ratio: number
+  percent: number
+  percentLabel: string
+  overBy: number
+  tone: "accent" | "warning" | "danger" | "neutral"
+  barValue: number
+  barMax: number
+  messagesSpent: number
+  maxMessages: number
+  messagesOver: boolean
+  warning: { level: "mild" | "strong"; text: string } | null
+  breakdown: {
+    hasDetail: boolean
+    parts: BreakdownPart[]
+    sum: number
+    uncovered: number
+    cacheReadShare: number | null
+    note: string
+  }
+  totals: {
+    processed: number
+    generated: number
+    output: number
+    reasoning: number
+    cacheRead: number
+    cacheWrite: number
+    input: number
+    cost: { amount: number; currency: string; source?: string } | null
+  }
+  exhaustion: { trigger: "tokens" | "messages" | "unknown"; label: string } | null
+  eta: null
+}
+
+const BREAKDOWN_LABELS: Array<{ key: keyof TokenBreakdown; label: string }> = [
+  { key: "input", label: "输入（未缓存）" },
+  { key: "output", label: "输出" },
+  { key: "reasoning", label: "推理" },
+  { key: "cacheRead", label: "缓存读取" },
+  { key: "cacheWrite", label: "缓存写入" },
+]
+
+export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []): BudgetView {
+  const tokensObserved = snapshot.budget.tokensObserved
+  const tokenBudget = snapshot.budget.tokenBudget
+  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const percent = ratio * 100
+  const overBy = Math.max(0, tokensObserved - tokenBudget)
+  const exhausted = snapshot.status === "budget_exhausted"
+  const lastExhaust = [...events].reverse().find((event) => event.type === "budget.exhausted")
+  const triggerRaw = isRecord(lastExhaust?.data) ? toStr(lastExhaust!.data.trigger) : ""
+  let exhaustion: BudgetView["exhaustion"] = null
+  if (exhausted) {
+    const trigger = triggerRaw === "observed_tokens" ? "tokens" : triggerRaw === "message_count" ? "messages" : "unknown"
+    const label =
+      trigger === "tokens"
+        ? "Token 预算耗尽"
+        : trigger === "messages"
+          ? "消息条数预算耗尽"
+          : /message/i.test(snapshot.reason ?? "")
+            ? "消息条数预算耗尽"
+            : "预算耗尽"
+    exhaustion = { trigger, label }
+  }
+  const tone: BudgetView["tone"] = exhausted || overBy > 0 || ratio >= 0.95 ? "danger" : ratio >= 0.8 ? "warning" : "accent"
+  let warning: BudgetView["warning"] = null
+  if (exhausted) {
+    warning = {
+      level: "strong",
+      text:
+        triggerRaw === "message_count" || /message/i.test(snapshot.reason ?? "")
+          ? `消息条数预算已耗尽：${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`
+          : `Token 预算已耗尽：${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}${overBy > 0 ? `（超额 ${formatInt(overBy)}）` : ""}`,
+    }
+  } else if (overBy > 0 || ratio >= 0.95) {
+    warning = {
+      level: "strong",
+      text: `Token 预算即将耗尽：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+    }
+  } else if (ratio >= 0.8) {
+    warning = {
+      level: "mild",
+      text: `Token 预算提醒：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+    }
+  }
+  const split = snapshot.budget.usage?.breakdown
+  const splitSum = split ? breakdownTotal(split) : 0
+  const hasDetail = !!split && splitSum > 0
+  const parts: BreakdownPart[] = hasDetail
+    ? BREAKDOWN_LABELS.map(({ key, label }) => ({
+        key,
+        label,
+        value: split![key],
+        share: splitSum > 0 ? split![key] / splitSum : 0,
+      }))
+    : []
+  const uncovered = hasDetail ? Math.max(0, tokensObserved - splitSum) : tokensObserved
+  const breakdown: BudgetView["breakdown"] = {
+    hasDetail,
+    parts,
+    sum: splitSum,
+    uncovered,
+    cacheReadShare: hasDetail && splitSum > 0 ? split!.cacheRead / splitSum : null,
+    note: hasDetail
+      ? uncovered > 0
+        ? `明细覆盖 ${formatInt(splitSum)} / ${formatInt(tokensObserved)} tokens（其余 ${formatInt(uncovered)} 无分项）`
+        : ""
+      : "暂无拆分",
+  }
+  const totals: BudgetView["totals"] = {
+    processed: tokensObserved,
+    generated: hasDetail ? split!.output + split!.reasoning : 0,
+    output: hasDetail ? split!.output : 0,
+    reasoning: hasDetail ? split!.reasoning : 0,
+    cacheRead: hasDetail ? split!.cacheRead : 0,
+    cacheWrite: hasDetail ? split!.cacheWrite : 0,
+    input: hasDetail ? split!.input : 0,
+    cost: snapshot.usageCost ?? null,
+  }
+  return {
+    tokenBudget,
+    tokensObserved,
+    ratio,
+    percent,
+    percentLabel: formatPercent(ratio),
+    overBy,
+    tone,
+    // The bar fills at 100% when over budget; the real numerator and overage stay in the label.
+    barValue: tokenBudget > 0 ? Math.min(tokensObserved, tokenBudget) : tokensObserved,
+    barMax: tokenBudget > 0 ? tokenBudget : Math.max(tokensObserved, 1),
+    messagesSpent: snapshot.budget.messagesSpent,
+    maxMessages: snapshot.budget.maxMessages,
+    messagesOver: snapshot.budget.maxMessages > 0 && snapshot.budget.messagesSpent > snapshot.budget.maxMessages,
+    warning,
+    breakdown,
+    totals,
+    exhaustion,
+    // Never estimate time-to-exhaustion: sample count/spacing is not reliable enough to promise an ETA.
+    eta: null,
+  }
+}
+
+// ------------------------------------------------------------------ members, tasks, locks
+
+export interface MemberView {
+  id: string
+  name: string
+  role: string
+  status: string
+  statusLabel: string
+  statusTone: Tone
+  currentTask?: string
+  currentTaskTitle?: string
+  locks: string[]
+  unread: number
+  tokensObserved: number
+  breakdown?: TokenBreakdown
+  offline: boolean
+  usageShare: number | null
+}
+
+export function buildMembers(snapshot: PanelSnapshot): MemberView[] {
+  const total = snapshot.members.reduce((sum, m) => sum + (m.usage?.tokensObserved ?? 0), 0)
+  return snapshot.members.map((m) => {
+    const status = memberStatusView(m.status)
+    const tokens = m.usage?.tokensObserved ?? 0
+    return {
+      id: m.id,
+      name: m.name,
+      role: m.role,
+      status: m.status,
+      statusLabel: status.label,
+      statusTone: status.tone,
+      ...(m.currentTask ? { currentTask: m.currentTask } : {}),
+      ...(m.currentTaskTitle ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      locks: m.locks ?? snapshot.fileLocks.filter((lock) => lock.owner === m.id).map((lock) => lock.path),
+      unread: m.unread,
+      tokensObserved: tokens,
+      ...(m.usage?.breakdown ? { breakdown: m.usage.breakdown } : {}),
+      offline: m.status === "offline",
+      usageShare: total > 0 ? tokens / total : null,
+    }
+  })
+}
+
+export interface TaskCard extends PanelTask {
+  ownerName?: string
+  ownerOffline: boolean
+  depsPending: string[]
+  blocked: boolean
+  hints: string[]
+  evidenceMissing: { summary: boolean; evidence: boolean; verification: boolean }
+  overlapWith: string[]
+  locks: string[]
+}
+
+export interface TasksView {
+  columns: Array<{ status: "open" | "claimed" | "done" | "verified"; label: string; tone: Tone; tasks: TaskCard[] }>
+  counts: { total: number; open: number; claimed: number; done: number; verified: number }
+  edges: Array<{ from: string; to: string; pending: boolean }>
+  locks: Array<PanelFileLock & { ownerName: string; taskTitle?: string }>
+  overlaps: TaskOverlap[]
+}
+
+export function buildTasks(snapshot: PanelSnapshot): TasksView {
+  const byID = new Map(snapshot.tasks.map((task) => [task.id, task]))
+  const memberName = new Map(snapshot.members.map((member) => [member.id, member.name]))
+  const memberStatus = new Map(snapshot.members.map((member) => [member.id, member.status]))
+  const overlapMap = new Map<string, string[]>()
+  for (const overlap of snapshot.overlaps) {
+    overlapMap.set(overlap.a, [...(overlapMap.get(overlap.a) ?? []), overlap.b])
+    overlapMap.set(overlap.b, [...(overlapMap.get(overlap.b) ?? []), overlap.a])
+  }
+  const cards: TaskCard[] = snapshot.tasks.map((task) => {
+    const depsPending = task.deps.filter((dep) => {
+      const target = byID.get(dep)
+      return !target || (target.status !== "done" && target.status !== "verified")
+    })
+    const ownerOffline = !!task.owner && memberStatus.get(task.owner) === "offline"
+    const hints: string[] = []
+    if (task.status === "open" && depsPending.length > 0) hints.push(`依赖未满足：${depsPending.join(", ")}`)
+    if (task.status === "claimed" && ownerOffline) hints.push("负责人离线")
+    const evidenceMissing = {
+      summary: task.status === "done" || task.status === "verified" ? !task.summary || task.summary.trim().length === 0 : false,
+      evidence: task.status === "done" || task.status === "verified" ? !task.evidence || task.evidence.trim().length === 0 : false,
+      verification:
+        task.status === "verified" ? !task.verifiedBy || !task.verifyEvidence || task.verifyEvidence.trim().length === 0 : false,
+    }
+    if (task.status === "done" && (evidenceMissing.summary || evidenceMissing.evidence)) hints.push("完成证据缺失")
+    if (task.status === "verified" && evidenceMissing.verification) hints.push("验证证据缺失")
+    return {
+      ...task,
+      ...(task.owner ? { ownerName: memberName.get(task.owner) ?? task.owner } : {}),
+      ownerOffline,
+      depsPending,
+      blocked: task.status === "open" && depsPending.length > 0,
+      hints,
+      evidenceMissing,
+      overlapWith: overlapMap.get(task.id) ?? [],
+      locks: snapshot.fileLocks.filter((lock) => lock.taskID === task.id).map((lock) => lock.path),
+    }
+  })
+  const statusOrder: Array<"open" | "claimed" | "done" | "verified"> = ["open", "claimed", "done", "verified"]
+  const columns = statusOrder.map((status) => {
+    const meta = taskStatusView(status)
+    return {
+      status,
+      label: meta.label,
+      tone: meta.tone,
+      tasks: cards.filter((task) => (TASK_STATUS[task.status] ? task.status : "open") === status),
+    }
+  })
+  const counts = {
+    total: snapshot.tasks.length,
+    open: cards.filter((t) => t.status === "open").length,
+    claimed: cards.filter((t) => t.status === "claimed").length,
+    done: cards.filter((t) => t.status === "done").length,
+    verified: cards.filter((t) => t.status === "verified").length,
+  }
+  const edges: TasksView["edges"] = []
+  for (const task of snapshot.tasks) {
+    for (const dep of task.deps) {
+      const target = byID.get(dep)
+      edges.push({ from: dep, to: task.id, pending: !target || (target.status !== "done" && target.status !== "verified") })
+    }
+  }
+  const locks = snapshot.fileLocks.map((lock) => ({
+    ...lock,
+    ownerName: memberName.get(lock.owner) ?? lock.owner,
+    ...(lock.taskID && byID.get(lock.taskID) ? { taskTitle: byID.get(lock.taskID)!.title } : {}),
+  }))
+  return { columns, counts, edges, locks, overlaps: snapshot.overlaps }
+}
+
+// ------------------------------------------------------------------ diagnostics (separate from real state)
+
+const AUTH_ERROR_PATTERN = /(^|\D)401(\D|$)|unauthori[sz]ed|authentication|invalid[_\s-]*api[_\s-]*key|api[_\s-]*key[_\s-]*invalid|incorrect api key|invalid x-api-key/i
+
+export function isAuthErrorMessage(message: string): boolean {
+  return AUTH_ERROR_PATTERN.test(message)
+}
+
+export interface Diagnostic {
+  kind: "auth_failure" | "usage_sampling" | "delivery_failure" | "terminal_delivery"
+  severity: Severity
+  title: string
+  detail: string
+  memberIDs: string[]
+  evidenceSeqs: number[]
+  recovery?: string
+  structured: boolean
+}
+
+function eventError(event: PanelEvent): string {
+  return isRecord(event.data) ? toStr(event.data.error) : ""
+}
+
+export function diagnose(snapshot: PanelSnapshot, events: PanelEvent[]): Diagnostic[] {
+  const out: Diagnostic[] = []
+  const failed = events.filter((event) => event.type === "usage.sample_failed" && eventError(event).length > 0)
+  if (failed.length > 0) {
+    const auth = failed.filter((event) => isAuthErrorMessage(eventError(event)))
+    const authMembers = new Set(auth.map((event) => event.memberID ?? "?"))
+    const allMembersFailed = snapshot.members.length > 0 && snapshot.members.every((member) => authMembers.has(member.id))
+    const zeroProgress =
+      snapshot.tasks.length === 0 &&
+      snapshot.budget.tokensObserved === 0 &&
+      snapshot.members.every((member) => (member.usage?.tokensObserved ?? 0) === 0)
+    if (allMembersFailed && auth.length >= 3 && zeroProgress && (snapshot.status === "running" || snapshot.status === "paused")) {
+      out.push({
+        kind: "auth_failure",
+        severity: "high",
+        title: "疑似全员鉴权失败",
+        detail: `服务端状态仍为「${statusView(snapshot.status).label}」；已有 ${auth.length} 次用量采样返回结构化鉴权错误，任务 0 项、用量 0。成员：${[...authMembers].join(", ")}`,
+        memberIDs: [...authMembers],
+        evidenceSeqs: auth.map((event) => event.seq),
+        recovery: "检查成员会话所用模型的 API Key / 额度 / 权限后重新运行；本面板只读，不会自动重试或唤醒成员。",
+        structured: true,
+      })
+    } else if (auth.length > 0) {
+      out.push({
+        kind: "usage_sampling",
+        severity: "medium",
+        title: "用量采样出现鉴权错误",
+        detail: `${auth.length} 次采样报鉴权错误；用量账本对这些读取保持不变，未把未知用量当作 0。`,
+        memberIDs: [...authMembers],
+        evidenceSeqs: auth.map((event) => event.seq),
+        recovery: "检查对应成员会话的模型凭据。",
+        structured: true,
+      })
+    } else {
+      out.push({
+        kind: "usage_sampling",
+        severity: "low",
+        title: "用量采样失败",
+        detail: `${failed.length} 次用量读取失败；账本保持上一次高水位，未把失败当作 0。`,
+        memberIDs: [...new Set(failed.map((event) => event.memberID ?? "?"))],
+        evidenceSeqs: failed.map((event) => event.seq),
+        structured: true,
+      })
+    }
+  }
+  const deliveryFailures = events.filter(
+    (event) => event.type === "message.delivery_failed" || event.type === "notice.delivery_failed",
+  )
+  if (deliveryFailures.length > 0) {
+    out.push({
+      kind: "delivery_failure",
+      severity: "medium",
+      title: "消息投递失败",
+      detail: `${deliveryFailures.length} 次投递失败（${deliveryFailures.map((event) => event.type).join(" / ")}）。`,
+      memberIDs: [...new Set(deliveryFailures.map((event) => event.memberID ?? "?"))],
+      evidenceSeqs: deliveryFailures.map((event) => event.seq),
+      structured: true,
+    })
+  }
+  const terminalFailures = events.filter((event) => event.type === "team.result_delivery_failed")
+  if (terminalFailures.length > 0) {
+    const last = terminalFailures[terminalFailures.length - 1]
+    out.push({
+      kind: "terminal_delivery",
+      severity: "high",
+      title: "终态结果投递失败",
+      detail: `向管理器会话投递最终结果失败：${eventError(last) || "未知错误"}`,
+      memberIDs: [],
+      evidenceSeqs: terminalFailures.map((event) => event.seq),
+      recovery: "结果仍保存在团队状态中，可在管理器会话查看 team_result；重试投递需由服务端发起。",
+      structured: true,
+    })
+  }
+  return out
+}
+
+// ------------------------------------------------------------------ attention (top 3)
+
+export interface AttentionItem {
+  id: string
+  severity: Severity
+  tone: Tone
+  title: string
+  detail: string
+  target?: { view: "overview" | "tasks" | "activity" | "results"; id?: string }
+}
+
+const SEVERITY_RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2, info: 3 }
+
+export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = []): AttentionItem[] {
+  const items: AttentionItem[] = []
+  const budget = buildBudget(snapshot, events)
+  const tasks = buildTasks(snapshot)
+  const diagnostics = diagnose(snapshot, events)
+  const status = statusView(snapshot.status)
+
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.kind === "auth_failure") {
+      items.push({
+        id: "diagnostic:auth",
+        severity: "high",
+        tone: "danger",
+        title: "疑似全员鉴权失败",
+        detail: diagnostic.detail,
+        target: { view: "activity" },
+      })
+    }
+    if (diagnostic.kind === "terminal_delivery") {
+      items.push({
+        id: "diagnostic:terminal_delivery",
+        severity: "high",
+        tone: "danger",
+        title: "终态结果投递失败",
+        detail: diagnostic.detail,
+        target: { view: "results" },
+      })
+    }
+  }
+
+  if (snapshot.status === "budget_exhausted") {
+    const label = budget.exhaustion?.label ?? "预算耗尽"
+    items.push({
+      id: "budget:exhausted",
+      severity: "high",
+      tone: "danger",
+      title: label,
+      detail:
+        budget.exhaustion?.trigger === "messages"
+          ? `消息 ${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}，已超过上限；终态 reward ${snapshot.reward ?? 0}。`
+          : `已用 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}；终态 reward ${snapshot.reward ?? 0}。`,
+      target: { view: "activity", id: "budget" },
+    })
+  } else if (budget.warning) {
+    items.push({
+      id: "budget:warning",
+      severity: budget.warning.level === "strong" ? "high" : "medium",
+      tone: budget.warning.level === "strong" ? "danger" : "warning",
+      title: budget.warning.level === "strong" ? "预算即将耗尽" : "预算已用超过 80%",
+      detail: budget.warning.text,
+      target: { view: "activity", id: "budget" },
+    })
+  }
+
+  if (!status.terminal && snapshot.members.length > 0) {
+    const offline = snapshot.members.filter((member) => member.status === "offline")
+    if (offline.length > 0) {
+      const allOffline = offline.length === snapshot.members.length
+      items.push({
+        id: "members:offline",
+        severity: allOffline ? "high" : "medium",
+        tone: allOffline ? "danger" : "warning",
+        title: allOffline ? "全部成员离线" : `${offline.length} 名成员离线`,
+        detail: `离线成员：${offline.map((member) => `${member.name} (${member.id})`).join("、")}。离线成员无法行动或接收任务，负责人离线时其任务仍保持原状态。`,
+        target: { view: "overview" },
+      })
+    }
+  }
+
+  if (snapshot.overlaps.length > 0 && !status.terminal) {
+    const pairs = snapshot.overlaps.map((overlap) => `${overlap.a} ↔ ${overlap.b}`).join("、")
+    items.push({
+      id: "overlap:active",
+      severity: "medium",
+      tone: "warning",
+      title: "疑似重复工作",
+      detail: `任务 ${pairs} 标题/路径高度相似（启发式提醒，仅作提醒，不会自动取消、合并或重分配）。`,
+      target: { view: "tasks", id: snapshot.overlaps[0].a },
+    })
+  }
+
+  const offlineOwnerTasks = status.terminal
+    ? []
+    : snapshot.tasks.filter((task) => task.status === "claimed" && task.owner && snapshot.members.find((m) => m.id === task.owner)?.status === "offline")
+  if (offlineOwnerTasks.length > 0) {
+    items.push({
+      id: "tasks:owner_offline",
+      severity: "medium",
+      tone: "warning",
+      title: "任务负责人离线",
+      detail: offlineOwnerTasks.map((task) => `${task.id}（${task.owner}）`).join("、") + " 仍处于进行中；需要管理器决定后续处理。",
+      target: { view: "tasks", id: offlineOwnerTasks[0].id },
+    })
+  }
+
+  if (status.terminal) {
+    const unfinished = snapshot.tasks.filter((task) => task.status !== "verified")
+    if (unfinished.length > 0) {
+      items.push({
+        id: "tasks:unfinished",
+        severity: "medium",
+        tone: "warning",
+        title: `${unfinished.length} 项任务未通过验证`,
+        detail: `未验证任务：${unfinished.map((task) => `${task.id}（${taskStatusView(task.status).label}）`).join("、")}。`,
+        target: { view: "results" },
+      })
+    }
+    if (snapshot.manager && snapshot.resultDelivery?.deliveredAt === undefined && !snapshot.resultDelivery?.error) {
+      items.push({
+        id: "result:not_delivered",
+        severity: "medium",
+        tone: "warning",
+        title: "终态结果尚未送达管理器",
+        detail: "团队已到终态，但尚无 resultDeliveredAt 记录；结果仍保存在团队状态中。",
+        target: { view: "results" },
+      })
+    }
+    if (snapshot.independentAcceptance.length === 0) {
+      items.push({
+        id: "acceptance:missing",
+        severity: "low",
+        tone: "neutral",
+        title: "尚无独立验收记录",
+        detail: "团队终态与成员互验不能替代独立交付验收；当前没有外部验收记录。",
+        target: { view: "results" },
+      })
+    }
+  } else {
+    const awaiting = snapshot.tasks.filter((task) => task.status === "done").length
+    if (awaiting > 0) {
+      items.push({
+        id: "tasks:awaiting_verify",
+        severity: "low",
+        tone: "neutral",
+        title: `${awaiting} 项任务等待其他成员验证`,
+        detail: "只有其他成员才能验证；未验证任务不计入已完成。",
+        target: { view: "tasks" },
+      })
+    }
+  }
+
+  if (!snapshot.manager) {
+    items.push({
+      id: "manager:absent",
+      severity: "info",
+      tone: "neutral",
+      title: "旧版 / RPC 团队没有管理器会话",
+      detail: "该团队不是通过 team_create 创建，没有 manager.sessionID；终态结果不会回传给某个管理器会话。",
+      target: { view: "results" },
+    })
+  }
+
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((x, y) => SEVERITY_RANK[x.item.severity] - SEVERITY_RANK[y.item.severity] || x.index - y.index)
+    .slice(0, 3)
+    .map(({ item }) => item)
+}
+
+// ------------------------------------------------------------------ activity timeline
+
+export type ActivityKind = "task" | "message" | "lock" | "verify" | "budget" | "system" | "usage" | "member"
+
+export interface ActivityMessageInfo {
+  from: string
+  to: string[]
+  performative: string
+  text: string
+  refs: string[]
+  evidence?: string
+  delivery: { status: "delivered" | "failed" | "partial" | "unknown"; label: string; failed: string[] }
+  read: { readBy: string[]; label: string }
+}
+
+export interface ActivityItem {
+  key: string
+  seq: number
+  at: number
+  kind: ActivityKind
+  type: string
+  title: string
+  detail: string
+  tone: Tone
+  important: boolean
+  memberID?: string
+  taskID?: string
+  messageID?: string
+  message?: ActivityMessageInfo
+  raw: PanelEvent
+}
+
+export const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "team.created",
+  "team.bootstrapped",
+  "team.paused",
+  "team.resumed",
+  "team.completed",
+  "team.cancelled",
+  "team.result_delivered",
+  "team.result_delivery_failed",
+  "team.result_delivery_deferred",
+  "goal.updated",
+  "task.created",
+  "task.claimed",
+  "task.released",
+  "task.completed",
+  "task.verified",
+  "task.overlap_suspected",
+  "message",
+  "message.delivery_failed",
+  "message.read",
+  "file.locked",
+  "file.unlocked",
+  "file.lock_transferred",
+  "file.locks_cleared",
+  "budget.exhausted",
+  "usage.sampled",
+  "usage.baseline_established",
+  "usage.rollback",
+  "usage.sample_failed",
+  "usage.sample_recovered",
+  "usage.ledger_adopted",
+  "member.busy",
+  "member.idle",
+  "member.offline",
+  "member.interrupted",
+  "member.interrupt_failed",
+  "member.resumed",
+  "member.idle_wake",
+  "notice.rate_limited",
+  "notice.coalesced",
+  "notice.deduplicated",
+  "notice.delivery_failed",
+  "brief.delivery_failed",
+  "state.migrated",
+])
+
+export function eventKind(type: string): ActivityKind {
+  if (type === "usage.sampled" || type.startsWith("usage.")) return "usage"
+  if (type.startsWith("message")) return "message"
+  if (type === "task.verified") return "verify"
+  if (type.startsWith("task.")) return "task"
+  if (type.startsWith("file.")) return "lock"
+  if (type.startsWith("budget.")) return "budget"
+  if (type.startsWith("member.")) return "member"
+  return "system"
+}
+
+function eventTone(type: string): Tone {
+  if (
+    type === "budget.exhausted" ||
+    type === "team.result_delivery_failed" ||
+    type === "message.delivery_failed" ||
+    type === "notice.delivery_failed" ||
+    type === "brief.delivery_failed" ||
+    type === "member.offline" ||
+    type === "member.interrupt_failed" ||
+    type === "usage.sample_failed" ||
+    type === "team.cancelled"
+  ) {
+    return "danger"
+  }
+  if (
+    type === "task.overlap_suspected" ||
+    type === "notice.rate_limited" ||
+    type === "usage.rollback" ||
+    type === "team.paused" ||
+    type === "member.interrupted"
+  ) {
+    return "warning"
+  }
+  if (type === "team.completed" || type === "task.verified" || type === "team.result_delivered" || type === "usage.sample_recovered") {
+    return "success"
+  }
+  if (type === "task.claimed" || type === "message" || type === "message.read" || type === "team.created" || type === "member.busy") {
+    return "accent"
+  }
+  return "neutral"
+}
+
+function messageInfoFor(
+  event: PanelEvent,
+  snapshot: PanelSnapshot,
+  allEvents: PanelEvent[],
+): ActivityMessageInfo {
+  const data = isRecord(event.data) ? event.data : {}
+  const messageID = event.messageID ?? toStr(data.messageID)
+  const snapshotMessage = snapshot.recentMessages.find((m) => m.id === messageID)
+  const from = snapshotMessage?.from ?? toStr(data.from, event.memberID ?? "?")
+  const to = snapshotMessage?.to ?? toStrArray(data.to)
+  const failedFromEvents = allEvents
+    .filter((candidate) => candidate.type === "message.delivery_failed" && candidate.messageID === messageID)
+    .map((candidate) => candidate.memberID ?? (isRecord(candidate.data) ? toStr(candidate.data.memberID) : ""))
+    .filter((id) => id.length > 0)
+  const deliveryFailed = snapshotMessage?.deliveries?.filter((d) => !d.ok).map((d) => d.memberID) ?? []
+  const deliveryOk = snapshotMessage?.deliveries?.filter((d) => d.ok).map((d) => d.memberID) ?? []
+  const failed: string[] = [...new Set([...deliveryFailed, ...failedFromEvents])]
+  const delivered: string[] = (deliveryOk.length > 0 ? deliveryOk : to).filter((id) => !failed.includes(id))
+  const total = Math.max(to.length, failed.length + delivered.length)
+  let delivery: ActivityMessageInfo["delivery"]
+  if (failed.length > 0 && delivered.length === 0) {
+    delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）`, failed }
+  } else if (failed.length > 0) {
+    delivery = {
+      status: "partial",
+      label: `部分送达 ${delivered.length}/${total} · ${failed.length} 发送失败（${failed.join(", ")}）`,
+      failed,
+    }
+  } else if (total > 0) {
+    delivery = { status: "delivered", label: `已送达 ${total}/${total}`, failed: [] }
+  } else {
+    delivery = { status: "unknown", label: "投递结果未知", failed: [] }
+  }
+  const readFromSnapshot = snapshotMessage?.readBy ?? []
+  const readFromEvents = allEvents
+    .filter((candidate) => candidate.type === "message.read" && candidate.messageID === messageID)
+    .map((candidate) => candidate.memberID ?? "")
+  const readBy = [...new Set([...readFromSnapshot, ...readFromEvents].filter((id) => id.length > 0))]
+  const read: ActivityMessageInfo["read"] = {
+    readBy,
+    label: readBy.length === 0 ? "未收到已读回执" : `已读回执：${readBy.join(", ")}`,
+  }
+  return {
+    from,
+    to,
+    performative: snapshotMessage?.performative ?? toStr(data.performative, "message"),
+    text: snapshotMessage?.text ?? "(消息正文不在快照中)",
+    refs: snapshotMessage?.refs ?? toStrArray(data.refs),
+    ...(snapshotMessage?.evidence ? { evidence: snapshotMessage.evidence } : {}),
+    delivery,
+    read,
+  }
+}
+
+function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: PanelEvent[]): ActivityItem {
+  const data = isRecord(event.data) ? event.data : {}
+  const base = {
+    key: `${event.teamID}:${event.seq}`,
+    seq: event.seq,
+    at: event.at,
+    kind: eventKind(event.type),
+    type: event.type,
+    tone: eventTone(event.type),
+    important: true,
+    ...(event.memberID ? { memberID: event.memberID } : {}),
+    ...(event.taskID ? { taskID: event.taskID } : {}),
+    ...(event.messageID ? { messageID: event.messageID } : {}),
+    raw: event,
+  }
+  switch (event.type) {
+    case "team.created":
+      return { ...base, title: "团队创建", detail: `目标：${toStr(data.objective, snapshot.goal.objective)}；成员：${toStrArray(data.members).join(", ") || snapshot.members.map((m) => m.id).join(", ")}` }
+    case "team.bootstrapped":
+      return { ...base, title: "共享目标已发送", detail: `${toNum(data.members, snapshot.members.length)} 名成员收到团队简报` }
+    case "task.created":
+      return { ...base, title: `创建任务 ${event.taskID ?? ""}`, detail: toStr(data.title, snapshot.tasks.find((t) => t.id === event.taskID)?.title ?? "") }
+    case "task.claimed":
+      return { ...base, title: `认领 ${event.taskID ?? ""}`, detail: `${event.memberID ?? "?"} 认领了任务` }
+    case "task.completed":
+      return {
+        ...base,
+        title: `完成 ${event.taskID ?? ""}`,
+        detail: [toStr(data.summary), toStr(data.evidence) ? `证据：${toStr(data.evidence)}` : ""].filter(Boolean).join(" · ") || "已提交完成",
+      }
+    case "task.verified":
+      return {
+        ...base,
+        title: `验证 ${event.taskID ?? ""}`,
+        detail: `${event.memberID ?? "?"} 验证通过${toStr(data.evidence) ? ` · 证据：${toStr(data.evidence)}` : ""}`,
+      }
+    case "task.released":
+      return { ...base, title: `释放 ${event.taskID ?? ""}`, detail: `${event.memberID ?? "?"} 放回了任务` }
+    case "task.overlap_suspected": {
+      const overlaps = Array.isArray(data.overlaps) ? data.overlaps : []
+      const pairs = overlaps
+        .filter(isRecord)
+        .map((o) => `${toStr(o.a)} ↔ ${toStr(o.b)}`)
+        .join("、")
+      return { ...base, title: "疑似重复任务（启发式）", detail: `${pairs || "任务标题相似"}；仅作提醒，未合并、未取消、未重分配` }
+    }
+    case "message": {
+      const message = messageInfoFor(event, snapshot, allEvents)
+      return {
+        ...base,
+        title: `消息 ${message.from} → ${message.to.join(", ")} · ${message.performative}`,
+        detail: message.text,
+        message,
+      }
+    }
+    case "message.delivery_failed":
+      return { ...base, title: "消息投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
+    case "message.read":
+      return { ...base, title: "已读回执", detail: `${event.memberID ?? "?"} 标记已读 ${event.messageID ?? ""}` }
+    case "file.locked":
+      return { ...base, title: `协作锁 · 锁定 ${toStr(data.path)}`, detail: `${event.memberID ?? "?"} 锁定${toStr(data.note) ? `（${toStr(data.note)}）` : ""}` }
+    case "file.unlocked":
+      return { ...base, title: `协作锁 · 释放 ${toStr(data.path)}`, detail: `${event.memberID ?? "?"} 释放${toStr(data.reason) ? `（${toStr(data.reason)}）` : ""}` }
+    case "file.lock_transferred":
+      return { ...base, title: `协作锁 · 转移 ${toStr(data.path)}`, detail: `${toStr(data.from)} → ${toStr(data.to)}` }
+    case "file.locks_cleared":
+      return { ...base, title: "协作锁 · 全部清理", detail: `${toStrArray(data.paths).join(", ")}（${toStr(data.reason)}）` }
+    case "budget.exhausted":
+      return {
+        ...base,
+        title: "预算耗尽",
+        detail: `${toStr(data.reason, snapshot.reason ?? "")} · tokens ${formatInt(toNum(data.tokensObserved, snapshot.budget.tokensObserved))} / ${formatInt(toNum(data.tokenBudget, snapshot.budget.tokenBudget))} · 触发 ${toStr(data.trigger, "unknown")}`,
+      }
+    case "usage.sampled": {
+      const members = Array.isArray(data.members) ? data.members : []
+      const deltas = members
+        .filter(isRecord)
+        .map((m) => `${toStr(m.memberID)} +${formatInt(toNum(m.delta))}`)
+        .join("，")
+      return {
+        ...base,
+        kind: "usage",
+        important: false,
+        title: "用量采样",
+        detail: `来源 ${toStr(data.source, "?")} · 本次增量 ${formatInt(toNum(data.totalDelta))} · 团队累计 ${formatInt(toNum(data.teamTokensObserved))} / ${formatInt(toNum(data.tokenBudget))}${deltas ? ` · ${deltas}` : ""}`,
+      }
+    }
+    case "usage.baseline_established":
+      return { ...base, kind: "usage", important: false, title: "建立用量基线", detail: `${event.memberID ?? "?"} baseline=${formatInt(toNum(data.baseline))}` }
+    case "usage.rollback":
+      return { ...base, title: "用量回退（未扣减）", detail: `${event.memberID ?? "?"} 观测值下降：${formatInt(toNum(data.observed))} < ${formatInt(toNum(data.lastObserved))}，账本保持高水位` }
+    case "usage.sample_failed":
+      return { ...base, title: "用量采样失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}（账本保持不变）` }
+    case "usage.sample_recovered":
+      return { ...base, title: "用量采样恢复", detail: `${event.memberID ?? "?"} 恢复读取` }
+    case "usage.ledger_adopted":
+      return { ...base, kind: "usage", important: false, title: "账本迁移", detail: `旧累计 ${formatInt(toNum(data.legacyObserved))} 保留为 legacyObserved` }
+    case "member.busy":
+      return { ...base, title: `${event.memberID ?? "?"} 开始工作`, detail: toStr(data.reason) }
+    case "member.idle":
+      return { ...base, title: `${event.memberID ?? "?"} 空闲`, detail: toStr(data.reason) }
+    case "member.offline":
+      return { ...base, title: `${event.memberID ?? "?"} 离线`, detail: toStr(data.reason) }
+    case "member.interrupted":
+      return { ...base, title: `${event.memberID ?? "?"} 被中断`, detail: toStr(data.why) }
+    case "member.resumed":
+      return { ...base, title: `${event.memberID ?? "?"} 恢复`, detail: "" }
+    case "member.idle_wake":
+      return { ...base, title: `${event.memberID ?? "?"} 空闲唤醒`, detail: `待认领：${toStrArray(data.openTasks).join(", ") || "无"}；未读：${toStrArray(data.unread).join(", ") || "无"}` }
+    case "team.completed":
+      return { ...base, title: "团队完成", detail: `全部 ${toNum(data.tasks, snapshot.tasks.length)} 项任务已验证 · reward ${toNum(data.reward, snapshot.reward ?? 0)}` }
+    case "team.cancelled":
+      return { ...base, title: "团队取消", detail: `${toStr(data.reason)} · actor ${toStr(data.actor, "user")}` }
+    case "team.paused":
+      return { ...base, title: "团队暂停", detail: toStr(data.reason) }
+    case "team.resumed":
+      return { ...base, title: "团队恢复", detail: `actor ${toStr(data.actor, "user")}` }
+    case "goal.updated":
+      return { ...base, title: "目标更新", detail: `v${toNum(data.version)} · actor ${toStr(data.actor, "user")}` }
+    case "team.result_delivered":
+      return {
+        ...base,
+        title: "终态结果已送达",
+        detail: `状态 ${toStr(data.status, snapshot.status)} · reward ${data.reward === null || data.reward === undefined ? "—" : String(data.reward)}${toStr(data.idempotencyKey) ? ` · 幂等键 ${toStr(data.idempotencyKey)}` : ""}`,
+      }
+    case "team.result_delivery_failed":
+      return { ...base, title: "终态结果投递失败", detail: toStr(data.error, "未知错误") }
+    case "team.result_delivery_deferred":
+      return { ...base, title: "终态结果投递延后", detail: `原因 ${toStr(data.reason, "?")} · 持有者 ${toStr(data.holder, "—")}` }
+    case "notice.rate_limited":
+      return { ...base, title: "通知限流", detail: `${event.memberID ?? "?"} · ${toStr(data.reason)}` }
+    case "notice.coalesced":
+      return { ...base, title: "通知合并", detail: `${event.memberID ?? "?"} 合并 ${toNum(data.count)} 条通知` }
+    case "notice.deduplicated":
+      return { ...base, title: "通知去重", detail: `${event.memberID ?? "?"} · ${toStr(data.reason)}` }
+    case "notice.delivery_failed":
+      return { ...base, title: "通知投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
+    default:
+      return { ...base, title: event.type, detail: "" }
+  }
+}
+
+export function buildActivityItems(snapshot: PanelSnapshot, events: PanelEvent[]): ActivityItem[] {
+  const sorted = [...events].sort((a, b) => a.seq - b.seq)
+  const seen = new Set<number>()
+  const items: ActivityItem[] = []
+  for (const event of sorted) {
+    if (seen.has(event.seq)) continue
+    seen.add(event.seq)
+    items.push(describeEvent(event, snapshot, sorted))
+  }
+  return items
+}
+
+export interface ActivityFilter {
+  memberID?: string
+  taskID?: string
+  kind?: ActivityKind | "all"
+  type?: string
+  showUsageSamples?: boolean
+}
+
+export interface ActivityView {
+  items: ActivityItem[]
+  allCount: number
+  hiddenUsageSamples: number
+  members: Array<{ id: string; name: string }>
+  kinds: Array<{ kind: ActivityKind | "all"; label: string }>
+}
+
+const KIND_LABELS: Array<{ kind: ActivityKind | "all"; label: string }> = [
+  { kind: "all", label: "全部" },
+  { kind: "task", label: "任务" },
+  { kind: "verify", label: "验证" },
+  { kind: "message", label: "消息" },
+  { kind: "lock", label: "协作锁" },
+  { kind: "budget", label: "预算" },
+  { kind: "member", label: "成员" },
+  { kind: "system", label: "系统" },
+  { kind: "usage", label: "用量采样" },
+]
+
+export function buildActivity(snapshot: PanelSnapshot, events: PanelEvent[], filter: ActivityFilter = {}): ActivityView {
+  const all = buildActivityItems(snapshot, events)
+  const usageSamples = all.filter((item) => item.type === "usage.sampled")
+  const visible = all.filter((item) => {
+    if (item.type === "usage.sampled" && !filter.showUsageSamples) return false
+    if (filter.kind && filter.kind !== "all" && item.kind !== filter.kind) return false
+    if (filter.type && item.type !== filter.type) return false
+    if (filter.memberID && item.memberID !== filter.memberID) return false
+    if (filter.taskID && item.taskID !== filter.taskID) return false
+    return true
+  })
+  return {
+    items: visible,
+    allCount: all.length,
+    hiddenUsageSamples: filter.showUsageSamples ? 0 : usageSamples.length,
+    members: snapshot.members.map((m) => ({ id: m.id, name: m.name })),
+    kinds: KIND_LABELS,
+  }
+}
+
+// ------------------------------------------------------------------ results
+
+export interface ResultView {
+  teamExecution: {
+    status: string
+    statusLabel: string
+    statusTone: Tone
+    terminal: boolean
+    reason?: string
+    reward?: number
+    rewardLabel: string
+    verifiedTasks: number
+    totalTasks: number
+    unfinished: Array<{ id: string; title: string; status: string; statusLabel: string; owner?: string }>
+    delivery: {
+      state: "delivered" | "failed" | "pending" | "not_applicable"
+      label: string
+      at?: number
+      error?: string
+      idempotencyKey?: string
+      historyCount: number
+    }
+    terminalKey: string
+  }
+  deliverables: {
+    status: "none" | "passed" | "failed" | "insufficient" | "mixed"
+    label: string
+    records: Array<PanelAcceptanceRecord & { statusLabel: string; statusTone: Tone }>
+    passed: number
+    failed: number
+    insufficient: number
+    total: number
+    note: string
+  }
+  resource: {
+    tokensObserved: number
+    tokenBudget: number
+    messagesSpent: number
+    maxMessages: number
+    messages: number
+    readReceipts: number
+    fileLocks: number
+    events: number
+    overlaps: number
+    totals: BudgetView["totals"]
+    breakdown: BudgetView["breakdown"]
+  }
+  /** True when the team-execution verdict and the independent-delivery verdict disagree. */
+  conclusionsDiffer: boolean
+  summaryText: string
+}
+
+export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = []): ResultView {
+  const status = statusView(snapshot.status)
+  const budget = buildBudget(snapshot, events)
+  const unfinished = snapshot.tasks
+    .filter((task) => task.status !== "verified")
+    .map((task) => ({
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      statusLabel: taskStatusView(task.status).label,
+      ...(task.owner ? { owner: task.owner } : {}),
+    }))
+  const deliveredHistory = events.filter((event) => event.type === "team.result_delivered")
+  const deliveryRaw = snapshot.resultDelivery
+  let delivery: ResultView["teamExecution"]["delivery"]
+  if (!snapshot.manager) {
+    delivery = {
+      state: "not_applicable",
+      label: "无管理器会话（旧版 / RPC 团队），不回传终态结果",
+      historyCount: deliveredHistory.length,
+    }
+  } else if (deliveryRaw?.error || snapshot.manager.resultDeliveryError) {
+    delivery = {
+      state: "failed",
+      label: "结果投递失败",
+      error: deliveryRaw?.error ?? snapshot.manager.resultDeliveryError,
+      ...(deliveryRaw?.idempotencyKey ? { idempotencyKey: deliveryRaw.idempotencyKey } : {}),
+      historyCount: deliveredHistory.length,
+    }
+  } else if (deliveryRaw?.deliveredAt !== undefined || snapshot.manager.resultDeliveredAt !== undefined) {
+    const at = deliveryRaw?.deliveredAt ?? snapshot.manager.resultDeliveredAt
+    delivery = {
+      state: "delivered",
+      label: `结果已送达管理器会话（${formatClock(at ?? 0)}）`,
+      ...(at !== undefined ? { at } : {}),
+      ...(deliveryRaw?.idempotencyKey ? { idempotencyKey: deliveryRaw.idempotencyKey } : {}),
+      historyCount: Math.max(deliveredHistory.length, 1),
+    }
+  } else if (status.terminal) {
+    delivery = {
+      state: "pending",
+      label: "团队已到终态，但结果尚未送达管理器",
+      ...(deliveryRaw?.idempotencyKey ? { idempotencyKey: deliveryRaw.idempotencyKey } : {}),
+      historyCount: deliveredHistory.length,
+    }
+  } else {
+    delivery = { state: "pending", label: "尚未到终态，不会回传结果", historyCount: deliveredHistory.length }
+  }
+
+  const records = snapshot.independentAcceptance.map((record) => {
+    const meta =
+      record.status === "passed"
+        ? { statusLabel: "通过", statusTone: "success" as Tone }
+        : record.status === "failed"
+          ? { statusLabel: "未通过", statusTone: "danger" as Tone }
+          : { statusLabel: "证据不足", statusTone: "warning" as Tone }
+    return { ...record, ...meta }
+  })
+  const passed = records.filter((r) => r.status === "passed").length
+  const failed = records.filter((r) => r.status === "failed").length
+  const insufficient = records.filter((r) => r.status === "insufficient").length
+  const total = records.length
+  let deliverableStatus: ResultView["deliverables"]["status"]
+  let deliverableLabel: string
+  if (total === 0) {
+    deliverableStatus = "none"
+    deliverableLabel = "尚无独立验收记录"
+  } else if (failed > 0 && passed === 0 && insufficient === 0) {
+    deliverableStatus = "failed"
+    deliverableLabel = `独立验收未通过（${failed}/${total} 未通过）`
+  } else if (failed > 0 || insufficient > 0) {
+    deliverableStatus = "mixed"
+    deliverableLabel = `独立验收部分通过：通过 ${passed} · 未通过 ${failed} · 证据不足 ${insufficient}（共 ${total}）`
+  } else {
+    deliverableStatus = "passed"
+    deliverableLabel = `独立验收通过 ${passed}/${total}`
+  }
+  const teamSucceeded = snapshot.status === "completed" && snapshot.reward === 1
+  const deliverablePassed = deliverableStatus === "passed"
+  const conclusionsDiffer = status.terminal && teamSucceeded !== deliverablePassed
+
+  const readReceipts = snapshot.recentMessages.reduce((sum, message) => sum + message.readBy.length, 0)
+  const resource: ResultView["resource"] = {
+    tokensObserved: snapshot.budget.tokensObserved,
+    tokenBudget: snapshot.budget.tokenBudget,
+    messagesSpent: snapshot.budget.messagesSpent,
+    maxMessages: snapshot.budget.maxMessages,
+    messages: snapshot.recentMessages.length,
+    readReceipts,
+    fileLocks: snapshot.fileLocks.length,
+    events: Math.max(snapshot.eventSeq, events.length),
+    overlaps: snapshot.overlaps.length,
+    totals: budget.totals,
+    breakdown: budget.breakdown,
+  }
+  const result: ResultView = {
+    teamExecution: {
+      status: snapshot.status,
+      statusLabel: status.label,
+      statusTone: status.tone,
+      terminal: status.terminal,
+      ...(snapshot.reason ? { reason: snapshot.reason } : {}),
+      ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
+      rewardLabel: snapshot.reward === undefined ? "—" : String(snapshot.reward),
+      verifiedTasks: snapshot.tasks.filter((task) => task.status === "verified").length,
+      totalTasks: snapshot.tasks.length,
+      unfinished,
+      delivery,
+      terminalKey: status.terminal ? `${snapshot.teamID}:terminal:${snapshot.status}` : "",
+    },
+    deliverables: {
+      status: deliverableStatus,
+      label: deliverableLabel,
+      records,
+      passed,
+      failed,
+      insufficient,
+      total,
+      note:
+        total === 0
+          ? "Harmes 未记录独立验收；团队状态、reward 与成员互验都不能替代独立交付验收。"
+          : "独立验收记录来自外部验收器；与团队执行结论分开展示，二者可以不同。",
+    },
+    resource,
+    conclusionsDiffer,
+    summaryText: "",
+  }
+  result.summaryText = buildCopySummary(snapshot, result)
+  return result
+}
+
+/** Redacts anything that looks like a credential before a summary can be copied or shared. */
+export function redactSummary(text: string): string {
+  return text
+    .replace(/\b(?:sk|pk|rk|ghp|gho|github_pat|xoxb|xoxp)[-_A-Za-z0-9]{8,}\b/g, "[已脱敏]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [已脱敏]")
+    .replace(/\b(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi, "$1=[已脱敏]")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, "[已脱敏]")
+}
+
+export function buildCopySummary(snapshot: PanelSnapshot, result: ResultView): string {
+  const budget = buildBudget(snapshot)
+  const lines: string[] = []
+  lines.push(`Harmes 团队摘要 · ${snapshot.teamID}`)
+  lines.push(`目标：${snapshot.goal.objective || "（未填写）"}`)
+  lines.push(
+    `团队执行：${result.teamExecution.statusLabel}${snapshot.reason ? `（${snapshot.reason}）` : ""} · reward ${result.teamExecution.rewardLabel} · 已验证任务 ${result.teamExecution.verifiedTasks}/${result.teamExecution.totalTasks}`,
+  )
+  if (result.teamExecution.unfinished.length > 0) {
+    lines.push(`未完成：${result.teamExecution.unfinished.map((task) => `${task.id}（${task.statusLabel}）`).join("、")}`)
+  }
+  lines.push(`独立交付验收：${result.deliverables.label}`)
+  lines.push(
+    `资源：tokens ${formatInt(snapshot.budget.tokensObserved)} / ${formatInt(snapshot.budget.tokenBudget)}（${budget.percentLabel}）· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`,
+  )
+  if (budget.breakdown.hasDetail) {
+    lines.push(
+      `用量拆分：总处理 ${formatInt(budget.totals.processed)} · 生成 ${formatInt(budget.totals.generated)}（输出 ${formatInt(budget.totals.output)} · 推理 ${formatInt(budget.totals.reasoning)}）· 缓存读取 ${formatInt(budget.totals.cacheRead)}（${formatPercent(budget.breakdown.cacheReadShare ?? 0)}）· 输入 ${formatInt(budget.totals.input)} · 缓存写入 ${formatInt(budget.totals.cacheWrite)}`,
+    )
+  } else {
+    lines.push("用量拆分：暂无拆分")
+  }
+  if (budget.totals.cost) {
+    lines.push(`金额：${budget.totals.cost.amount} ${budget.totals.cost.currency}${budget.totals.cost.source ? `（来源：${budget.totals.cost.source}）` : ""}`)
+  }
+  lines.push(`结果投递：${result.teamExecution.delivery.label}`)
+  if (snapshot.overlaps.length > 0) {
+    lines.push(`疑似重复任务（启发式提醒）：${snapshot.overlaps.map((o) => `${o.a} ↔ ${o.b}`).join("、")}`)
+  }
+  lines.push("（本摘要由面板生成，不含 API Key、鉴权头、系统提示词或隐藏推理。）")
+  return redactSummary(lines.join("\n"))
+}
+
+// ------------------------------------------------------------------ overview + aggregate view
+
+export interface OverviewView {
+  teamID: string
+  objective: string
+  acceptance: string[]
+  constraints: string[]
+  status: string
+  statusLabel: string
+  statusTone: Tone
+  terminal: boolean
+  reason?: string
+  reward?: number
+  managerSession?: string
+  managerModel?: string
+  eventSeq: number
+  updatedAt: number
+  attention: AttentionItem[]
+  members: MemberView[]
+  tasks: TasksView["counts"]
+  budget: BudgetView
+  overlaps: TaskOverlap[]
+  diagnostics: Diagnostic[]
+  recent: ActivityItem[]
+  terminalKey: string
+}
+
+export function buildOverview(snapshot: PanelSnapshot, events: PanelEvent[] = []): OverviewView {
+  const status = statusView(snapshot.status)
+  const activity = buildActivity(snapshot, events, { showUsageSamples: false })
+  return {
+    teamID: snapshot.teamID,
+    objective: snapshot.goal.objective,
+    acceptance: snapshot.goal.acceptance,
+    constraints: snapshot.goal.constraints,
+    status: snapshot.status,
+    statusLabel: status.label,
+    statusTone: status.tone,
+    terminal: status.terminal,
+    ...(snapshot.reason ? { reason: snapshot.reason } : {}),
+    ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
+    ...(snapshot.manager ? { managerSession: snapshot.manager.sessionID } : {}),
+    ...(snapshot.manager?.model !== undefined ? { managerModel: formatModel(snapshot.manager.model) } : {}),
+    eventSeq: snapshot.eventSeq,
+    updatedAt: snapshot.updatedAt,
+    attention: buildAttention(snapshot, events),
+    members: buildMembers(snapshot),
+    tasks: buildTasks(snapshot).counts,
+    budget: buildBudget(snapshot, events),
+    overlaps: snapshot.overlaps,
+    diagnostics: diagnose(snapshot, events),
+    recent: activity.items.filter((item) => item.important).slice(-6),
+    terminalKey: status.terminal ? `${snapshot.teamID}:terminal:${snapshot.status}` : "",
+  }
+}
+
+export interface PanelView {
+  overview: OverviewView
+  tasks: TasksView
+  activity: ActivityView
+  result: ResultView
+}
+
+export function buildPanelView(
+  snapshot: PanelSnapshot,
+  events: PanelEvent[] = [],
+  activityFilter: ActivityFilter = {},
+): PanelView {
+  return {
+    overview: buildOverview(snapshot, events),
+    tasks: buildTasks(snapshot),
+    activity: buildActivity(snapshot, events, activityFilter),
+    result: buildResultView(snapshot, events),
+  }
+}
+
+// ------------------------------------------------------------------ event sync: dedupe, gaps, reconnect
+
+export interface ReceiveResult {
+  accepted: PanelEvent[]
+  duplicate: boolean
+  outOfOrder: boolean
+  needsRefresh: boolean
+}
+
+/**
+ * Snapshot + incremental event reducer.
+ *  - subscribe first, buffer events, then apply the snapshot;
+ *  - dedupe by `teamID + seq`, skip `seq <= snapshot.eventSeq`;
+ *  - events arriving out of order are buffered until the gap fills; a persistent gap, an unknown
+ *    event type, or a reconnect marks `needsRefresh` so the adapter refreshes the snapshot once.
+ */
+export class EventStreamSync {
+  readonly teamID: string
+  baseSeq = 0
+  lastSeq = 0
+  applied: PanelEvent[] = []
+  private buffer = new Map<number, PanelEvent>()
+  needsRefresh = false
+  refreshRequested = false
+  stale = false
+  unknownEvent = false
+  duplicates = 0
+  outOfOrder = 0
+
+  constructor(teamID: string, knownTypes: ReadonlySet<string> = KNOWN_EVENT_TYPES) {
+    this.teamID = teamID
+    this.knownTypes = knownTypes
+  }
+
+  private knownTypes: ReadonlySet<string>
+
+  static fromSnapshot(snapshot: PanelSnapshot, knownTypes: ReadonlySet<string> = KNOWN_EVENT_TYPES): EventStreamSync {
+    const sync = new EventStreamSync(snapshot.teamID, knownTypes)
+    sync.applySnapshot(snapshot)
+    return sync
+  }
+
+  private recompute(): void {
+    this.needsRefresh = this.buffer.size > 0 || this.unknownEvent
+  }
+
+  private drain(): PanelEvent[] {
+    const drained: PanelEvent[] = []
+    while (this.buffer.has(this.lastSeq + 1)) {
+      const next = this.buffer.get(this.lastSeq + 1)!
+      this.buffer.delete(this.lastSeq + 1)
+      this.lastSeq += 1
+      this.applied.push(next)
+      drained.push(next)
+    }
+    return drained
+  }
+
+  /** Applies a (new or refreshed) snapshot. Buffered events newer than it are kept and drained. */
+  applySnapshot(snapshot: PanelSnapshot): PanelEvent[] {
+    if (snapshot.teamID !== this.teamID) return []
+    this.baseSeq = Math.max(this.baseSeq, snapshot.eventSeq)
+    this.lastSeq = Math.max(this.lastSeq, snapshot.eventSeq)
+    for (const seq of [...this.buffer.keys()]) {
+      if (seq <= this.lastSeq) this.buffer.delete(seq)
+    }
+    this.refreshRequested = false
+    this.unknownEvent = false
+    const drained = this.drain()
+    this.recompute()
+    return drained
+  }
+
+  receive(raw: unknown): ReceiveResult {
+    const event = normalizeEvent(raw)
+    if (!event || event.teamID !== this.teamID) {
+      return { accepted: [], duplicate: false, outOfOrder: false, needsRefresh: this.needsRefresh }
+    }
+    if (event.seq <= this.lastSeq || this.buffer.has(event.seq)) {
+      this.duplicates += 1
+      return { accepted: [], duplicate: true, outOfOrder: false, needsRefresh: this.needsRefresh }
+    }
+    if (!this.knownTypes.has(event.type)) this.unknownEvent = true
+    this.buffer.set(event.seq, event)
+    let outOfOrder = false
+    if (event.seq > this.lastSeq + 1) {
+      outOfOrder = true
+      this.outOfOrder += 1
+    }
+    const accepted = this.drain()
+    this.recompute()
+    return { accepted, duplicate: false, outOfOrder, needsRefresh: this.needsRefresh }
+  }
+
+  /** Marks a snapshot refresh as scheduled; returns true only the first time until the next snapshot. */
+  requestRefresh(): boolean {
+    if (this.refreshRequested) return false
+    this.refreshRequested = true
+    return true
+  }
+
+  markStale(stale: boolean): void {
+    this.stale = stale
+  }
+
+  /** Missing sequence numbers between the snapshot base and the highest buffered event. */
+  missingSeqs(): number[] {
+    const maxBuffered = Math.max(0, ...this.buffer.keys())
+    if (maxBuffered <= this.lastSeq + 1) return []
+    const missing: number[] = []
+    for (let seq = this.lastSeq + 1; seq < maxBuffered; seq++) {
+      if (!this.buffer.has(seq)) missing.push(seq)
+    }
+    return missing
+  }
+
+  reset(teamID?: string): void {
+    if (teamID !== undefined) (this as { teamID: string }).teamID = teamID
+    this.baseSeq = 0
+    this.lastSeq = 0
+    this.applied = []
+    this.buffer.clear()
+    this.needsRefresh = false
+    this.refreshRequested = false
+    this.stale = false
+    this.unknownEvent = false
+    this.duplicates = 0
+    this.outOfOrder = 0
+  }
+}
+
+/** Convenience: merge a raw event list onto a snapshot, returning the deduped ordered result. */
+export function mergeEvents(
+  snapshot: PanelSnapshot,
+  rawEvents: unknown[],
+  knownTypes: ReadonlySet<string> = KNOWN_EVENT_TYPES,
+): { events: PanelEvent[]; duplicates: number; outOfOrder: number; missing: number[]; needsRefresh: boolean } {
+  const sync = EventStreamSync.fromSnapshot(snapshot, knownTypes)
+  for (const raw of rawEvents) sync.receive(raw)
+  return {
+    events: [...sync.applied],
+    duplicates: sync.duplicates,
+    outOfOrder: sync.outOfOrder,
+    missing: sync.missingSeqs(),
+    needsRefresh: sync.needsRefresh,
+  }
+}
+
+/** Dedupe an arbitrary event list for one team: skips `seq <= snapshotSeq`, keeps ascending order. */
+export function dedupeEvents(
+  teamID: string,
+  snapshotSeq: number,
+  rawEvents: unknown[],
+): { events: PanelEvent[]; duplicates: number; missing: number[] } {
+  const bySeq = new Map<number, PanelEvent>()
+  let duplicates = 0
+  for (const raw of rawEvents) {
+    const event = normalizeEvent(raw)
+    if (!event || event.teamID !== teamID) continue
+    if (event.seq <= snapshotSeq || bySeq.has(event.seq)) {
+      duplicates += 1
+      continue
+    }
+    bySeq.set(event.seq, event)
+  }
+  const events = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+  const missing: number[] = []
+  if (events.length > 0) {
+    for (let seq = snapshotSeq + 1; seq < events[0].seq; seq++) missing.push(seq)
+    for (let index = 1; index < events.length; index++) {
+      for (let seq = events[index - 1].seq + 1; seq < events[index].seq; seq++) missing.push(seq)
+    }
+  }
+  return { events, duplicates, missing }
+}
+
+// ------------------------------------------------------------------ terminal notice dedupe
+
+export interface TerminalNotice {
+  key: string
+  teamID: string
+  status: string
+  label: string
+  tone: Tone
+  reward?: number
+}
+
+/**
+ * One user-visible notice per team per terminal transition. The key is `teamID + terminal
+ * status` (never a message id), so a repeated event, a reconnect, a tab switch or a second
+ * snapshot of the same terminal state never pops again. History stays in the event log.
+ */
+export class TerminalNoticeTracker {
+  private seen = new Set<string>()
+
+  constructor(initial: Iterable<string> = []) {
+    for (const key of initial) if (typeof key === "string" && key.length > 0) this.seen.add(key)
+  }
+
+  static key(teamID: string, status: string): string {
+    return `${teamID}:terminal:${status}`
+  }
+
+  observe(snapshot: PanelSnapshot): TerminalNotice | null {
+    if (!isTerminalStatus(snapshot.status)) return null
+    const key = TerminalNoticeTracker.key(snapshot.teamID, snapshot.status)
+    if (this.seen.has(key)) return null
+    this.seen.add(key)
+    const meta = statusView(snapshot.status)
+    return {
+      key,
+      teamID: snapshot.teamID,
+      status: snapshot.status,
+      label: `团队 ${snapshot.teamID} · ${meta.label}`,
+      tone: meta.tone,
+      ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
+    }
+  }
+
+  markShown(key: string): void {
+    this.seen.add(key)
+  }
+
+  has(key: string): boolean {
+    return this.seen.has(key)
+  }
+
+  keys(): string[] {
+    return [...this.seen]
+  }
+
+  /** Dismissing a notice never re-arms it: the same terminal transition stays deduplicated. */
+  dismiss(key: string): void {
+    this.seen.add(key)
+  }
+}
+
+// ------------------------------------------------------------------ scoped cache & request guard
+
+/** Cache keyed by server + workspace + manager session + team, so sessions never share data. */
+export class ScopedCache<T> {
+  private entries = new Map<string, { value: T; storedAt: number }>()
+
+  static key(parts: { server?: string; workspace?: string; sessionID?: string; teamID?: string }): string {
+    return [parts.server ?? "-", parts.workspace ?? "-", parts.sessionID ?? "-", parts.teamID ?? "-"].join("|")
+  }
+
+  get(key: string): T | undefined {
+    return this.entries.get(key)?.value
+  }
+
+  set(key: string, value: T, now = Date.now()): void {
+    this.entries.set(key, { value, storedAt: now })
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key)
+  }
+
+  clearScope(prefix: string): void {
+    for (const key of [...this.entries.keys()]) if (key.startsWith(prefix)) this.entries.delete(key)
+  }
+
+  clear(): void {
+    this.entries.clear()
+  }
+
+  size(): number {
+    return this.entries.size
+  }
+
+  keys(): string[] {
+    return [...this.entries.keys()]
+  }
+}
+
+/** Monotonic guard: responses that arrive after a session/team switch or invalidate are stale. */
+export class RequestGuard {
+  private generation = 0
+
+  current(): number {
+    return this.generation
+  }
+
+  next(): number {
+    this.generation += 1
+    return this.generation
+  }
+
+  isCurrent(token: number): boolean {
+    return token === this.generation
+  }
+
+  invalidate(): void {
+    this.generation += 1
+  }
+}
+
+// ------------------------------------------------------------------ data source (replaceable adapter)
+
+export type RpcTransport = (method: string, input: unknown) => Promise<unknown>
+
+export type LoadState<T> =
+  | { status: "ok"; data: T }
+  | { status: "forbidden"; code: string; message: string }
+  | { status: "error"; message: string; code?: string }
+  | { status: "stale" }
+
+export interface PanelScopePayload {
+  sessionID: string
+  teams: PanelTeamSummary[]
+}
+
+export interface PanelSnapshotPayload {
+  sessionID: string
+  teamID: string
+  serverTime: number
+  eventSeq: number
+  snapshot: PanelSnapshot
+}
+
+export interface PanelEventsPayload {
+  teamID: string
+  eventSeq: number
+  events: PanelEvent[]
+  truncated: boolean
+}
+
+export interface PanelDataSource {
+  setSession(sessionID: string): void
+  sessionID(): string
+  invalidate(): void
+  scope(): Promise<LoadState<PanelScopePayload>>
+  snapshot(teamID: string): Promise<LoadState<PanelSnapshotPayload>>
+  events(teamID: string, afterSeq: number, limit?: number): Promise<LoadState<PanelEventsPayload>>
+}
+
+function parseErrorPayload(raw: unknown): { code: string; message: string } | null {
+  if (!isRecord(raw) || raw.ok !== false) return null
+  const error = isRecord(raw.error) ? raw.error : {}
+  return { code: toStr(error.code, "error"), message: toStr(error.message, "请求失败") }
+}
+
+function toLoadError(error: { code: string; message: string }): LoadState<never> {
+  if (error.code === "panel_forbidden" || error.code === "not_team_manager" || error.code === "not_a_team_member") {
+    return { status: "forbidden", code: error.code, message: error.message }
+  }
+  return { status: "error", code: error.code, message: error.message }
+}
+
+/**
+ * RPC-backed adapter for the real read-only panel methods (`panelScope`, `panelSnapshot`,
+ * `panelEvents`). The transport is injected: the GUI passes `Server.RpcAsync("harmes.team", ...)`,
+ * tests pass a fake. Responses from a previous session/team are discarded as `stale`.
+ */
+export function createRpcDataSource(
+  transport: RpcTransport,
+  scope: { server?: string; workspace?: string } = {},
+): PanelDataSource & { cache: ScopedCache<PanelSnapshotPayload>; guard: RequestGuard } {
+  let currentSession = ""
+  const guard = new RequestGuard()
+  const cache = new ScopedCache<PanelSnapshotPayload>()
+  const cacheKey = (teamID: string) => ScopedCache.key({ ...scope, sessionID: currentSession, teamID })
+
+  const call = async (method: string, input: unknown, token: number): Promise<LoadState<any>> => {
+    let raw: unknown
+    try {
+      raw = await transport(method, input)
+    } catch (error) {
+      if (!guard.isCurrent(token)) return { status: "stale" }
+      return { status: "error", message: error instanceof Error ? error.message : String(error) }
+    }
+    if (!guard.isCurrent(token)) return { status: "stale" }
+    const failure = parseErrorPayload(raw)
+    if (failure) return toLoadError(failure)
+    if (!isRecord(raw) || raw.ok !== true) {
+      return { status: "error", message: "RPC 返回了无法识别的响应" }
+    }
+    return { status: "ok", data: raw }
+  }
+
+  return {
+    cache,
+    guard,
+    setSession(sessionID: string) {
+      if (sessionID === currentSession) return
+      currentSession = sessionID
+      guard.next()
+    },
+    sessionID() {
+      return currentSession
+    },
+    invalidate() {
+      guard.next()
+    },
+    async scope() {
+      const token = guard.current()
+      const result = await call("panelScope", { sessionID: currentSession }, token)
+      if (result.status !== "ok") return result as LoadState<PanelScopePayload>
+      const raw = result.data
+      const teams = Array.isArray(raw.teams) ? raw.teams : []
+      return { status: "ok", data: { sessionID: toStr(raw.sessionID, currentSession), teams } }
+    },
+    async snapshot(teamID: string) {
+      const token = guard.current()
+      const result = await call("panelSnapshot", { sessionID: currentSession, teamID }, token)
+      if (result.status !== "ok") return result as LoadState<PanelSnapshotPayload>
+      const raw = result.data
+      const snapshot = normalizeSnapshot(raw.snapshot, teamID)
+      const payload: PanelSnapshotPayload = {
+        sessionID: toStr(raw.sessionID, currentSession),
+        teamID: toStr(raw.teamID, teamID),
+        serverTime: toNum(raw.serverTime),
+        eventSeq: toNum(raw.eventSeq, snapshot.eventSeq),
+        snapshot,
+      }
+      cache.set(cacheKey(teamID), payload, payload.serverTime || Date.now())
+      return { status: "ok", data: payload }
+    },
+    async events(teamID: string, afterSeq: number, limit?: number) {
+      const token = guard.current()
+      const result = await call(
+        "panelEvents",
+        { sessionID: currentSession, teamID, afterSeq: Math.max(0, Math.floor(afterSeq)), ...(limit !== undefined ? { limit } : {}) },
+        token,
+      )
+      if (result.status !== "ok") return result as LoadState<PanelEventsPayload>
+      const raw = result.data
+      const minSeq = Math.max(0, Math.floor(afterSeq))
+      const events = (Array.isArray(raw.events) ? raw.events : [])
+        .map(normalizeEvent)
+        .filter((event): event is PanelEvent => event !== null && event.teamID === teamID && event.seq > minSeq)
+        .sort((a, b) => a.seq - b.seq)
+      return {
+        status: "ok",
+        data: {
+          teamID: toStr(raw.teamID, teamID),
+          eventSeq: toNum(raw.eventSeq),
+          events,
+          truncated: raw.truncated === true,
+        },
+      }
+    },
+  }
+}
+
+/** Summarises a snapshot the same way `runtime.panelScope` does (used by the fixture adapter). */
+export function summarizeSnapshot(
+  snapshot: PanelSnapshot,
+  access: { role: "manager" | "member"; memberID?: string },
+): PanelTeamSummary {
+  const split = snapshot.budget.usage?.breakdown
+  const member = access.memberID ? snapshot.members.find((m) => m.id === access.memberID) : undefined
+  const unread = member
+    ? snapshot.recentMessages.filter((message) => message.to.includes(member.id) && !message.readBy.includes(member.id)).length
+    : undefined
+  return {
+    teamID: snapshot.teamID,
+    objective: snapshot.goal.objective,
+    status: snapshot.status,
+    ...(snapshot.reason ? { reason: snapshot.reason } : {}),
+    ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
+    role: access.role,
+    ...(access.memberID ? { memberID: access.memberID } : {}),
+    createdAt: snapshot.createdAt,
+    updatedAt: snapshot.updatedAt,
+    eventSeq: snapshot.eventSeq,
+    counts: {
+      members: snapshot.members.length,
+      online: snapshot.members.filter((m) => m.status !== "offline").length,
+      tasks: {
+        total: snapshot.tasks.length,
+        open: snapshot.tasks.filter((t) => t.status === "open").length,
+        claimed: snapshot.tasks.filter((t) => t.status === "claimed").length,
+        done: snapshot.tasks.filter((t) => t.status === "done").length,
+        verified: snapshot.tasks.filter((t) => t.status === "verified").length,
+      },
+      overlaps: snapshot.overlaps.length,
+      ...(unread !== undefined ? { unread } : {}),
+    },
+    budget: {
+      tokenBudget: snapshot.budget.tokenBudget,
+      tokensObserved: snapshot.budget.tokensObserved,
+      messagesSpent: snapshot.budget.messagesSpent,
+      maxMessages: snapshot.budget.maxMessages,
+      ...(split && breakdownTotal(split) > 0 ? { breakdown: split } : {}),
+    },
+    ...(snapshot.manager
+      ? {
+          result: {
+            ...(snapshot.manager.resultDeliveredAt !== undefined ? { deliveredAt: snapshot.manager.resultDeliveredAt } : {}),
+            ...(snapshot.manager.resultDeliveryError !== undefined ? { deliveryError: snapshot.manager.resultDeliveryError } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+/** Structural fixture consumed by the offline prototype and the fixture-backed data source. */
+export interface PanelFixture {
+  id: string
+  name: string
+  description: string
+  /** Marks fixture-backed data so a UI never presents it as a live team. */
+  demo: true
+  viewerSessionID: string
+  teamID?: string
+  snapshot?: unknown
+  events?: unknown[]
+  /** Sessions allowed to read this team; defaults to [viewerSessionID]. */
+  allowedSessions?: string[]
+  /** When the viewer is a team member rather than the manager, its member id (for unread counts). */
+  viewerMemberID?: string
+  /** Optional raw event stream to replay in order (out-of-order / reconnect scenarios). */
+  stream?: unknown[]
+  /** Teams owned by other sessions: they must never show up in this viewer's scope. */
+  otherSessionTeams?: Array<{ teamID: string; objective: string; managerSession: string }>
+}
+
+/**
+ * Fixture-backed data source implementing the same interface as the RPC adapter, including
+ * scope isolation, forbidden errors and stale-response simulation. Used by the offline prototype
+ * and by tests; the UI cannot tell it apart from the real adapter except for the "演示数据" flag.
+ */
+export function createFixtureDataSource(fixtures: PanelFixture[]) {
+  let currentSession = ""
+  const guard = new RequestGuard()
+  const cache = new ScopedCache<PanelSnapshotPayload>()
+  let latencyMs = 0
+  let failNext = 0
+
+  const fixtureByTeam = (teamID: string) => fixtures.find((fixture) => fixture.teamID === teamID)
+  const normalized = (fixture: PanelFixture): PanelSnapshot => normalizeSnapshot(fixture.snapshot, fixture.teamID ?? "")
+  const allowed = (fixture: PanelFixture, sessionID: string): boolean => {
+    if (fixture.allowedSessions) return fixture.allowedSessions.includes(sessionID)
+    const snapshot = normalized(fixture)
+    if (snapshot.manager?.sessionID === sessionID) return true
+    return fixture.viewerSessionID === sessionID
+  }
+  const wait = () => (latencyMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, latencyMs)) : Promise.resolve())
+
+  const api = {
+    cache,
+    guard,
+    setSession(sessionID: string) {
+      if (sessionID === currentSession) return
+      currentSession = sessionID
+      guard.next()
+    },
+    sessionID() {
+      return currentSession
+    },
+    invalidate() {
+      guard.next()
+    },
+    /** Test/demo hook: artificial latency for stale-response checks. */
+    setLatency(ms: number) {
+      latencyMs = Math.max(0, ms)
+    },
+    /** Test/demo hook: fail the next N calls with a transport error. */
+    failNextCalls(count: number) {
+      failNext = Math.max(0, count)
+    },
+    async scope(): Promise<LoadState<PanelScopePayload>> {
+      const token = guard.current()
+      await wait()
+      if (failNext > 0) {
+        failNext -= 1
+        return { status: "error", message: "模拟网络错误" }
+      }
+      if (!guard.isCurrent(token)) return { status: "stale" }
+      const teams: PanelTeamSummary[] = []
+      for (const fixture of fixtures) {
+        if (!fixture.teamID || !fixture.snapshot) continue
+        if (!allowed(fixture, currentSession)) continue
+        const snapshot = normalized(fixture)
+        const isManager = snapshot.manager?.sessionID === currentSession
+        teams.push(
+          summarizeSnapshot(
+            snapshot,
+            isManager ? { role: "manager" } : { role: "member", ...(fixture.viewerMemberID ? { memberID: fixture.viewerMemberID } : {}) },
+          ),
+        )
+      }
+      teams.sort((a, b) => {
+        if (a.role !== b.role) return a.role === "manager" ? -1 : 1
+        return b.createdAt - a.createdAt
+      })
+      return { status: "ok", data: { sessionID: currentSession, teams } }
+    },
+    async snapshot(teamID: string): Promise<LoadState<PanelSnapshotPayload>> {
+      const token = guard.current()
+      await wait()
+      if (failNext > 0) {
+        failNext -= 1
+        return { status: "error", message: "模拟网络错误" }
+      }
+      if (!guard.isCurrent(token)) return { status: "stale" }
+      const fixture = fixtureByTeam(teamID)
+      if (!fixture || !fixture.snapshot) {
+        return { status: "error", code: "team_not_found", message: `team ${teamID} does not exist` }
+      }
+      const snapshot = normalized(fixture)
+      if (!allowed(fixture, currentSession)) {
+        return {
+          status: "forbidden",
+          code: "panel_forbidden",
+          message: `session ${currentSession} is neither the manager nor a member of team ${teamID}; the panel can only show teams that session owns or belongs to`,
+        }
+      }
+      const payload: PanelSnapshotPayload = {
+        sessionID: currentSession,
+        teamID,
+        serverTime: Date.now(),
+        eventSeq: snapshot.eventSeq,
+        snapshot,
+      }
+      cache.set(ScopedCache.key({ sessionID: currentSession, teamID }), payload)
+      return { status: "ok", data: payload }
+    },
+    async events(teamID: string, afterSeq: number, limit?: number): Promise<LoadState<PanelEventsPayload>> {
+      const token = guard.current()
+      await wait()
+      if (failNext > 0) {
+        failNext -= 1
+        return { status: "error", message: "模拟网络错误" }
+      }
+      if (!guard.isCurrent(token)) return { status: "stale" }
+      const fixture = fixtureByTeam(teamID)
+      if (!fixture) return { status: "error", code: "team_not_found", message: `team ${teamID} does not exist` }
+      const snapshot = normalized(fixture)
+      if (!allowed(fixture, currentSession)) {
+        return {
+          status: "forbidden",
+          code: "panel_forbidden",
+          message: `session ${currentSession} is neither the manager nor a member of team ${teamID}`,
+        }
+      }
+      const all = (fixture.events ?? []).map(normalizeEvent).filter((event): event is PanelEvent => event !== null)
+      const after = Math.max(0, Math.floor(afterSeq))
+      const matching = all.filter((event) => event.seq > after).sort((a, b) => a.seq - b.seq)
+      const cap = Math.min(5000, Math.max(1, Math.floor(limit ?? 2000)))
+      return {
+        status: "ok",
+        data: { teamID, eventSeq: snapshot.eventSeq, events: matching.slice(0, cap), truncated: matching.length > cap },
+      }
+    },
+  }
+  return api
+}

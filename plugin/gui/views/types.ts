@@ -1,0 +1,46 @@
+import type { TabID, PanelUiState } from "../state/controller.ts"
+import type { ActivityKind } from "../model.ts"
+
+export interface RenderActions {
+  setTab(tab: TabID): void
+  cycleTab(delta: number): void
+  selectTeam(teamID: string): void
+  selectTask(taskID: string | null): void
+  setTaskOwnerFilter(owner: string): void
+  toggleTaskHintsOnly(): void
+  toggleDependencyGraph(): void
+  setActivityMember(memberID: string): void
+  setActivityKind(kind: ActivityKind | "all"): void
+  setActivityTask(taskID: string | null): void
+  toggleUsageSamples(): void
+  toggleBudget(): void
+  setBudgetOpen(open: boolean): void
+  dismissNotice(): void
+  refresh(): void
+  goToAttention(target: { view: TabID; id?: string }): void
+  showTaskActivity(taskID: string): void
+  clearActivityTask(): void
+  copySummary(): void
+  retry(): void
+}
+
+/** Everything a view needs to build a frame. Pure data + the injected host `ui` library. */
+export interface RenderContext {
+  ui: UiLibrary
+  view: View
+  width: number
+  height: number
+  placement: "side" | "mobile"
+  /** The session the host asked for (props.sessionId, or the demo scenario's session). */
+  requestedSessionID: string
+  state: PanelUiState
+  actions: RenderActions
+}
+
+export function isNarrow(ctx: RenderContext): boolean {
+  return ctx.width < 480
+}
+
+export function isWide(ctx: RenderContext): boolean {
+  return ctx.width >= 900
+}

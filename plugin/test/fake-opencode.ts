@@ -201,6 +201,12 @@ export class FakeOpenCode {
             self.failDeliveries.set(input.sessionID, remaining - 1)
             throw new Error("simulated delivery failure")
           }
+          // Host inbox idempotency (verified in docs/M2-access-points.md §3.1): the same id on the
+          // same session resolves to the original item instead of appending a duplicate.
+          if (typeof input.id === "string" && input.id.length > 0) {
+            const existing = session.inbox.find((entry) => entry.id === input.id)
+            if (existing) return { id: existing.id, sessionID: session.id, deduplicated: true }
+          }
           const item: FakeInboxItem = {
             id: input.id ?? self.nextID("inbox"),
             kind: "synthetic",
@@ -278,6 +284,7 @@ export class FakeOpenCode {
       noticeCoalesceMs: 0,
       noticeMinIntervalMs: 0,
       maxNoticeDeliveriesPerMinute: 0,
+      resultDeliverySettleMs: 0,
       ...options,
     })
   }

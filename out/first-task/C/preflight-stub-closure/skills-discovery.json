@@ -13,12 +13,12 @@
     {
       "id": "harmes",
       "name": "harmes",
-      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md"
+      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\config\\skills\\harmes\\SKILL.md"
     },
     {
       "id": "team-collaboration",
       "name": "team-collaboration",
-      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
     },
     {
       "id": "browser",
@@ -29,11 +29,11 @@
   "harmesSkill": {
     "id": "harmes",
     "name": "harmes",
-    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md"
+    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\config\\skills\\harmes\\SKILL.md"
   },
   "collabSkill": {
     "id": "team-collaboration",
     "name": "team-collaboration",
-    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-0EKaJN\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
   }
 }

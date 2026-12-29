@@ -1,29 +1,29 @@
-{"teamID":"team_8u1n5h7j","seq":1,"at":1798558585320,"type":"team.created","data":{"objective":"从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。","members":["A","B","C"]}}
-{"teamID":"team_8u1n5h7j","seq":2,"at":1798558585322,"type":"team.bootstrapped","data":{"members":3}}
-{"teamID":"team_8u1n5h7j","seq":3,"at":1798558585326,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"实现核心存储与 add/list 子命令（kb.mjs）","deps":[]}}
-{"teamID":"team_8u1n5h7j","seq":4,"at":1798558585327,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"实现中文全文搜索 search 子命令","deps":[]}}
-{"teamID":"team_8u1n5h7j","seq":5,"at":1798558585328,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"实现 delete 子命令、README 与自动化测试","deps":[]}}
-{"teamID":"team_8u1n5h7j","seq":6,"at":1798558585329,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B","C"],"performative":"broadcast","refs":[]}}
-{"teamID":"team_8u1n5h7j","seq":7,"at":1798558585330,"type":"message","memberID":"B","messageID":"m2","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
-{"teamID":"team_8u1n5h7j","seq":8,"at":1798558585331,"type":"message","memberID":"C","messageID":"m3","data":{"from":"C","to":["A","B"],"performative":"challenge","refs":["t3"]}}
-{"teamID":"team_8u1n5h7j","seq":9,"at":1798558585332,"type":"message","memberID":"A","messageID":"m4","data":{"from":"A","to":["C"],"performative":"message","refs":[]}}
-{"teamID":"team_8u1n5h7j","seq":10,"at":1798558585333,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
-{"teamID":"team_8u1n5h7j","seq":11,"at":1798558585333,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_2","status":"working","reason":"task_claimed","taskID":"t1"}}
-{"teamID":"team_8u1n5h7j","seq":12,"at":1798558585334,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"fixture/kb.mjs + fixture/test/kb.test.mjs"}}
-{"teamID":"team_8u1n5h7j","seq":13,"at":1798558585334,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"available","reason":"task_completed","taskID":"t1"}}
-{"teamID":"team_8u1n5h7j","seq":14,"at":1798558585335,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"}}
-{"teamID":"team_8u1n5h7j","seq":15,"at":1798558585336,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
-{"teamID":"team_8u1n5h7j","seq":16,"at":1798558585336,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_3","status":"working","reason":"task_claimed","taskID":"t2"}}
-{"teamID":"team_8u1n5h7j","seq":17,"at":1798558585337,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"fixture/kb.mjs search 分支（toLowerCase + includes）"}}
-{"teamID":"team_8u1n5h7j","seq":18,"at":1798558585337,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"available","reason":"task_completed","taskID":"t2"}}
-{"teamID":"team_8u1n5h7j","seq":19,"at":1798558585338,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"}}
-{"teamID":"team_8u1n5h7j","seq":20,"at":1798558585339,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
-{"teamID":"team_8u1n5h7j","seq":21,"at":1798558585339,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t3"}}
-{"teamID":"team_8u1n5h7j","seq":22,"at":1798558585340,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"fixture/README.md + fixture/test/kb.test.mjs"}}
-{"teamID":"team_8u1n5h7j","seq":23,"at":1798558585340,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t3"}}
-{"teamID":"team_8u1n5h7j","seq":24,"at":1798558585341,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 fixture/README.md 四个子命令说明与 delete 分支"}}
-{"teamID":"team_8u1n5h7j","seq":25,"at":1798558585341,"type":"team.completed","data":{"reward":1,"tasks":3}}
-{"teamID":"team_8u1n5h7j","seq":26,"at":1798558585341,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"idle","reason":"team_completed"}}
-{"teamID":"team_8u1n5h7j","seq":27,"at":1798558585341,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"idle","reason":"team_completed"}}
-{"teamID":"team_8u1n5h7j","seq":28,"at":1798558585341,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"idle","reason":"team_completed"}}
-{"teamID":"team_8u1n5h7j","seq":29,"at":1798558585343,"type":"usage.sampled","data":{"source":"observe","totalDelta":3930,"teamTokensObserved":3930,"tokenBudget":200000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1450,"baseline":0,"previous":0,"delta":1450,"memberTokens":1450},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1370,"baseline":0,"previous":0,"delta":1370,"memberTokens":1370},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1110,"baseline":0,"previous":0,"delta":1110,"memberTokens":1110}]}}
+{"teamID":"team_7jt49dk0","seq":1,"at":1798562090380,"type":"team.created","data":{"objective":"从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。","members":["A","B","C"]}}
+{"teamID":"team_7jt49dk0","seq":2,"at":1798562090383,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_7jt49dk0","seq":3,"at":1798562090386,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"实现核心存储与 add/list 子命令（kb.mjs）","deps":[]}}
+{"teamID":"team_7jt49dk0","seq":4,"at":1798562090388,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"实现中文全文搜索 search 子命令","deps":[]}}
+{"teamID":"team_7jt49dk0","seq":5,"at":1798562090389,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"实现 delete 子命令、README 与自动化测试","deps":[]}}
+{"teamID":"team_7jt49dk0","seq":6,"at":1798562090391,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B","C"],"performative":"broadcast","refs":[]}}
+{"teamID":"team_7jt49dk0","seq":7,"at":1798562090392,"type":"message","memberID":"B","messageID":"m2","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_7jt49dk0","seq":8,"at":1798562090394,"type":"message","memberID":"C","messageID":"m3","data":{"from":"C","to":["A","B"],"performative":"challenge","refs":["t3"]}}
+{"teamID":"team_7jt49dk0","seq":9,"at":1798562090395,"type":"message","memberID":"A","messageID":"m4","data":{"from":"A","to":["C"],"performative":"message","refs":[]}}
+{"teamID":"team_7jt49dk0","seq":10,"at":1798562090396,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
+{"teamID":"team_7jt49dk0","seq":11,"at":1798562090396,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_2","status":"working","reason":"task_claimed","taskID":"t1"}}
+{"teamID":"team_7jt49dk0","seq":12,"at":1798562090398,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"fixture/kb.mjs + fixture/test/kb.test.mjs"}}
+{"teamID":"team_7jt49dk0","seq":13,"at":1798562090398,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"available","reason":"task_completed","taskID":"t1"}}
+{"teamID":"team_7jt49dk0","seq":14,"at":1798562090399,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"}}
+{"teamID":"team_7jt49dk0","seq":15,"at":1798562090400,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
+{"teamID":"team_7jt49dk0","seq":16,"at":1798562090400,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_3","status":"working","reason":"task_claimed","taskID":"t2"}}
+{"teamID":"team_7jt49dk0","seq":17,"at":1798562090401,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"fixture/kb.mjs search 分支（toLowerCase + includes）"}}
+{"teamID":"team_7jt49dk0","seq":18,"at":1798562090401,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"available","reason":"task_completed","taskID":"t2"}}
+{"teamID":"team_7jt49dk0","seq":19,"at":1798562090401,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"}}
+{"teamID":"team_7jt49dk0","seq":20,"at":1798562090402,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
+{"teamID":"team_7jt49dk0","seq":21,"at":1798562090402,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t3"}}
+{"teamID":"team_7jt49dk0","seq":22,"at":1798562090403,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"fixture/README.md + fixture/test/kb.test.mjs"}}
+{"teamID":"team_7jt49dk0","seq":23,"at":1798562090403,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t3"}}
+{"teamID":"team_7jt49dk0","seq":24,"at":1798562090405,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 fixture/README.md 四个子命令说明与 delete 分支"}}
+{"teamID":"team_7jt49dk0","seq":25,"at":1798562090405,"type":"team.completed","data":{"reward":1,"tasks":3}}
+{"teamID":"team_7jt49dk0","seq":26,"at":1798562090405,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"idle","reason":"team_completed"}}
+{"teamID":"team_7jt49dk0","seq":27,"at":1798562090405,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"idle","reason":"team_completed"}}
+{"teamID":"team_7jt49dk0","seq":28,"at":1798562090405,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"idle","reason":"team_completed"}}
+{"teamID":"team_7jt49dk0","seq":29,"at":1798562090408,"type":"usage.sampled","data":{"source":"observe","totalDelta":3930,"teamTokensObserved":3930,"tokenBudget":200000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1450,"baseline":0,"previous":0,"delta":1450,"memberTokens":1450,"breakdownDelta":{"input":800,"output":300,"reasoning":100,"cacheRead":200,"cacheWrite":50},"breakdown":{"input":800,"output":300,"reasoning":100,"cacheRead":200,"cacheWrite":50}},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1370,"baseline":0,"previous":0,"delta":1370,"memberTokens":1370,"breakdownDelta":{"input":900,"output":250,"reasoning":50,"cacheRead":150,"cacheWrite":20},"breakdown":{"input":900,"output":250,"reasoning":50,"cacheRead":150,"cacheWrite":20}},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1110,"baseline":0,"previous":0,"delta":1110,"memberTokens":1110,"breakdownDelta":{"input":700,"output":220,"reasoning":80,"cacheRead":100,"cacheWrite":10},"breakdown":{"input":700,"output":220,"reasoning":80,"cacheRead":100,"cacheWrite":10}}]}}

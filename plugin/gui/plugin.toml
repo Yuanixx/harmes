@@ -1,0 +1,12 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "harmes"
+name = "Harmes"
+version = "0.4.1-dev"
+contract = "1.23"
+entry = "init.ts"
+description = "Observe a Harmes agent team in real time: overview, tasks, activity and results (read-only; never starts a model)."
+capabilities = ["server-rpc"]
+
+[[stores]]
+name = "terminal-notices"
+scope = "global"

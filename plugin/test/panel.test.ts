@@ -1,0 +1,925 @@
+/**
+ * Panel view-model tests (fixture-only). These verify mapping, dedupe/ordering, isolation,
+ * budget/acceptance/diagnosis rules and adapters; they do not prove a live host integration.
+ */
+
+import test from "node:test"
+import assert from "node:assert/strict"
+import {
+  EventStreamSync,
+  RequestGuard,
+  ScopedCache,
+  TerminalNoticeTracker,
+  buildActivity,
+  buildAttention,
+  buildBudget,
+  buildCopySummary,
+  buildMembers,
+  buildOverview,
+  buildPanelView,
+  buildResultView,
+  buildTasks,
+  createFixtureDataSource,
+  createRpcDataSource,
+  dedupeEvents,
+  diagnose,
+  formatInt,
+  formatPercent,
+  mergeEvents,
+  normalizeEvent,
+  normalizeSnapshot,
+  redactSummary,
+  statusView,
+  summarizeSnapshot,
+} from "../gui/model.ts"
+import type { PanelEvent, PanelFixture, PanelSnapshot, TokenBreakdown } from "../gui/model.ts"
+import { DEMO_SCENARIOS, PANEL_FIXTURES, getFixture, getScenario } from "../gui/fixtures.ts"
+import { FakeOpenCode } from "./fake-opencode.ts"
+
+function fixtureSnapshot(id: string): PanelSnapshot {
+  const fixture = getFixture(id)!
+  return normalizeSnapshot(fixture.snapshot, fixture.teamID)
+}
+function fixtureEvents(id: string): PanelEvent[] {
+  const fixture = getFixture(id)!
+  return (fixture.events ?? []).map(normalizeEvent).filter((event): event is PanelEvent => event !== null)
+}
+function split(input: number, output: number, reasoning: number, cacheRead: number, cacheWrite = 0): TokenBreakdown {
+  return { input, output, reasoning, cacheRead, cacheWrite }
+}
+
+test("panel fixtures: all nine scenarios exist and every fixture normalises and builds without throwing", () => {
+  assert.equal(DEMO_SCENARIOS.length, 9)
+  const ids = new Set(PANEL_FIXTURES.map((fixture) => fixture.id))
+  for (const scenario of DEMO_SCENARIOS) {
+    for (const id of scenario.fixtureIds) assert.ok(ids.has(id), `scenario ${scenario.id} references missing fixture ${id}`)
+  }
+  for (const fixture of PANEL_FIXTURES) {
+    assert.equal(fixture.demo, true)
+    if (!fixture.snapshot) continue
+    const snapshot = normalizeSnapshot(fixture.snapshot, fixture.teamID)
+    const events = (fixture.events ?? []).map(normalizeEvent).filter((event): event is PanelEvent => event !== null)
+    const view = buildPanelView(snapshot, events)
+    assert.ok(view.overview.objective.length > 0)
+    assert.equal(view.tasks.counts.total, snapshot.tasks.length)
+    assert.ok(view.activity.allCount >= events.length - 1)
+    assert.ok(view.result.summaryText.includes(snapshot.teamID))
+  }
+  // Scenario ids are unique and cover the nine required cases.
+  assert.deepEqual(
+    DEMO_SCENARIOS.map((scenario) => scenario.id),
+    [
+      "first-run",
+      "normal",
+      "auth-failure",
+      "freetier",
+      "duplicate-terminal",
+      "accepted-over-budget",
+      "completed-unaccepted",
+      "out-of-order",
+      "long-list",
+    ],
+  )
+})
+
+test("status mapping: team, member and task labels/tone are explicit and terminal states are recognised", () => {
+  assert.deepEqual(statusView("running"), { label: "运行中", tone: "accent", terminal: false })
+  assert.deepEqual(statusView("budget_exhausted"), { label: "预算耗尽", tone: "danger", terminal: true })
+  assert.deepEqual(statusView("completed"), { label: "已完成", tone: "success", terminal: true })
+  assert.equal(statusView("cancelled").terminal, true)
+  assert.equal(statusView("paused").terminal, false)
+  assert.equal(statusView("mystery").label, "mystery")
+
+  const overview = buildOverview(fixtureSnapshot("normal"), fixtureEvents("normal"))
+  assert.equal(overview.status, "running")
+  assert.equal(overview.statusLabel, "运行中")
+  assert.equal(overview.terminal, false)
+  assert.equal(overview.members.find((m) => m.id === "A")!.statusLabel, "工作中")
+  assert.equal(overview.members.find((m) => m.id === "C")!.statusLabel, "空闲可用")
+  const freetier = buildOverview(fixtureSnapshot("freetier"), fixtureEvents("freetier"))
+  assert.equal(freetier.status, "budget_exhausted")
+  assert.equal(freetier.statusTone, "danger")
+  assert.equal(freetier.members.find((m) => m.id === "A")!.statusLabel, "离线")
+  assert.equal(freetier.terminalKey, "team_demo_freetier:terminal:budget_exhausted")
+})
+
+test("freetier scenario: 200,308/200,000 tokens, 80% cache reads, 5 tasks (3 claimed/2 open/0 verified), t1↔t5 overlap, 1 broadcast/0 read receipts", () => {
+  const snapshot = fixtureSnapshot("freetier")
+  const events = fixtureEvents("freetier")
+  assert.equal(snapshot.budget.tokensObserved, 200_308)
+  assert.equal(snapshot.budget.tokenBudget, 200_000)
+  assert.equal(snapshot.budget.usage!.breakdown!.cacheRead, 160_256)
+  assert.equal(formatInt(200_308), "200,308")
+  assert.equal(snapshot.members.reduce((sum, m) => sum + (m.usage?.tokensObserved ?? 0), 0), 200_308)
+  assert.deepEqual(snapshot.members.map((m) => m.usage?.tokensObserved), [62_593, 70_754, 66_961])
+
+  const tasks = buildTasks(snapshot)
+  assert.equal(tasks.counts.total, 5)
+  assert.equal(tasks.counts.claimed, 3)
+  assert.equal(tasks.counts.open, 2)
+  assert.equal(tasks.counts.done, 0)
+  assert.equal(tasks.counts.verified, 0)
+  assert.equal(snapshot.overlaps.length, 1)
+  assert.deepEqual([snapshot.overlaps[0].a, snapshot.overlaps[0].b], ["t1", "t5"])
+  assert.equal(snapshot.recentMessages.length, 1)
+  assert.equal(snapshot.recentMessages[0].performative, "broadcast")
+  assert.deepEqual(snapshot.recentMessages[0].readBy, [])
+
+  const budget = buildBudget(snapshot, events)
+  assert.equal(budget.overBy, 308)
+  assert.equal(budget.percentLabel, "100.2%")
+  assert.equal(budget.barValue, 200_000, "the bar fills at 100%")
+  assert.equal(budget.barMax, 200_000)
+  assert.equal(budget.tone, "danger")
+  assert.equal(budget.warning!.level, "strong")
+  assert.match(budget.warning!.text, /200,308 \/ 200,000/)
+  assert.equal(budget.breakdown.hasDetail, true)
+  assert.equal(budget.breakdown.cacheReadShare, 160_256 / 200_308)
+  assert.equal(Math.round(budget.breakdown.cacheReadShare! * 100), 80)
+  assert.equal(budget.breakdown.sum, 200_308)
+  assert.equal(budget.breakdown.uncovered, 0)
+  assert.equal(budget.breakdown.parts.length, 5)
+  assert.equal(budget.totals.processed, 200_308)
+  assert.equal(budget.totals.generated, 3_821)
+  assert.equal(budget.totals.output, 2_312)
+  assert.equal(budget.totals.reasoning, 1_509)
+  assert.equal(budget.totals.cacheRead, 160_256)
+  assert.equal(budget.totals.cost, null, "no cost source: amount is not shown")
+  assert.equal(budget.eta, null, "no ETA is estimated")
+  assert.deepEqual(budget.exhaustion, { trigger: "tokens", label: "Token 预算耗尽" })
+
+  const overview = buildOverview(snapshot, events)
+  assert.equal(overview.attention.length <= 3, true)
+  assert.equal(overview.attention[0].id, "budget:exhausted")
+  assert.equal(overview.attention[0].severity, "high")
+  assert.equal(overview.attention[0].tone, "danger")
+
+  const activity = buildActivity(snapshot, events)
+  const message = activity.items.find((item) => item.type === "message")!
+  assert.ok(message.message)
+  assert.equal(message.message!.delivery.status, "delivered")
+  assert.match(message.message!.delivery.label, /已送达 2\/2/)
+  assert.equal(message.message!.read.readBy.length, 0)
+  assert.equal(message.message!.read.label, "未收到已读回执")
+  assert.ok(activity.hiddenUsageSamples >= 1, "usage.sampled events are collapsed by default")
+  assert.equal(activity.items.some((item) => item.type === "usage.sampled"), false)
+  assert.equal(buildActivity(snapshot, events, { showUsageSamples: true }).items.some((item) => item.type === "usage.sampled"), true)
+
+  const result = buildResultView(snapshot, events)
+  assert.equal(result.teamExecution.statusLabel, "预算耗尽")
+  assert.equal(result.teamExecution.reward, 0)
+  assert.equal(result.teamExecution.verifiedTasks, 0)
+  assert.equal(result.teamExecution.totalTasks, 5)
+  assert.equal(result.teamExecution.unfinished.length, 5)
+  assert.equal(result.teamExecution.delivery.state, "delivered")
+  assert.equal(result.teamExecution.delivery.idempotencyKey, "harmes-result-team_demo_freetier")
+  assert.equal(result.deliverables.status, "none")
+  assert.equal(result.deliverables.label, "尚无独立验收记录")
+  assert.equal(result.conclusionsDiffer, false)
+  assert.match(result.summaryText, /200,308 \/ 200,000/)
+  assert.match(result.summaryText, /缓存读取 160,256（80%）/)
+})
+
+test("budget thresholds: 80% mild, 95% strong, over-budget while running strong; missing split says 暂无拆分; cost only with a source", () => {
+  const base = fixtureSnapshot("normal")
+  const at = (tokensObserved: number, extra: Partial<PanelSnapshot> = {}) =>
+    normalizeSnapshot({ ...base, budget: { ...base.budget, tokensObserved }, ...extra })
+  assert.equal(buildBudget(at(100_000)).warning, null, "50%: no warning")
+  const mild = buildBudget(at(160_000))
+  assert.equal(mild.warning!.level, "mild")
+  assert.equal(mild.tone, "warning")
+  assert.match(mild.warning!.text, /80%/)
+  const strong = buildBudget(at(190_000))
+  assert.equal(strong.warning!.level, "strong")
+  assert.equal(strong.tone, "danger")
+  const over = buildBudget(at(205_000))
+  assert.equal(over.warning!.level, "strong")
+  assert.equal(over.overBy, 5_000)
+  assert.equal(over.barValue, 200_000)
+  assert.equal(over.percentLabel, "102.5%")
+
+  const noSplit = buildBudget(normalizeSnapshot({ ...base, budget: { tokenBudget: 200_000, tokensObserved: 50_000, messagesSpent: 0, maxMessages: 20 } }))
+  assert.equal(noSplit.breakdown.hasDetail, false)
+  assert.equal(noSplit.breakdown.note, "暂无拆分")
+  assert.deepEqual(noSplit.breakdown.parts, [])
+  assert.equal(noSplit.totals.generated, 0)
+  assert.equal(noSplit.totals.cost, null)
+
+  const withCost = buildBudget(normalizeSnapshot({ ...base, usageCost: { amount: 0.0123, currency: "USD", source: "host-meter" } }))
+  assert.deepEqual(withCost.totals.cost, { amount: 0.0123, currency: "USD", source: "host-meter" })
+
+  // Exhaustion triggered by message count, not tokens.
+  const messageExhausted = normalizeSnapshot({
+    ...base,
+    status: "budget_exhausted",
+    reason: "message budget exceeded (messages 3/2)",
+    reward: 0,
+    budget: { ...base.budget, tokensObserved: 10_000, messagesSpent: 3, maxMessages: 2 },
+  })
+  const exhausted = buildBudget(messageExhausted, [
+    { teamID: base.teamID, seq: 1, at: 1, type: "budget.exhausted", data: { trigger: "message_count" } },
+  ])
+  assert.equal(exhausted.exhaustion!.trigger, "messages")
+  assert.equal(exhausted.warning!.level, "strong")
+  assert.match(exhausted.warning!.text, /消息条数预算已耗尽：3 \/ 2/)
+})
+
+test("independent acceptance is never inferred: completed+reward 1 shows 尚无独立验收记录; passed 6/6 with budget_exhausted shows both verdicts", () => {
+  const completedSnapshot = fixtureSnapshot("completed-unaccepted")
+  const completedEvents = fixtureEvents("completed-unaccepted")
+  assert.equal(completedSnapshot.status, "completed")
+  assert.equal(completedSnapshot.reward, 1)
+  assert.equal(completedSnapshot.tasks.every((task) => task.status === "verified"), true)
+  const completed = buildResultView(completedSnapshot, completedEvents)
+  assert.equal(completed.teamExecution.statusLabel, "已完成")
+  assert.equal(completed.teamExecution.rewardLabel, "1")
+  assert.equal(completed.teamExecution.verifiedTasks, 3)
+  assert.equal(completed.deliverables.status, "none")
+  assert.equal(completed.deliverables.label, "尚无独立验收记录")
+  assert.equal(completed.deliverables.records.length, 0)
+  assert.equal(completed.conclusionsDiffer, true, "team completed but nothing was independently accepted")
+
+  const acceptedSnapshot = fixtureSnapshot("accepted-over-budget")
+  const acceptedEvents = fixtureEvents("accepted-over-budget")
+  const accepted = buildResultView(acceptedSnapshot, acceptedEvents)
+  assert.equal(accepted.teamExecution.status, "budget_exhausted")
+  assert.equal(accepted.teamExecution.reward, 0)
+  assert.equal(accepted.teamExecution.statusTone, "danger")
+  assert.equal(accepted.deliverables.status, "passed")
+  assert.equal(accepted.deliverables.label, "独立验收通过 6/6")
+  assert.equal(accepted.deliverables.passed, 6)
+  assert.equal(accepted.deliverables.total, 6)
+  assert.equal(accepted.deliverables.records.every((r) => r.status === "passed" && r.statusLabel === "通过"), true)
+  assert.equal(accepted.conclusionsDiffer, true, "over-budget team can still pass independent acceptance")
+  assert.match(accepted.summaryText, /团队执行：预算耗尽/)
+  assert.match(accepted.summaryText, /独立交付验收：独立验收通过 6\/6/)
+
+  // Mixed / failed / insufficient acceptance records map to distinct deliverable states.
+  const withRecords = (records: PanelSnapshot["independentAcceptance"]) =>
+    buildResultView(normalizeSnapshot({ ...acceptedSnapshot, independentAcceptance: records }), [])
+  assert.equal(withRecords([{ id: "a", at: 1, source: "v", status: "failed", summary: "x" }]).deliverables.status, "failed")
+  assert.equal(withRecords([{ id: "a", at: 1, source: "v", status: "insufficient", summary: "x" }]).deliverables.status, "mixed")
+  assert.equal(
+    withRecords([
+      { id: "a", at: 1, source: "v", status: "passed", summary: "ok" },
+      { id: "b", at: 2, source: "v", status: "failed", summary: "bad" },
+    ]).deliverables.label,
+    "独立验收部分通过：通过 1 · 未通过 1 · 证据不足 0（共 2）",
+  )
+  // A member-written "tests passed" message does not count as independent acceptance.
+  const messagesOnly = buildResultView(
+    normalizeSnapshot({ ...completedSnapshot, independentAcceptance: [], recentMessages: [{ id: "m1", seq: 1, at: 1, from: "A", to: ["B"], performative: "finding", text: "测试全部通过", refs: [], evidence: "自测", readBy: ["B"] }] }),
+    [],
+  )
+  assert.equal(messagesOnly.deliverables.status, "none")
+})
+
+test("auth failure: real state stays running; diagnosis appears only with >=3 structured 401 evidence, otherwise only observable facts", () => {
+  const snapshot = fixtureSnapshot("auth-failure")
+  const events = fixtureEvents("auth-failure")
+  assert.equal(snapshot.status, "running")
+  assert.equal(snapshot.tasks.length, 0)
+  assert.equal(snapshot.budget.tokensObserved, 0)
+  const diagnostics = diagnose(snapshot, events)
+  const auth = diagnostics.find((d) => d.kind === "auth_failure")!
+  assert.ok(auth, "auth diagnosis is present")
+  assert.equal(auth.severity, "high")
+  assert.deepEqual(auth.memberIDs.sort(), ["A", "B", "C"])
+  assert.equal(auth.evidenceSeqs.length, 3)
+  assert.equal(auth.structured, true)
+  assert.ok(auth.recovery)
+  assert.match(auth.detail, /服务端状态仍为「运行中」/)
+  const overview = buildOverview(snapshot, events)
+  assert.equal(overview.status, "running")
+  assert.equal(overview.statusLabel, "运行中", "diagnosis never rewrites the real status")
+  assert.equal(overview.diagnostics.some((d) => d.kind === "auth_failure"), true)
+  assert.equal(overview.attention[0].id, "diagnostic:auth")
+
+  // Unstructured failures (no reliable error type) must not produce an auth diagnosis.
+  const unstructured = events.map((event) =>
+    event.type === "usage.sample_failed" ? { ...event, data: { error: "request failed" } } : event,
+  )
+  assert.equal(diagnose(snapshot, unstructured).some((d) => d.kind === "auth_failure"), false)
+  assert.equal(diagnose(snapshot, unstructured).some((d) => d.kind === "usage_sampling"), true)
+  // Only two 401s are not enough for the all-member diagnosis.
+  const twoFailures = events.filter((event) => event.seq <= 4)
+  assert.equal(diagnose(snapshot, twoFailures).some((d) => d.kind === "auth_failure"), false)
+  // Once progress exists (tasks or usage), 401s are a sampling issue, not the all-member diagnosis.
+  const progressed = normalizeSnapshot({ ...snapshot, budget: { ...snapshot.budget, tokensObserved: 500 } })
+  assert.equal(diagnose(progressed, events).some((d) => d.kind === "auth_failure"), false)
+})
+
+test("terminal notice dedupe: key is team+terminal status, never a message id; history keeps all three delivery events", () => {
+  const snapshot = fixtureSnapshot("duplicate-terminal")
+  const events = fixtureEvents("duplicate-terminal")
+  assert.equal(events.filter((event) => event.type === "team.result_delivered").length, 3)
+  const result = buildResultView(snapshot, events)
+  assert.equal(result.teamExecution.delivery.historyCount, 3, "history keeps the repeated deliveries for diagnosis")
+  assert.equal(result.teamExecution.terminalKey, "team_demo_duplicate:terminal:completed")
+
+  const tracker = new TerminalNoticeTracker()
+  const first = tracker.observe(snapshot)
+  assert.ok(first)
+  assert.equal(first!.key, "team_demo_duplicate:terminal:completed")
+  assert.equal(tracker.observe(snapshot), null, "same snapshot again: no second popup")
+  tracker.dismiss(first!.key)
+  assert.equal(tracker.observe(snapshot), null, "closing the notice does not re-arm it")
+  // Reconnect: a fresh tracker restored from persisted keys stays quiet.
+  const restored = new TerminalNoticeTracker(tracker.keys())
+  assert.equal(restored.observe(snapshot), null)
+  // A different team (or a different terminal status) is a new transition.
+  const otherTeam = normalizeSnapshot({ ...snapshot, teamID: "team_demo_other" })
+  assert.equal(restored.observe(otherTeam)!.key, "team_demo_other:terminal:completed")
+  assert.equal(tracker.observe(normalizeSnapshot({ ...snapshot, status: "cancelled", reward: 0 }))!.key, "team_demo_duplicate:terminal:cancelled")
+  // Non-terminal states never produce a terminal notice.
+  assert.equal(new TerminalNoticeTracker().observe(fixtureSnapshot("normal")), null)
+})
+
+test("event sync: snapshot 40 + 40,42,41,42 yields 41 and 42 once; gaps and unknown events request one refresh; reconnect re-bases", () => {
+  const snapshot = fixtureSnapshot("out-of-order")
+  assert.equal(snapshot.eventSeq, 40)
+  const stream = (getFixture("out-of-order")!.stream ?? []) as PanelEvent[]
+  const sync = EventStreamSync.fromSnapshot(snapshot)
+  const results = stream.map((event) => sync.receive(event))
+  assert.deepEqual(sync.applied.map((event) => event.seq), [41, 42])
+  assert.equal(sync.duplicates, 2, "seq 40 (<= snapshot) and the second 42 are duplicates")
+  assert.equal(sync.outOfOrder, 1, "42 arrived before 41")
+  assert.equal(sync.needsRefresh, false, "the gap filled, so no snapshot refresh is needed")
+  assert.equal(results[0].duplicate, true)
+  assert.equal(results[1].outOfOrder, true)
+  assert.deepEqual(results[2].accepted.map((event) => event.seq), [41, 42])
+  assert.equal(results[3].duplicate, true)
+
+  // mergeEvents convenience returns the same deduped ordered list.
+  const merged = mergeEvents(snapshot, stream)
+  assert.deepEqual(merged.events.map((event) => event.seq), [41, 42])
+  assert.equal(merged.duplicates, 2)
+  assert.equal(merged.missing.length, 0)
+
+  // Persistent gap: 42 without 41 → buffered, needsRefresh, missing [41], refresh requested once.
+  const gap = EventStreamSync.fromSnapshot(snapshot)
+  const first = gap.receive(stream[1])
+  assert.equal(first.needsRefresh, true)
+  assert.deepEqual(gap.applied, [])
+  assert.deepEqual(gap.missingSeqs(), [41])
+  assert.equal(gap.requestRefresh(), true)
+  assert.equal(gap.requestRefresh(), false, "a persistent gap refreshes the snapshot only once")
+  // The snapshot catches up to 42: buffered 42 is dropped (<= base), no duplicate is applied.
+  const refreshed = normalizeSnapshot({ ...snapshot, eventSeq: 42, tasks: snapshot.tasks })
+  gap.applySnapshot(refreshed)
+  assert.equal(gap.needsRefresh, false)
+  assert.equal(gap.baseSeq, 42)
+  assert.equal(gap.lastSeq, 42)
+  assert.deepEqual(gap.applied, [])
+
+  // Unknown event type: kept in the timeline but triggers a single snapshot refresh.
+  const unknownSync = EventStreamSync.fromSnapshot(snapshot)
+  const unknown = unknownSync.receive({ teamID: snapshot.teamID, seq: 41, at: 1, type: "future.event_type", data: {} })
+  assert.equal(unknown.needsRefresh, true)
+  assert.equal(unknownSync.applied.length, 1)
+  assert.equal(unknownSync.requestRefresh(), true)
+  unknownSync.receive({ teamID: snapshot.teamID, seq: 42, at: 2, type: "task.created", data: {} })
+  unknownSync.applySnapshot(normalizeSnapshot({ ...snapshot, eventSeq: 42 }))
+  assert.equal(unknownSync.needsRefresh, false)
+
+  // Events for another team are ignored completely.
+  const otherTeamEvent = { teamID: "team_other", seq: 41, at: 1, type: "task.created" }
+  const ignored = EventStreamSync.fromSnapshot(snapshot).receive(otherTeamEvent)
+  assert.deepEqual(ignored.accepted, [])
+  assert.equal(ignored.duplicate, false)
+
+  // dedupeEvents helper: filters <= snapshotSeq, sorts, reports missing sequences.
+  const deduped = dedupeEvents(snapshot.teamID, 40, [stream[0], stream[1], stream[2], stream[3], { teamID: snapshot.teamID, seq: 45, at: 1, type: "task.created" }])
+  assert.deepEqual(deduped.events.map((event) => event.seq), [41, 42, 45])
+  assert.equal(deduped.duplicates, 2)
+  assert.deepEqual(deduped.missing, [43, 44])
+})
+
+test("reconnect: stale indicator, snapshot re-base keeps buffered newer events, and old team events never leak into the new team", () => {
+  const snapshot = fixtureSnapshot("out-of-order")
+  const sync = EventStreamSync.fromSnapshot(snapshot)
+  sync.receive({ teamID: snapshot.teamID, seq: 41, at: 1, type: "task.created", data: {} })
+  sync.markStale(true)
+  assert.equal(sync.stale, true, "disconnected: UI shows data may be stale")
+  // While disconnected, event 43 arrives before 42: buffered, gap flagged.
+  const buffered = sync.receive({ teamID: snapshot.teamID, seq: 43, at: 2, type: "task.created", data: {} })
+  assert.equal(buffered.outOfOrder, true)
+  assert.equal(buffered.needsRefresh, true)
+  // Reconnect: fresh snapshot at seq 42, then buffered 43 drains exactly once.
+  const fresh = normalizeSnapshot({ ...snapshot, eventSeq: 42 })
+  const drained = sync.applySnapshot(fresh)
+  assert.deepEqual(drained.map((event) => event.seq), [43])
+  assert.deepEqual(sync.applied.map((event) => event.seq), [41, 43])
+  assert.equal(sync.lastSeq, 43)
+  sync.markStale(false)
+  assert.equal(sync.stale, false)
+  // Replaying 41/42/43 after reconnect is ignored (<= lastSeq).
+  assert.equal(sync.receive({ teamID: snapshot.teamID, seq: 43, at: 2, type: "task.created" }).duplicate, true)
+  assert.equal(sync.receive({ teamID: snapshot.teamID, seq: 41, at: 1, type: "task.created" }).duplicate, true)
+
+  // Switching team: a new sync is created; the old sync ignores the new team's events and vice versa.
+  const otherSnapshot = fixtureSnapshot("normal")
+  const otherSync = EventStreamSync.fromSnapshot(otherSnapshot)
+  assert.equal(sync.receive({ teamID: otherSnapshot.teamID, seq: 1, at: 1, type: "team.created" }).accepted.length, 0)
+  assert.equal(otherSync.receive({ teamID: snapshot.teamID, seq: 44, at: 1, type: "task.created" }).accepted.length, 0)
+  sync.reset(otherSnapshot.teamID)
+  assert.equal(sync.applied.length, 0)
+  assert.equal(sync.lastSeq, 0)
+})
+
+test("cross-session isolation: scope and snapshot are per session; empty list differs from forbidden; stale responses are dropped", async () => {
+  const source = createFixtureDataSource(PANEL_FIXTURES)
+  // Manager sees only its own teams, never the foreign team owned by another manager session.
+  source.setSession("ses_demo_manager")
+  const managerScope = await source.scope()
+  assert.equal(managerScope.status, "ok")
+  if (managerScope.status !== "ok") return
+  const managerTeams = managerScope.data.teams.map((team) => team.teamID)
+  assert.equal(managerTeams.includes("team_demo_foreign"), false, "another session's team is invisible")
+  assert.equal(managerTeams.includes("team_demo_private"), false, "a team the session is not part of is invisible")
+  assert.ok(managerTeams.includes("team_demo_normal"))
+  const normal = managerScope.data.teams.find((team) => team.teamID === "team_demo_normal")!
+  assert.equal(normal.role, "manager")
+  assert.equal(normal.counts.tasks.total, 5)
+  assert.equal(normal.counts.online, 3)
+
+  // The other manager sees only its own foreign team.
+  source.setSession("ses_demo_other_manager")
+  const otherScope = await source.scope()
+  assert.equal(otherScope.status, "ok")
+  if (otherScope.status === "ok") assert.deepEqual(otherScope.data.teams.map((team) => team.teamID), ["team_demo_foreign"])
+
+  // Outsider: scope is an empty list (not an error); direct snapshot/events are forbidden.
+  source.setSession("ses_demo_outsider")
+  const outsiderScope = await source.scope()
+  assert.equal(outsiderScope.status, "ok")
+  if (outsiderScope.status === "ok") assert.deepEqual(outsiderScope.data.teams, [])
+  const forbidden = await source.snapshot("team_demo_private")
+  assert.equal(forbidden.status, "forbidden")
+  if (forbidden.status === "forbidden") assert.equal(forbidden.code, "panel_forbidden")
+  assert.equal((await source.events("team_demo_private", 0)).status, "forbidden")
+  // A session that belongs to no team cannot read the normal team either.
+  assert.equal((await source.snapshot("team_demo_normal")).status, "forbidden")
+
+  // Member viewer: role is member and the unread count is computed for that member.
+  const memberSource = createFixtureDataSource([
+    { ...getFixture("freetier")!, viewerSessionID: "ses_demo_free_a", viewerMemberID: "A", allowedSessions: ["ses_demo_free_a"] },
+  ])
+  memberSource.setSession("ses_demo_free_a")
+  const memberScope = await memberSource.scope()
+  assert.equal(memberScope.status, "ok")
+  if (memberScope.status === "ok") {
+    assert.equal(memberScope.data.teams[0].role, "member")
+    assert.equal(memberScope.data.teams[0].memberID, "A")
+    assert.equal(memberScope.data.teams[0].counts.unread, 0)
+  }
+
+  // Stale response: a slow snapshot for session A resolves after switching to B → dropped.
+  const slow = createFixtureDataSource(PANEL_FIXTURES)
+  slow.setSession("ses_demo_manager")
+  slow.setLatency(25)
+  const pending = slow.snapshot("team_demo_normal")
+  slow.setSession("ses_demo_other_manager")
+  const stale = await pending
+  assert.equal(stale.status, "stale")
+  // A response from the old session must not be cached under the new session's key.
+  assert.equal(slow.cache.keys().some((key) => key.includes("ses_demo_manager")), false)
+  slow.setLatency(0)
+  const fresh = await slow.snapshot("team_demo_foreign")
+  assert.equal(fresh.status, "ok")
+
+  // Transport failure is an error state, distinct from forbidden and from an empty list.
+  const flaky = createFixtureDataSource(PANEL_FIXTURES)
+  flaky.setSession("ses_demo_manager")
+  flaky.failNextCalls(1)
+  const failed = await flaky.scope()
+  assert.equal(failed.status, "error")
+})
+
+test("RPC data source: structured errors map to forbidden/error, cache keys isolate server/workspace/session/team, stale guard works", async () => {
+  const calls: Array<{ method: string; input: any }> = []
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const transport = async (method: string, input: any): Promise<unknown> => {
+    calls.push({ method, input })
+    if (method === "panelScope") {
+      if (input.sessionID === "ses_empty") return { ok: true, sessionID: input.sessionID, teams: [] }
+      if (input.sessionID === "ses_denied") return { ok: false, error: { code: "panel_forbidden", message: "not allowed" } }
+      if (input.sessionID === "ses_boom") throw new Error("transport down")
+      return { ok: true, sessionID: input.sessionID, teams: [{ teamID: "team_x", role: "manager" }] }
+    }
+    if (method === "panelSnapshot") {
+      if (input.sessionID === "ses_denied") return { ok: false, error: { code: "panel_forbidden", message: "not allowed" } }
+      if (input.sessionID === "ses_slow") {
+        await gate
+      }
+      return {
+        ok: true,
+        sessionID: input.sessionID,
+        teamID: input.teamID,
+        serverTime: 1000,
+        eventSeq: 7,
+        snapshot: {
+          teamID: input.teamID,
+          status: "running",
+          goal: { objective: "rpc team", acceptance: ["a"], constraints: [] },
+          members: [],
+          tasks: [],
+          budget: { tokenBudget: 100, tokensObserved: 10, messagesSpent: 0, maxMessages: 5 },
+          eventSeq: 7,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }
+    }
+    return {
+      ok: true,
+      teamID: input.teamID,
+      eventSeq: 7,
+      events: [
+        { teamID: input.teamID, seq: 6, at: 1, type: "task.created", data: {} },
+        { teamID: input.teamID, seq: 7, at: 2, type: "task.created", data: {} },
+      ],
+      truncated: false,
+    }
+  }
+  const source = createRpcDataSource(transport, { server: "srv1", workspace: "ws1" })
+  source.setSession("ses_a")
+  const scope = await source.scope()
+  assert.equal(scope.status, "ok")
+  assert.equal(calls[0].method, "panelScope")
+  assert.deepEqual(calls[0].input, { sessionID: "ses_a" })
+
+  // Empty list is ok; forbidden is its own status; transport failure is error.
+  source.setSession("ses_empty")
+  const emptyScope = await source.scope()
+  assert.equal(emptyScope.status, "ok")
+  if (emptyScope.status === "ok") assert.deepEqual(emptyScope.data.teams, [])
+  source.setSession("ses_denied")
+  assert.equal((await source.scope()).status, "forbidden")
+  assert.equal((await source.snapshot("team_x")).status, "forbidden")
+  source.setSession("ses_boom")
+  const boom = await source.scope()
+  assert.equal(boom.status, "error")
+  assert.match(boom.status === "error" ? boom.message : "", /transport down/)
+
+  // Snapshot normalises old/partial payloads and caches per server+workspace+session+team.
+  source.setSession("ses_a")
+  const snap = await source.snapshot("team_x")
+  assert.equal(snap.status, "ok")
+  if (snap.status === "ok") {
+    assert.equal(snap.data.snapshot.teamID, "team_x")
+    assert.deepEqual(snap.data.snapshot.tasks, [])
+    assert.deepEqual(snap.data.snapshot.fileLocks, [])
+    assert.equal(snap.data.snapshot.overlaps.length, 0)
+  }
+  const keyA = ScopedCache.key({ server: "srv1", workspace: "ws1", sessionID: "ses_a", teamID: "team_x" })
+  assert.ok(source.cache.get(keyA), "snapshot cached under its scoped key")
+  source.setSession("ses_b")
+  const keyB = ScopedCache.key({ server: "srv1", workspace: "ws1", sessionID: "ses_b", teamID: "team_x" })
+  assert.equal(source.cache.get(keyB), undefined, "another session cannot read session A's cache entry")
+  assert.notEqual(keyA, keyB)
+  assert.notEqual(keyA, ScopedCache.key({ server: "srv2", workspace: "ws1", sessionID: "ses_a", teamID: "team_x" }))
+  assert.notEqual(keyA, ScopedCache.key({ server: "srv1", workspace: "ws2", sessionID: "ses_a", teamID: "team_x" }))
+  assert.notEqual(keyA, ScopedCache.key({ server: "srv1", workspace: "ws1", sessionID: "ses_a", teamID: "team_y" }))
+  source.cache.clearScope("srv1|ws1|ses_a|")
+  assert.equal(source.cache.get(keyA), undefined)
+
+  // Events are parsed, sorted and filtered by afterSeq.
+  source.setSession("ses_a")
+  const events = await source.events("team_x", 6)
+  assert.equal(events.status, "ok")
+  if (events.status === "ok") {
+    assert.deepEqual(events.data.events.map((event) => event.seq), [7])
+    assert.equal(events.data.truncated, false)
+  }
+
+  // Stale response after a session switch.
+  source.setSession("ses_slow")
+  const slowCall = source.snapshot("team_x")
+  source.setSession("ses_a")
+  release?.()
+  const stale = await slowCall
+  assert.equal(stale.status, "stale")
+  // Invalidate also makes an in-flight response stale.
+  source.setSession("ses_slow2")
+  const slowCall2 = source.snapshot("team_x")
+  source.invalidate()
+  release?.()
+  assert.equal((await slowCall2).status, "stale")
+})
+
+test("tasks view: blocked hints are additional to the four statuses; offline owner stays claimed; missing evidence is labelled", () => {
+  const normal = buildTasks(fixtureSnapshot("normal"))
+  assert.deepEqual(normal.counts, { total: 5, open: 1, claimed: 2, done: 1, verified: 1 })
+  assert.deepEqual(normal.columns.map((column) => [column.status, column.tasks.length]), [["open", 1], ["claimed", 2], ["done", 1], ["verified", 1]])
+  const t3 = normal.columns[0].tasks[0]
+  assert.equal(t3.id, "t3")
+  assert.deepEqual(t3.depsPending, ["t1", "t2"])
+  assert.equal(t3.blocked, true)
+  assert.ok(t3.hints.some((hint) => hint.includes("依赖未满足")))
+  assert.equal(t3.status, "open", "a blocked task keeps its real status")
+  const t4 = normal.columns[2].tasks[0]
+  assert.equal(t4.evidenceMissing.summary, false)
+  assert.equal(t4.evidenceMissing.evidence, false)
+  assert.deepEqual(normal.edges.map((edge) => [edge.from, edge.to, edge.pending]), [["t0", "t1", false], ["t0", "t2", false], ["t1", "t3", true], ["t2", "t3", true], ["t1", "t4", true]])
+  assert.equal(normal.locks.length, 2)
+  assert.equal(normal.locks[0].ownerName, "Agent A")
+
+  // Offline owner: status stays "claimed" (no invented status), hint says owner offline.
+  const freetier = buildTasks(fixtureSnapshot("freetier"))
+  const t1 = freetier.columns[1].tasks.find((task) => task.id === "t1")!
+  assert.equal(t1.status, "claimed")
+  assert.equal(t1.ownerOffline, true)
+  assert.ok(t1.hints.includes("负责人离线"))
+  assert.deepEqual(t1.overlapWith, ["t5"])
+  assert.equal(t1.locks.length, 1, "lock path stays attached to its task")
+
+  // Missing evidence on a done / verified task is labelled rather than hidden.
+  const snapshot = normalizeSnapshot({
+    ...fixtureSnapshot("normal"),
+    tasks: [
+      { id: "t1", title: "done without evidence", status: "done", owner: "A", createdBy: "A", deps: [] },
+      { id: "t2", title: "verified without verifier", status: "verified", owner: "A", createdBy: "A", deps: [], evidence: "x" },
+    ],
+  })
+  const view = buildTasks(snapshot)
+  const done = view.columns[2].tasks[0]
+  assert.equal(done.evidenceMissing.summary, true)
+  assert.equal(done.evidenceMissing.evidence, true)
+  assert.ok(done.hints.includes("完成证据缺失"))
+  const verified = view.columns[3].tasks[0]
+  assert.equal(verified.evidenceMissing.verification, true)
+  assert.ok(verified.hints.includes("验证证据缺失"))
+})
+
+test("activity: message delivery states (failed / partial / delivered) and read receipts are distinct; filters restore the full list", () => {
+  const snapshot = fixtureSnapshot("normal")
+  const events = fixtureEvents("normal")
+  const activity = buildActivity(snapshot, events)
+  assert.deepEqual(activity.items.map((item) => item.seq), [...activity.items.map((item) => item.seq)].sort((a, b) => a - b))
+  assert.equal(activity.hiddenUsageSamples, 2)
+  const m1 = activity.items.find((item) => item.messageID === "m1" && item.type === "message")!
+  assert.equal(m1.message!.delivery.status, "delivered")
+  assert.match(m1.message!.delivery.label, /已送达 2\/2/)
+  assert.deepEqual(m1.message!.read.readBy, ["B"])
+  assert.match(m1.message!.read.label, /已读回执：B/)
+  const m2 = activity.items.find((item) => item.messageID === "m2" && item.type === "message")!
+  assert.equal(m2.message!.delivery.status, "delivered")
+  assert.equal(m2.message!.read.label, "未收到已读回执")
+
+  // Failed delivery event turns the message status into 发送失败.
+  const failedEvents: PanelEvent[] = [
+    ...events,
+    { teamID: snapshot.teamID, seq: 100, at: 1, type: "message.delivery_failed", memberID: "B", messageID: "m1", data: { error: "simulated" } },
+    { teamID: snapshot.teamID, seq: 101, at: 2, type: "message.delivery_failed", memberID: "C", messageID: "m1", data: { error: "simulated" } },
+  ]
+  const failedActivity = buildActivity(snapshot, failedEvents)
+  const failedM1 = failedActivity.items.find((item) => item.messageID === "m1" && item.type === "message")!
+  assert.equal(failedM1.message!.delivery.status, "failed")
+  assert.match(failedM1.message!.delivery.label, /发送失败/)
+
+  // Partial delivery comes from the snapshot's per-recipient deliveries.
+  const partialSnapshot = normalizeSnapshot({
+    ...snapshot,
+    recentMessages: snapshot.recentMessages.map((message) =>
+      message.id === "m1" ? { ...message, deliveries: [{ memberID: "B", ok: true }, { memberID: "C", ok: false, error: "boom" }] } : message,
+    ),
+  })
+  const partial = buildActivity(partialSnapshot, events).items.find((item) => item.messageID === "m1" && item.type === "message")!
+  assert.equal(partial.message!.delivery.status, "partial")
+  assert.deepEqual(partial.message!.delivery.failed, ["C"])
+  assert.match(partial.message!.delivery.label, /部分送达 1\/2/)
+
+  // Filters: by member, by kind, by task; removing the filter restores every item.
+  const allCount = activity.items.length
+  const byMember = buildActivity(snapshot, events, { memberID: "A" })
+  assert.ok(byMember.items.length > 0)
+  assert.equal(byMember.items.every((item) => item.memberID === "A"), true)
+  const byKind = buildActivity(snapshot, events, { kind: "lock" })
+  assert.deepEqual(byKind.items.map((item) => item.type), ["file.locked", "file.locked"])
+  const byTask = buildActivity(snapshot, events, { taskID: "t1" })
+  assert.equal(byTask.items.every((item) => item.taskID === "t1"), true)
+  assert.equal(buildActivity(snapshot, events, {}).items.length, allCount)
+
+  // Duplicate events in the input are shown once.
+  const duplicated = buildActivity(snapshot, [...events, events[0], events[0]])
+  assert.equal(duplicated.items.length, allCount)
+  // Usage samples hidden count on the long fixture.
+  const longSnapshot = fixtureSnapshot("long-list")
+  const longEvents = fixtureEvents("long-list")
+  assert.ok(longEvents.length >= 1000)
+  const longActivity = buildActivity(longSnapshot, longEvents)
+  assert.equal(longActivity.hiddenUsageSamples, 1000)
+  assert.equal(longActivity.allCount, longEvents.length)
+  assert.equal(buildActivity(longSnapshot, longEvents, { showUsageSamples: true }).items.length, longEvents.length)
+  assert.equal(buildActivity(longSnapshot, longEvents, { kind: "usage" }).items.length, 0)
+  assert.equal(buildActivity(longSnapshot, longEvents, { kind: "usage", showUsageSamples: true }).items.length, 1000)
+})
+
+test("long list and legacy state: 100 tasks / 1,000+ events render; missing reads/manager/fileLocks/usage normalise safely", () => {
+  const longSnapshot = fixtureSnapshot("long-list")
+  const longEvents = fixtureEvents("long-list")
+  assert.equal(longSnapshot.tasks.length, 100)
+  assert.ok(longSnapshot.tasks[0].title.length > 80, "long Chinese title is preserved intact")
+  assert.ok(longSnapshot.tasks[49].title.includes("panel-view-model-renderer.tsx"))
+  const view = buildPanelView(longSnapshot, longEvents)
+  assert.equal(view.tasks.counts.total, 100)
+  assert.equal(view.tasks.counts.verified, 20)
+  assert.equal(view.tasks.counts.done, 15)
+  assert.equal(view.tasks.counts.claimed, 35)
+  assert.equal(view.tasks.counts.open, 30)
+  assert.equal(view.activity.items.length, longEvents.length - 1000)
+  assert.ok(view.overview.attention.length <= 3)
+  assert.equal(view.result.teamExecution.delivery.state, "pending")
+  // Filtering by a task and clearing it restores the full list.
+  const filtered = buildActivity(longSnapshot, longEvents, { taskID: "t50" })
+  assert.ok(filtered.items.length > 0)
+  assert.equal(buildActivity(longSnapshot, longEvents, {}).items.length, view.activity.items.length)
+
+  const legacyFixture = getFixture("legacy-minimal")!
+  const legacy = normalizeSnapshot(legacyFixture.snapshot, legacyFixture.teamID)
+  assert.deepEqual(legacy.fileLocks, [])
+  assert.deepEqual(legacy.overlaps, [])
+  assert.deepEqual(legacy.recentMessages, [])
+  assert.deepEqual(legacy.independentAcceptance, [])
+  assert.equal(legacy.manager, undefined)
+  assert.equal(legacy.budget.usage, undefined)
+  assert.equal(legacy.members[0].usage, undefined)
+  const legacyView = buildPanelView(legacy, (legacyFixture.events ?? []).map(normalizeEvent).filter((e): e is PanelEvent => e !== null))
+  assert.equal(legacyView.overview.objective.length > 0, true)
+  assert.equal(legacyView.tasks.counts.claimed, 1)
+  assert.equal(legacyView.result.teamExecution.delivery.state, "not_applicable")
+  assert.match(legacyView.result.teamExecution.delivery.label, /无管理器会话/)
+  assert.equal(legacyView.overview.budget.breakdown.hasDetail, false)
+  assert.equal(legacyView.overview.budget.breakdown.note, "暂无拆分")
+  assert.equal(legacyView.result.deliverables.status, "none")
+  assert.ok(legacyView.overview.attention.some((item) => item.id === "manager:absent"))
+  assert.equal(legacyView.result.summaryText.includes("无管理器会话"), true)
+  // Normalising garbage never throws.
+  const junk = normalizeSnapshot({ members: "nope", tasks: [null, 1, { id: 5 }], budget: null, goal: 7 }, "team_fallback")
+  assert.equal(junk.teamID, "team_fallback")
+  assert.equal(junk.members.length, 0)
+  assert.equal(junk.tasks.length, 1)
+  assert.equal(junk.budget.tokenBudget, 0)
+  assert.equal(normalizeEvent({ seq: "x" }), null)
+})
+
+test("copy summary is redacted and never contains credential-shaped strings; fixtures contain no real secrets", () => {
+  assert.equal(redactSummary("key sk-abcdef1234567890 and Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature"), "key [已脱敏] and Bearer [已脱敏]")
+  assert.equal(redactSummary("api_key=supersecret token: abc123"), "api_key=[已脱敏] token=[已脱敏]")
+  assert.match(redactSummary("Authorization: Bearer abcdefghijklmnop"), /\[已脱敏\]/)
+  const summary = buildCopySummary(fixtureSnapshot("freetier"), buildResultView(fixtureSnapshot("freetier"), fixtureEvents("freetier")))
+  assert.match(summary, /Harmes 团队摘要 · team_demo_freetier/)
+  assert.match(summary, /团队执行：预算耗尽/)
+  assert.match(summary, /独立交付验收：尚无独立验收记录/)
+  assert.match(summary, /用量拆分：总处理 200,308 · 生成 3,821（输出 2,312 · 推理 1,509）· 缓存读取 160,256（80%）/)
+  assert.match(summary, /结果投递：结果已送达管理器会话/)
+  assert.equal(/sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]{8,}/.test(summary), false)
+  // Fixtures are sanitised: no credential-shaped content anywhere.
+  const allFixtures = JSON.stringify(PANEL_FIXTURES)
+  assert.equal(/sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\./.test(allFixtures), false)
+  assert.equal(allFixtures.includes("ses_demo_"), true)
+})
+
+test("overview attention: at most three items, sorted by severity, with advisory overlap wording", () => {
+  const freetier = buildOverview(fixtureSnapshot("freetier"), fixtureEvents("freetier"))
+  assert.equal(freetier.attention.length, 3)
+  const ranks: Record<string, number> = { high: 0, medium: 1, low: 2, info: 3 }
+  for (let i = 1; i < freetier.attention.length; i++) {
+    assert.ok(ranks[freetier.attention[i - 1].severity] <= ranks[freetier.attention[i].severity])
+  }
+  assert.equal(freetier.attention[0].id, "budget:exhausted")
+  // Terminal teams do not report "member offline" as an active problem; unfinished tasks and missing acceptance do.
+  assert.equal(freetier.attention.some((item) => item.id === "members:offline"), false)
+  assert.equal(freetier.attention.some((item) => item.id === "tasks:unfinished"), true)
+  assert.equal(freetier.attention.some((item) => item.id === "acceptance:missing"), true)
+
+  const normal = buildOverview(fixtureSnapshot("normal"), fixtureEvents("normal"))
+  assert.equal(normal.attention.length <= 3, true)
+  assert.equal(normal.attention.some((item) => item.id === "overlap:active"), false)
+
+  // Active overlap is an advisory reminder, never an automatic cancel/merge/reassign.
+  const withOverlap = normalizeSnapshot({
+    ...fixtureSnapshot("normal"),
+    overlaps: [{ a: "t1", b: "t2", score: 0.8, reasons: ["shared keywords: parser"], titles: { a: "x", b: "y" }, owners: { a: "A", b: "B" }, statuses: { a: "claimed", b: "claimed" } }],
+  })
+  const overview = buildOverview(withOverlap, [])
+  const overlap = overview.attention.find((item) => item.id === "overlap:active")!
+  assert.equal(overlap.severity, "medium")
+  assert.match(overlap.detail, /不会自动取消、合并或重分配/)
+  assert.equal(withOverlap.tasks.find((task) => task.id === "t1")!.status, "claimed")
+  assert.equal(withOverlap.tasks.find((task) => task.id === "t2")!.status, "claimed")
+})
+
+test("member usage breakdown and share are exposed for the overview drawer", () => {
+  const members = buildMembers(fixtureSnapshot("freetier"))
+  const a = members.find((member) => member.id === "A")!
+  assert.equal(a.tokensObserved, 62_593)
+  assert.equal(a.breakdown!.cacheRead, 50_000)
+  assert.ok(Math.abs(a.usageShare! - 62_593 / 200_308) < 1e-9)
+  assert.equal(a.statusLabel, "离线")
+  assert.equal(a.offline, true)
+  assert.equal(a.currentTaskTitle!.includes("harmes-todo CLI"), true)
+  assert.deepEqual(a.locks, ["harmes-todo"])
+  const summary = summarizeSnapshot(fixtureSnapshot("freetier"), { role: "member", memberID: "B" })
+  assert.equal(summary.counts.unread, 1)
+  assert.equal(summary.role, "member")
+  assert.equal(summary.budget.breakdown!.cacheRead, 160_256)
+})
+
+test("format helpers: thousands separators and percentage rounding", () => {
+  assert.equal(formatInt(0), "0")
+  assert.equal(formatInt(200_308), "200,308")
+  assert.equal(formatInt(1_234_567), "1,234,567")
+  assert.equal(formatPercent(0.8), "80%")
+  assert.equal(formatPercent(200_308 / 200_000), "100.2%")
+  assert.equal(formatPercent(0), "0%")
+})
+
+test("runtime panel RPC output feeds the same model as fixtures (fake host, no model called)", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const manager = host.createUserSession({ agent: "build", model: { providerID: "demo", id: "demo-model" } })
+  const created = await host.callTool("team_create", manager.id, {
+    objective: "runtime panel integration",
+    acceptance: ["panel shows real state"],
+    tokenBudget: 50_000,
+    maxMessages: 50,
+  })
+  const teamID = created.output.teamID
+  const state = await host.callRpc("get", { teamID })
+  const A = state.members[0].sessionID
+  const B = state.members[1].sessionID
+  await host.callTool("team_create_task", A, { title: "实现面板读取" })
+  await host.callTool("team_claim", A, { task: "t1" })
+  await host.callTool("team_lock_file", A, { path: "gui/model.ts", task: "t1", note: "view model" })
+  await host.callTool("team_broadcast", A, { text: "面板读取已完成一半", performative: "broadcast" })
+  host.requireSession(A).tokens = { input: 1000, output: 100, reasoning: 50, cache: { read: 4000, write: 0 } }
+
+  const transport = async (method: string, input: unknown) => host.callRpc(method, input)
+  const source = createRpcDataSource(transport, { server: "fake", workspace: "/tmp/demo" })
+  source.setSession(manager.id)
+  const scope = await source.scope()
+  assert.equal(scope.status, "ok")
+  if (scope.status !== "ok") return
+  assert.deepEqual(scope.data.teams.map((team) => [team.teamID, team.role]), [[teamID, "manager"]])
+
+  const loaded = await source.snapshot(teamID)
+  assert.equal(loaded.status, "ok")
+  if (loaded.status !== "ok") return
+  const snapshot = loaded.data.snapshot
+  assert.equal(snapshot.teamID, teamID)
+  assert.equal(snapshot.members.length, 3)
+  assert.equal(snapshot.tasks.length, 1)
+  assert.equal(snapshot.fileLocks.length, 1)
+  assert.equal(snapshot.overlaps.length, 0)
+  assert.equal(snapshot.recentMessages[0].text, "面板读取已完成一半")
+  assert.equal(snapshot.recentMessages[0].deliveries!.length, 2)
+  assert.equal(snapshot.independentAcceptance.length, 0)
+
+  const events = await source.events(teamID, 0)
+  assert.equal(events.status, "ok")
+  if (events.status !== "ok") return
+  const view = buildPanelView(snapshot, events.data.events)
+  assert.equal(view.overview.objective, "runtime panel integration")
+  assert.equal(view.overview.statusLabel, "运行中")
+  assert.equal(view.overview.tasks.claimed, 1)
+  assert.equal(view.overview.members.find((m) => m.id === "A")!.currentTaskTitle, "实现面板读取")
+  assert.deepEqual(view.tasks.locks.map((lock) => lock.path), ["gui/model.ts"])
+  const messageItem = view.activity.items.find((item) => item.type === "message")!
+  assert.equal(messageItem.message!.delivery.status, "delivered")
+  assert.match(messageItem.message!.delivery.label, /已送达 2\/2/)
+  assert.equal(messageItem.message!.read.label, "未收到已读回执")
+
+  // The panel never sampled sessions by itself: usage only appears after a tool sync.
+  assert.equal(snapshot.budget.tokensObserved, 0)
+  await host.callTool("team_status", manager.id, { teamID })
+  const afterSync = await source.snapshot(teamID)
+  assert.equal(afterSync.status, "ok")
+  if (afterSync.status !== "ok") return
+  assert.equal(afterSync.data.snapshot.budget.tokensObserved, 5150)
+  assert.equal(afterSync.data.snapshot.budget.usage!.breakdown!.cacheRead, 4000)
+
+  // Finish the team: one terminal notice, then none on a repeated snapshot / reconnect.
+  await host.callTool("team_complete", A, { task: "t1", summary: "done", evidence: "gui/model.ts" })
+  await host.callTool("team_verify", B, { task: "t1", evidence: "reviewed" })
+  const finalSnap = await source.snapshot(teamID)
+  assert.equal(finalSnap.status, "ok")
+  if (finalSnap.status !== "ok") return
+  const finalView = buildPanelView(finalSnap.data.snapshot, (await source.events(teamID, 0) as any).data.events)
+  assert.equal(finalView.result.teamExecution.status, "completed")
+  assert.equal(finalView.result.teamExecution.reward, 1)
+  assert.equal(finalView.result.teamExecution.delivery.state, "delivered")
+  assert.equal(finalView.result.deliverables.status, "none")
+  assert.equal(finalView.result.conclusionsDiffer, true)
+  const tracker = new TerminalNoticeTracker()
+  assert.equal(tracker.observe(finalSnap.data.snapshot)!.key, `${teamID}:terminal:completed`)
+  assert.equal(tracker.observe(finalSnap.data.snapshot), null)
+  const restored = new TerminalNoticeTracker(tracker.keys())
+  assert.equal(restored.observe(finalSnap.data.snapshot), null)
+  const resultMessages = host.inbox(manager.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result")
+  assert.equal(resultMessages.length, 1)
+})

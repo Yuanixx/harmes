@@ -1,9 +1,9 @@
 {
   "base": "http://127.0.0.1:4198",
-  "at": "2026-12-29T15:35:23.832Z",
+  "at": "2026-12-29T16:38:30.889Z",
   "ok": true,
-  "closureTeamID": "team_si18dr2k",
-  "lifecycleTeamID": "team_mlyuwwtb",
+  "closureTeamID": "team_jkitleyi",
+  "lifecycleTeamID": "team_auuhdge6",
   "syntheticCounts": {
     "A": 6,
     "B": 5,
@@ -13,12 +13,12 @@
     {
       "name": "closure team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_si18dr2k status=completed events=104"
+      "detail": "team=team_jkitleyi status=completed events=104"
     },
     {
       "name": "lifecycle team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_mlyuwwtb status=cancelled events=26"
+      "detail": "team=team_auuhdge6 status=cancelled events=26"
     },
     {
       "name": "restored closure team is completed with reward=1 and 2 verified tasks",
@@ -33,7 +33,7 @@
     {
       "name": "managed team state survived host restart unchanged (manager and result delivery recorded)",
       "ok": true,
-      "detail": "team=team_wj4rr33b status=completed manager=ses_d3d8eee96ffecx0QzMGIg3KuSl"
+      "detail": "team=team_2eft5opb status=completed manager=ses_d3d5529fcffe0DLckA8gXltt0R"
     },
     {
       "name": "final result delivery persisted in the manager session after restart",

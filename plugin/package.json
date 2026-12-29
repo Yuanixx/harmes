@@ -1,14 +1,19 @@
 {
   "name": "harmes-opencode-plugin",
-  "version": "0.3.0-dev",
+  "version": "0.4.1-dev",
   "private": true,
   "type": "module",
   "description": "Harmes autonomous agent-team runtime packaged as an OpenCode plugin (zero runtime dependencies in the core; OpenCode entry imports @opencode/plugin).",
   "main": "./src/entry.ts",
   "exports": {
     ".": "./src/entry.ts",
-    "./install": "./src/install.ts"
+    "./install": "./src/install.ts",
+    "./gui-experimental": "./gui/plugin.toml"
   },
+  "files": [
+    "src",
+    "gui"
+  ],
   "peerDependencies": {
     "@opencode/plugin": ">=2.7.0"
   },
