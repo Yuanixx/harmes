@@ -1,0 +1,408 @@
+/**
+ * OpenCode adapter for the Harmes runtime.
+ *
+ * Only touches plugin-surface APIs verified in docs/M2-access-points.md:
+ *   ctx.storage.get/set            (SQLite KV, namespaced per plugin)
+ *   ctx.rpc.register(definition, handlers) + registration.events.emit
+ *   ctx.tool.transform(editor => editor.add(tool))
+ *   ctx.session.create({ title, metadata, agent?, model?, location? })
+ *   ctx.session.get({ sessionID })            -> Session.Info { tokens: TokenUsage.Info, ... }
+ *   ctx.session.synthetic({ sessionID, text, description, metadata, delivery, resume? })
+ *   ctx.session.interrupt({ sessionID, resume? })
+ *   ctx.permission.assert({ sessionID, agent, action, resources, save, metadata })
+ *   ctx.event.subscribe({ types, signal })    -> AsyncIterable<{ type, data }>
+ *   ctx.options                               (PluginOptions record from opencode config)
+ *
+ * Argument shapes were re-verified against the v2.7.0 sources on 2026-12-29
+ * (docs/M2-promise-api-verified.md); the earlier `get(sessionID)` / `interrupt(sessionID)`
+ * string-argument calls were wrong for the Promise API and are fixed here.
+ *
+ * The context is typed structurally so this module runs unchanged against the fake host used in
+ * local tests; `entry.ts` binds it to the real `@opencode/plugin` Promise API.
+ */
+
+import { HarmesRuntime, TeamError } from "./core/runtime.ts"
+import type { CreateTeamInput, StateStore, TeamHost } from "./core/runtime.ts"
+import type { TeamEvent, TeamState } from "./core/types.ts"
+import { buildToolSpecs } from "./core/tools.ts"
+import { RPC_ID, buildRpcDefinition } from "./core/rpc.ts"
+import { issuesToText } from "./core/schema.ts"
+
+export interface HarmesEventSource {
+  subscribe(options?: { types?: readonly string[]; signal?: AbortSignal }): AsyncIterable<{
+    type: string
+    data?: unknown
+  }>
+}
+
+export interface HarmesPluginContext {
+  location?: unknown
+  options?: Record<string, unknown>
+  /** Session lifecycle events, used to keep member status (busy/available/offline) truthful. */
+  event?: HarmesEventSource
+  storage: {
+    get(key: string): Promise<unknown>
+    set(key: string, value: unknown): Promise<void>
+    remove?(key: string): Promise<void>
+  }
+  rpc?: {
+    register(
+      definition: unknown,
+      handlers: Record<string, (input: any) => Promise<unknown> | unknown>,
+    ): Promise<{
+      events?: { emit(name: string, data: unknown): Promise<void> | void }
+      dispose?: () => Promise<void> | void
+    }>
+  }
+  tool: {
+    transform(callback: (editor: { add(tool: unknown): void }) => void | Promise<void>): Promise<unknown> | unknown
+  }
+  session: {
+    create(input: Record<string, unknown>): Promise<{ id: string }>
+    get(input: { sessionID: string }): Promise<unknown>
+    synthetic(input: Record<string, unknown>): Promise<unknown>
+    interrupt(input: { sessionID: string; resume?: boolean }): Promise<unknown>
+  }
+  permission?: {
+    assert(input: Record<string, unknown>): Promise<void>
+  }
+}
+
+export interface HarmesInstallOptions {
+  defaultTokenBudget?: number
+  defaultMaxMessages?: number
+}
+
+export interface HarmesInstallHandle {
+  runtime: HarmesRuntime
+  toolNames: string[]
+  dispose(): Promise<void>
+}
+
+/**
+ * Total tokens from `Session.Info.tokens`.
+ *
+ * v2.7.0 shape (packages/schema/src/token-usage.ts): `{ input, output, reasoning, cache: { read, write } }`,
+ * with total = input + output + reasoning + cache.read + cache.write. Older/simple hosts that only report
+ * `total` or flat numbers are still accepted.
+ */
+export function sumTokens(tokens: unknown): number | undefined {
+  if (typeof tokens === "number") return Number.isFinite(tokens) ? tokens : undefined
+  if (typeof tokens !== "object" || tokens === null) return undefined
+  const record = tokens as Record<string, unknown>
+  const num = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined
+  const cache =
+    typeof record.cache === "object" && record.cache !== null ? (record.cache as Record<string, unknown>) : undefined
+  const parts = [
+    num(record.input),
+    num(record.output),
+    num(record.reasoning),
+    cache ? num(cache.read) : undefined,
+    cache ? num(cache.write) : undefined,
+  ]
+  if (parts.some((part) => part !== undefined)) {
+    return parts.reduce<number>((sum, part) => sum + (part ?? 0), 0)
+  }
+  const total = num(record.total)
+  if (total !== undefined) return total
+  let sum = 0
+  let found = false
+  for (const value of Object.values(record)) {
+    const n = num(value)
+    if (n !== undefined) {
+      sum += n
+      found = true
+    }
+  }
+  return found ? sum : undefined
+}
+
+/** `Session.create` takes a `Location.Ref` (`{ directory, workspaceID? }`), not a full `Location.Info`. */
+function toLocationRef(location: unknown): Record<string, unknown> | undefined {
+  if (typeof location !== "object" || location === null) return undefined
+  const record = location as Record<string, unknown>
+  if (typeof record.directory !== "string" || record.directory.length === 0) return undefined
+  return typeof record.workspaceID === "string" && record.workspaceID.length > 0
+    ? { directory: record.directory, workspaceID: record.workspaceID }
+    : { directory: record.directory }
+}
+
+/** Plugin options come from the OpenCode config (`ctx.options`); explicit arguments win. */
+export function resolveOptions(
+  ctxOptions: Record<string, unknown> | undefined,
+  explicit: HarmesInstallOptions = {},
+): HarmesInstallOptions {
+  const out: HarmesInstallOptions = {}
+  const raw = ctxOptions ?? {}
+  if (typeof raw.defaultTokenBudget === "number" && Number.isFinite(raw.defaultTokenBudget) && raw.defaultTokenBudget >= 1) {
+    out.defaultTokenBudget = raw.defaultTokenBudget
+  }
+  if (typeof raw.defaultMaxMessages === "number" && Number.isInteger(raw.defaultMaxMessages) && raw.defaultMaxMessages >= 1) {
+    out.defaultMaxMessages = raw.defaultMaxMessages
+  }
+  return { ...out, ...explicit }
+}
+
+const MEMBER_EVENTS = [
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.deleted",
+] as const
+
+export function createKvStore(storage: HarmesPluginContext["storage"]): StateStore {
+  const teamKey = (id: string) => `team/${id}`
+  const INDEX_KEY = "teams/index"
+  let indexChain: Promise<unknown> = Promise.resolve()
+
+  const readIndex = async (): Promise<string[]> => {
+    const raw = await storage.get(INDEX_KEY)
+    return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === "string") : []
+  }
+  const withIndex = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = indexChain.then(fn, fn)
+    indexChain = run.catch(() => undefined)
+    return run
+  }
+
+  return {
+    async load(teamID) {
+      const raw = await storage.get(teamKey(teamID))
+      return raw ? (raw as TeamState) : undefined
+    },
+    async save(state) {
+      // Plain JSON snapshot: the KV stores JSON and callers must not keep a live reference.
+      const snapshot = JSON.parse(JSON.stringify(state)) as TeamState
+      await storage.set(teamKey(state.id), snapshot)
+      await withIndex(async () => {
+        const ids = await readIndex()
+        if (!ids.includes(state.id)) await storage.set(INDEX_KEY, [...ids, state.id])
+      })
+    },
+    async list() {
+      const ids = await readIndex()
+      const out: TeamState[] = []
+      for (const id of ids) {
+        const raw = await storage.get(teamKey(id))
+        if (raw) out.push(raw as TeamState)
+      }
+      return out
+    },
+  }
+}
+
+function toolFailure(code: string, message: string) {
+  return {
+    output: { ok: false, error: { code, message } },
+    content: `ERROR [${code}]: ${message}`,
+  }
+}
+
+export async function installHarmes(
+  ctx: HarmesPluginContext,
+  options: HarmesInstallOptions = {},
+): Promise<HarmesInstallHandle> {
+  const effective = resolveOptions(ctx.options, options)
+  const sinks: Array<(event: TeamEvent) => void> = []
+  const host: TeamHost = {
+    now: () => Date.now(),
+    newID: (prefix) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`,
+    async deliver(input) {
+      await ctx.session.synthetic({
+        sessionID: input.sessionID,
+        text: input.text,
+        description: input.description,
+        metadata: input.metadata,
+        delivery: input.delivery,
+      })
+    },
+    async interrupt(sessionID) {
+      await ctx.session.interrupt({ sessionID })
+    },
+    emit(event) {
+      for (const sink of sinks) {
+        try {
+          sink(event)
+        } catch {
+          // an event listener must never break a state transition
+        }
+      }
+    },
+    async usage(sessionID) {
+      try {
+        // Promise API: ctx.session.get({ sessionID }) resolves to Session.Info (tokens/cost/time/outcome).
+        const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
+        return sumTokens(info?.tokens)
+      } catch {
+        return undefined
+      }
+    },
+  }
+
+  const store = createKvStore(ctx.storage)
+  const runtime = new HarmesRuntime(host, store)
+
+  // Keep member status truthful from real session lifecycle events (best effort: the host may not
+  // expose an event stream, in which case status stays driven by task actions alone).
+  const monitorAbort = new AbortController()
+  if (ctx.event && typeof ctx.event.subscribe === "function") {
+    void (async () => {
+      try {
+        for await (const event of ctx.event!.subscribe({ types: MEMBER_EVENTS, signal: monitorAbort.signal })) {
+          const sessionID = (event?.data as { sessionID?: unknown } | undefined)?.sessionID
+          if (typeof sessionID !== "string" || typeof event?.type !== "string") continue
+          try {
+            await runtime.noteSessionEvent(event.type, sessionID)
+          } catch {
+            // activity tracking must never break the event loop
+          }
+        }
+      } catch {
+        // stream closed / aborted
+      }
+    })()
+  }
+  const locationRef = toLocationRef(ctx.location)
+
+  const createTeam = async (input: any) => {
+    const teamID = host.newID("team") as string
+    const members: CreateTeamInput["members"] = []
+    for (let index = 0; index < input.members.length; index++) {
+      const spec = input.members[index]
+      const memberID: string = spec.id ?? `m${index + 1}`
+      const created = await ctx.session.create({
+        title: `Harmes ${teamID} · ${spec.name}`,
+        metadata: { harmes: { teamID, memberID, name: spec.name, kind: "member" } },
+        ...(spec.agent ? { agent: spec.agent } : {}),
+        ...(spec.model !== undefined ? { model: spec.model } : {}),
+        ...(locationRef ? { location: locationRef } : {}),
+      })
+      members.push({ id: memberID, name: spec.name, sessionID: created.id, role: spec.role ?? "teammate" })
+    }
+    const state = await runtime.createTeam({
+      id: teamID,
+      goal: {
+        objective: input.objective,
+        acceptance: input.acceptance,
+        constraints: input.constraints ?? [],
+      },
+      members,
+      tasks: input.tasks,
+      tokenBudget: input.tokenBudget ?? effective.defaultTokenBudget ?? 200_000,
+      maxMessages: input.maxMessages ?? effective.defaultMaxMessages ?? 400,
+    })
+    await runtime.bootstrap(teamID)
+    return {
+      teamID: state.id,
+      status: state.status,
+      members: state.members.map((m) => ({ id: m.id, name: m.name, sessionID: m.sessionID })),
+      budget: state.budget,
+    }
+  }
+
+  const rpcHandlers: Record<string, (input: any) => Promise<unknown> | unknown> = {
+    create: createTeam,
+    get: (input) => runtime.get(input.teamID),
+    list: async () => ({ teams: await runtime.listSummaries() }),
+    observe: (input) => runtime.observe(input.teamID, input.memberID, { afterSeq: input.afterSeq }),
+    cancel: async (input) => {
+      const state = await runtime.cancel(input.teamID, input.reason, input.actor)
+      return { teamID: state.id, status: state.status, reward: state.reward ?? null }
+    },
+    setGoal: async (input) => {
+      const state = await runtime.setGoal(
+        input.teamID,
+        {
+          objective: input.objective,
+          acceptance: input.acceptance,
+          constraints: input.constraints,
+        },
+        input.actor,
+      )
+      return { teamID: state.id, goal: state.goal }
+    },
+    tell: async (input) => {
+      const { message } = await runtime.userTell(input.teamID, { to: input.to, text: input.text, actor: input.actor })
+      return { messageID: message.id, to: message.to }
+    },
+    pause: async (input) => {
+      const state = await runtime.pause(input.teamID, { reason: input.reason, actor: input.actor })
+      return { teamID: state.id, status: state.status, reason: state.reason }
+    },
+    resume: async (input) => {
+      const state = await runtime.resume(input.teamID, input.actor)
+      return { teamID: state.id, status: state.status }
+    },
+  }
+
+  let registration: Awaited<ReturnType<NonNullable<HarmesPluginContext["rpc"]>["register"]>> | undefined
+  if (ctx.rpc) {
+    const definition = buildRpcDefinition()
+    if (definition.id !== RPC_ID) throw new Error("unreachable: rpc id mismatch")
+    registration = await ctx.rpc.register(definition, rpcHandlers)
+    sinks.push((event) => {
+      const pending = registration?.events?.emit("event", event)
+      if (pending && typeof (pending as Promise<void>).catch === "function") {
+        ;(pending as Promise<void>).catch(() => undefined)
+      }
+    })
+  }
+
+  const specs = buildToolSpecs(runtime)
+  const toolNames: string[] = []
+  await ctx.tool.transform((editor) => {
+    for (const spec of specs) {
+      const effectiveName = `team_${spec.name}`
+      toolNames.push(effectiveName)
+      editor.add({
+        name: spec.name,
+        description: spec.description,
+        input: spec.input,
+        output: spec.output,
+        options: {
+          namespace: "team",
+          codemode: false,
+          ...(spec.permission ? { permission: spec.permission } : {}),
+        },
+        execute: async (input: unknown, context: any) => {
+          const checked = spec.input["~standard"].validate(input)
+          if ("issues" in checked) return toolFailure("invalid_input", issuesToText(checked.issues))
+          const value = checked.value as any
+          if (spec.permission && ctx.permission) {
+            try {
+              await ctx.permission.assert({
+                sessionID: context.sessionID,
+                agent: context.agent,
+                action: spec.permission,
+                resources: [spec.name],
+                save: ["*"],
+                metadata: { input: value },
+              })
+            } catch (error) {
+              return toolFailure("permission_denied", error instanceof Error ? error.message : String(error))
+            }
+          }
+          try {
+            const result = await spec.run(value, context.sessionID)
+            return { output: { ok: true, ...result.output }, content: result.content }
+          } catch (error) {
+            if (error instanceof TeamError) return toolFailure(error.code, error.message)
+            return toolFailure("internal", error instanceof Error ? error.message : String(error))
+          }
+        },
+      })
+    }
+  })
+
+  return {
+    runtime,
+    toolNames,
+    async dispose() {
+      monitorAbort.abort()
+      sinks.length = 0
+      await registration?.dispose?.()
+    },
+  }
+}

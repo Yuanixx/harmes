@@ -1,0 +1,542 @@
+{
+  "solo": {
+    "label": "插件系统 · 单 Agent",
+    "result": {
+      "mode": "插件系统 · 单 Agent",
+      "kind": "solo",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 17,
+      "tokens": 2300,
+      "token_budget": 60000,
+      "messages": 0,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 0,
+      "proposals": 0,
+      "handoffs": 0,
+      "request_help": 0,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 0,
+      "task_releases": 0,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 0,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "S": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "S",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 1900
+      },
+      "artifacts": [
+        "README.md",
+        "app/__init__.py",
+        "app/cli.py",
+        "app/plugins/__init__.py",
+        "app/plugins/auth.py",
+        "app/plugins/export.py",
+        "app/registry.py",
+        "tests/test_app.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "P1",
+            "text": "交付物齐全：app/plugins/auth.py、app/plugins/export.py、app/registry.py、app/cli.py、tests/test_app.py、README.md 均存在且无 TODO",
+            "ok": true,
+            "detail": "6 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "P2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "P3",
+            "text": "注册表合并正确：build_registry() 同时包含 auth 与 export，且两个插件都可调用",
+            "ok": true,
+            "detail": "REG_OK ['auth', 'export']"
+          },
+          {
+            "cid": "P4",
+            "text": "CLI 端到端：app.cli list 列出两个插件；app.cli run auth 退出码 0 且输出 auth:ok",
+            "ok": true,
+            "detail": "auth:ok"
+          },
+          {
+            "cid": "P5",
+            "text": "注册表单一来源：registry.py 通过 importlib 按名称加载插件，不内联插件实现",
+            "ok": true,
+            "detail": "registry.py 以 importlib 按名称加载，两个插件条目齐全"
+          },
+          {
+            "cid": "P6",
+            "text": "README 内容完整：说明包含 auth、export 与 CLI 用法",
+            "ok": true,
+            "detail": "README 说明了两个插件与 CLI 用法"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 100,
+        "work_unit": 1800,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：17 tick、2300 token 当量（约 135/tick）、0 条消息"
+      ],
+      "next_time": [
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  },
+  "hub": {
+    "label": "插件系统 · 主 Agent 派活",
+    "result": {
+      "mode": "插件系统 · 主 Agent 派活",
+      "kind": "hub",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 9,
+      "tokens": 2153,
+      "token_budget": 60000,
+      "messages": 0,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 0,
+      "proposals": 0,
+      "handoffs": 0,
+      "request_help": 0,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 0,
+      "task_releases": 0,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 0,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 3,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "A": 1.0,
+        "C": 1.0,
+        "B": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-strong",
+          "cost_factor": 1.6
+        },
+        {
+          "id": "C",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        },
+        {
+          "id": "B",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        }
+      ],
+      "tokens_by_model": {
+        "sim-strong": 752,
+        "sim-fast": 1001
+      },
+      "artifacts": [
+        "README.md",
+        "app/__init__.py",
+        "app/cli.py",
+        "app/plugins/__init__.py",
+        "app/plugins/auth.py",
+        "app/plugins/export.py",
+        "app/registry.py",
+        "tests/test_app.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "P1",
+            "text": "交付物齐全：app/plugins/auth.py、app/plugins/export.py、app/registry.py、app/cli.py、tests/test_app.py、README.md 均存在且无 TODO",
+            "ok": true,
+            "detail": "6 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "P2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "P3",
+            "text": "注册表合并正确：build_registry() 同时包含 auth 与 export，且两个插件都可调用",
+            "ok": true,
+            "detail": "REG_OK ['auth', 'export']"
+          },
+          {
+            "cid": "P4",
+            "text": "CLI 端到端：app.cli list 列出两个插件；app.cli run auth 退出码 0 且输出 auth:ok",
+            "ok": true,
+            "detail": "auth:ok"
+          },
+          {
+            "cid": "P5",
+            "text": "注册表单一来源：registry.py 通过 importlib 按名称加载插件，不内联插件实现",
+            "ok": true,
+            "detail": "registry.py 以 importlib 按名称加载，两个插件条目齐全"
+          },
+          {
+            "cid": "P6",
+            "text": "README 内容完整：说明包含 auth、export 与 CLI 用法",
+            "ok": true,
+            "detail": "README 说明了两个插件与 CLI 用法"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 88,
+        "work_unit": 1665,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：9 tick、2153 token 当量（约 239/tick）、0 条消息"
+      ],
+      "next_time": [
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果",
+        "共享文件冲突优先走 proposal + handoff 协商，任务完成即释放租约并移交"
+      ]
+    }
+  },
+  "team": {
+    "label": "插件系统 · Harmes 自主团队",
+    "result": {
+      "mode": "插件系统 · Harmes 自主团队",
+      "kind": "team",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 13,
+      "tokens": 3668,
+      "token_budget": 60000,
+      "messages": 5,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 1,
+      "proposals": 1,
+      "handoffs": 2,
+      "request_help": 1,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 5,
+      "task_releases": 1,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 2,
+      "stalls": 0,
+      "expansions": 1,
+      "contractions": 0,
+      "file_conflicts": 1,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "A": 1.0,
+        "C": 1.0,
+        "B": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-strong",
+          "cost_factor": 1.6
+        },
+        {
+          "id": "C",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        },
+        {
+          "id": "B",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        }
+      ],
+      "tokens_by_model": {
+        "sim-strong": 1962,
+        "sim-fast": 1306
+      },
+      "artifacts": [
+        "README.md",
+        "app/__init__.py",
+        "app/cli.py",
+        "app/plugins/__init__.py",
+        "app/plugins/auth.py",
+        "app/plugins/export.py",
+        "app/registry.py",
+        "tests/test_app.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "P1",
+            "text": "交付物齐全：app/plugins/auth.py、app/plugins/export.py、app/registry.py、app/cli.py、tests/test_app.py、README.md 均存在且无 TODO",
+            "ok": true,
+            "detail": "6 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "P2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "P3",
+            "text": "注册表合并正确：build_registry() 同时包含 auth 与 export，且两个插件都可调用",
+            "ok": true,
+            "detail": "REG_OK ['auth', 'export']"
+          },
+          {
+            "cid": "P4",
+            "text": "CLI 端到端：app.cli list 列出两个插件；app.cli run auth 退出码 0 且输出 auth:ok",
+            "ok": true,
+            "detail": "auth:ok"
+          },
+          {
+            "cid": "P5",
+            "text": "注册表单一来源：registry.py 通过 importlib 按名称加载插件，不内联插件实现",
+            "ok": true,
+            "detail": "registry.py 以 importlib 按名称加载，两个插件条目齐全"
+          },
+          {
+            "cid": "P6",
+            "text": "README 内容完整：说明包含 auth、export 与 CLI 用法",
+            "ok": true,
+            "detail": "README 说明了两个插件与 CLI 用法"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 138,
+        "message": 180,
+        "work_unit": 2070,
+        "verify": 880,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t7 C 主动补位支援 A（offer_help），缩短任务完成时间",
+        "t1 C 发现共享文件写租约冲突，主动向持有者 A 提出 proposal 协商（先协助完成再接手），而不是空等",
+        "以 handoff 明确移交任务/文件租约 2 次（例：t3 A → C）",
+        "t9 待办多于空闲人手，按需扩编：B 上场（reserve，原因：可认领待办 3 > 空闲 2）",
+        "非作者交叉验证 5 个任务：C→tests、B→auth、A→cli、C→docs、B→export",
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：13 tick、3668 token 当量（约 282/tick）、5 条消息"
+      ],
+      "next_time": [
+        "有成员发现与既有假设冲突的证据时，必须走 challenge 并自动触发返工",
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果",
+        "共享文件冲突优先走 proposal + handoff 协商，任务完成即释放租约并移交",
+        "被临时召回/扩编的成员要先补齐交叉验证资格，避免出现无人能验收的任务"
+      ]
+    }
+  },
+  "team_no_challenge": {
+    "label": "插件系统 · Harmes 去掉质疑机制",
+    "result": {
+      "mode": "插件系统 · Harmes 去掉质疑机制",
+      "kind": "team",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 13,
+      "tokens": 3668,
+      "token_budget": 60000,
+      "messages": 5,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 1,
+      "proposals": 1,
+      "handoffs": 2,
+      "request_help": 1,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 5,
+      "task_releases": 1,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 2,
+      "stalls": 0,
+      "expansions": 1,
+      "contractions": 0,
+      "file_conflicts": 1,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "A": 1.0,
+        "C": 1.0,
+        "B": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-strong",
+          "cost_factor": 1.6
+        },
+        {
+          "id": "C",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        },
+        {
+          "id": "B",
+          "model": "sim-fast",
+          "cost_factor": 0.7
+        }
+      ],
+      "tokens_by_model": {
+        "sim-strong": 1962,
+        "sim-fast": 1306
+      },
+      "artifacts": [
+        "README.md",
+        "app/__init__.py",
+        "app/cli.py",
+        "app/plugins/__init__.py",
+        "app/plugins/auth.py",
+        "app/plugins/export.py",
+        "app/registry.py",
+        "tests/test_app.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "P1",
+            "text": "交付物齐全：app/plugins/auth.py、app/plugins/export.py、app/registry.py、app/cli.py、tests/test_app.py、README.md 均存在且无 TODO",
+            "ok": true,
+            "detail": "6 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "P2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "P3",
+            "text": "注册表合并正确：build_registry() 同时包含 auth 与 export，且两个插件都可调用",
+            "ok": true,
+            "detail": "REG_OK ['auth', 'export']"
+          },
+          {
+            "cid": "P4",
+            "text": "CLI 端到端：app.cli list 列出两个插件；app.cli run auth 退出码 0 且输出 auth:ok",
+            "ok": true,
+            "detail": "auth:ok"
+          },
+          {
+            "cid": "P5",
+            "text": "注册表单一来源：registry.py 通过 importlib 按名称加载插件，不内联插件实现",
+            "ok": true,
+            "detail": "registry.py 以 importlib 按名称加载，两个插件条目齐全"
+          },
+          {
+            "cid": "P6",
+            "text": "README 内容完整：说明包含 auth、export 与 CLI 用法",
+            "ok": true,
+            "detail": "README 说明了两个插件与 CLI 用法"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 138,
+        "message": 180,
+        "work_unit": 2070,
+        "verify": 880,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t7 C 主动补位支援 A（offer_help），缩短任务完成时间",
+        "t1 C 发现共享文件写租约冲突，主动向持有者 A 提出 proposal 协商（先协助完成再接手），而不是空等",
+        "以 handoff 明确移交任务/文件租约 2 次（例：t3 A → C）",
+        "t9 待办多于空闲人手，按需扩编：B 上场（reserve，原因：可认领待办 3 > 空闲 2）",
+        "非作者交叉验证 5 个任务：C→tests、B→auth、A→cli、C→docs、B→export",
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：13 tick、3668 token 当量（约 282/tick）、5 条消息"
+      ],
+      "next_time": [
+        "有成员发现与既有假设冲突的证据时，必须走 challenge 并自动触发返工",
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果",
+        "共享文件冲突优先走 proposal + handoff 协商，任务完成即释放租约并移交",
+        "被临时召回/扩编的成员要先补齐交叉验证资格，避免出现无人能验收的任务"
+      ]
+    }
+  }
+}

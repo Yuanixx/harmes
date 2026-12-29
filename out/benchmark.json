@@ -1,0 +1,454 @@
+{
+  "generated_at": "2026-12-29T18:47:16",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "scenarios": [
+    {
+      "key": "kb",
+      "label": "个人知识库",
+      "objective": "构建一个可用的个人知识库 MVP：能写入中英文笔记、能检索、有 CLI 与回归测试",
+      "criteria": [
+        "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+        "自带测试全部通过（python -m unittest）",
+        "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+        "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+        "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+        "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接"
+      ]
+    },
+    {
+      "key": "plugins",
+      "label": "插件系统",
+      "objective": "给一个 Python 插件系统补齐 auth / export 两个插件、统一注册表、CLI、测试与使用说明",
+      "criteria": [
+        "交付物齐全：app/plugins/auth.py、app/plugins/export.py、app/registry.py、app/cli.py、tests/test_app.py、README.md 均存在且无 TODO",
+        "自带测试全部通过（python -m unittest）",
+        "注册表合并正确：build_registry() 同时包含 auth 与 export，且两个插件都可调用",
+        "CLI 端到端：app.cli list 列出两个插件；app.cli run auth 退出码 0 且输出 auth:ok",
+        "注册表单一来源：registry.py 通过 importlib 按名称加载插件，不内联插件实现",
+        "README 内容完整：说明包含 auth、export 与 CLI 用法"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "scenario": "kb",
+      "scenario_label": "个人知识库",
+      "variant": "solo",
+      "label": "单 Agent",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 15,
+          "tokens": 2107,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 15,
+          "tokens": 2107,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 15,
+          "tokens": 2107,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 15.0,
+      "tokens_mean": 2107.0,
+      "messages_mean": 1.0,
+      "findings_mean": 1.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 0.0,
+      "verified_tasks_mean": 0.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 0.0,
+      "request_help_mean": 0.0,
+      "file_conflicts_mean": 0.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "kb",
+      "scenario_label": "个人知识库",
+      "variant": "hub",
+      "label": "主 Agent 派活",
+      "runs": 3,
+      "successes": 0,
+      "success_rate": 0.0,
+      "total": 6,
+      "passed_mean": 3.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": false,
+          "passed": 3,
+          "ticks": 9,
+          "tokens": 2550,
+          "reason": "acceptance_failed"
+        },
+        {
+          "seed": 1,
+          "success": false,
+          "passed": 3,
+          "ticks": 9,
+          "tokens": 2550,
+          "reason": "acceptance_failed"
+        },
+        {
+          "seed": 2,
+          "success": false,
+          "passed": 3,
+          "ticks": 9,
+          "tokens": 2550,
+          "reason": "acceptance_failed"
+        }
+      ],
+      "ticks_mean": 9.0,
+      "tokens_mean": 2550.0,
+      "messages_mean": 0.0,
+      "findings_mean": 0.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 0.0,
+      "verified_tasks_mean": 0.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 0.0,
+      "request_help_mean": 0.0,
+      "file_conflicts_mean": 0.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "kb",
+      "scenario_label": "个人知识库",
+      "variant": "team",
+      "label": "Harmes 自主团队",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 13,
+          "tokens": 3443,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 12,
+          "tokens": 3260,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 13,
+          "tokens": 3443,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 12.7,
+      "tokens_mean": 3382.0,
+      "messages_mean": 9.7,
+      "findings_mean": 1.0,
+      "challenges_mean": 1.0,
+      "rework_units_mean": 1.0,
+      "supports_mean": 1.0,
+      "verified_tasks_mean": 4.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 1.0,
+      "request_help_mean": 1.7,
+      "file_conflicts_mean": 0.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "kb",
+      "scenario_label": "个人知识库",
+      "variant": "team_no_challenge",
+      "label": "消融：去掉质疑机制",
+      "runs": 3,
+      "successes": 0,
+      "success_rate": 0.0,
+      "total": 6,
+      "passed_mean": 3.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": false,
+          "passed": 3,
+          "ticks": 10,
+          "tokens": 2974,
+          "reason": "acceptance_failed"
+        },
+        {
+          "seed": 1,
+          "success": false,
+          "passed": 3,
+          "ticks": 10,
+          "tokens": 3059,
+          "reason": "acceptance_failed"
+        },
+        {
+          "seed": 2,
+          "success": false,
+          "passed": 3,
+          "ticks": 10,
+          "tokens": 2974,
+          "reason": "acceptance_failed"
+        }
+      ],
+      "ticks_mean": 10.0,
+      "tokens_mean": 3002.3,
+      "messages_mean": 3.7,
+      "findings_mean": 1.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 0.3,
+      "verified_tasks_mean": 4.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 0.3,
+      "request_help_mean": 1.0,
+      "file_conflicts_mean": 0.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "plugins",
+      "scenario_label": "插件系统",
+      "variant": "solo",
+      "label": "单 Agent",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 17,
+          "tokens": 2300,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 17,
+          "tokens": 2300,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 17,
+          "tokens": 2300,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 17.0,
+      "tokens_mean": 2300.0,
+      "messages_mean": 0.0,
+      "findings_mean": 0.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 0.0,
+      "verified_tasks_mean": 0.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 0.0,
+      "request_help_mean": 0.0,
+      "file_conflicts_mean": 0.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "plugins",
+      "scenario_label": "插件系统",
+      "variant": "hub",
+      "label": "主 Agent 派活",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 9,
+          "tokens": 2153,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 9,
+          "tokens": 2153,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 9,
+          "tokens": 2153,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 9.0,
+      "tokens_mean": 2153.0,
+      "messages_mean": 0.0,
+      "findings_mean": 0.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 0.0,
+      "verified_tasks_mean": 0.0,
+      "proposals_mean": 0.0,
+      "handoffs_mean": 0.0,
+      "request_help_mean": 0.0,
+      "file_conflicts_mean": 3.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 0.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "plugins",
+      "scenario_label": "插件系统",
+      "variant": "team",
+      "label": "Harmes 自主团队",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 13,
+          "tokens": 3668,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 11,
+          "tokens": 3478,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 12,
+          "tokens": 3514,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 12.0,
+      "tokens_mean": 3553.3,
+      "messages_mean": 4.7,
+      "findings_mean": 0.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 1.0,
+      "verified_tasks_mean": 5.0,
+      "proposals_mean": 1.0,
+      "handoffs_mean": 1.7,
+      "request_help_mean": 1.0,
+      "file_conflicts_mean": 1.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 1.0,
+      "contractions_mean": 0.0
+    },
+    {
+      "scenario": "plugins",
+      "scenario_label": "插件系统",
+      "variant": "team_no_challenge",
+      "label": "消融：去掉质疑机制",
+      "runs": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "total": 6,
+      "passed_mean": 6.0,
+      "per_seed": [
+        {
+          "seed": 0,
+          "success": true,
+          "passed": 6,
+          "ticks": 13,
+          "tokens": 3668,
+          "reason": "accepted"
+        },
+        {
+          "seed": 1,
+          "success": true,
+          "passed": 6,
+          "ticks": 11,
+          "tokens": 3478,
+          "reason": "accepted"
+        },
+        {
+          "seed": 2,
+          "success": true,
+          "passed": 6,
+          "ticks": 12,
+          "tokens": 3514,
+          "reason": "accepted"
+        }
+      ],
+      "ticks_mean": 12.0,
+      "tokens_mean": 3553.3,
+      "messages_mean": 4.7,
+      "findings_mean": 0.0,
+      "challenges_mean": 0.0,
+      "rework_units_mean": 0.0,
+      "supports_mean": 1.0,
+      "verified_tasks_mean": 5.0,
+      "proposals_mean": 1.0,
+      "handoffs_mean": 1.7,
+      "request_help_mean": 1.0,
+      "file_conflicts_mean": 1.0,
+      "stalls_mean": 0.0,
+      "expansions_mean": 1.0,
+      "contractions_mean": 0.0
+    }
+  ]
+}

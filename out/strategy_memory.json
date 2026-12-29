@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "source_mode": "C · Harmes 自主团队",
+  "success": true,
+  "strategy": {
+    "tokenizer": "trigram"
+  },
+  "facts": {
+    "cjk_tokenization": {
+      "text": "FTS5 默认 unicode61 分词器无法命中中文查询；必须改用 trigram 分词器（查询需≥3 字符）。",
+      "evidence": "sqlite 3.53.1 实测：tokenize=unicode61 查询'知识库'命中 0 条；tokenize=trigram 命中 1 条（trigram 要求查询≥3 字符）；英文查询 'knowledge base' 两者均命中 1 条。",
+      "by": "B",
+      "tick": 2
+    }
+  },
+  "lessons": [
+    "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+    "讨论消息已偏多：关键结论应合并为一条带证据的广播，减少寒暄",
+    "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+  ]
+}

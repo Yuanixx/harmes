@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+*.log
+
+# Credentials / secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.workbuddy/

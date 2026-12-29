@@ -1,0 +1,674 @@
+{
+  "solo": {
+    "label": "A · 单 Agent",
+    "result": {
+      "mode": "A · 单 Agent",
+      "kind": "solo",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 15,
+      "tokens": 2107,
+      "token_budget": 60000,
+      "messages": 1,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 0,
+      "proposals": 0,
+      "handoffs": 0,
+      "request_help": 0,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 1,
+      "verified_tasks": 0,
+      "task_releases": 0,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 0,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "S": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "S",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 1707
+      },
+      "artifacts": [
+        "kb/__init__.py",
+        "kb/cli.py",
+        "kb/search.py",
+        "kb/store.py",
+        "tests/test_kb.py"
+      ],
+      "strategy": {
+        "tokenizer": "trigram"
+      },
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "C1",
+            "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+            "ok": true,
+            "detail": "4 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "C2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "C3",
+            "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C4",
+            "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C5",
+            "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+            "ok": true,
+            "detail": "知识库使用指南\t这是关于知识库的说明"
+          },
+          {
+            "cid": "C6",
+            "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接",
+            "ok": true,
+            "detail": "store/search 均使用 ? 参数化"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "explore_unit": 240,
+        "message": 37,
+        "claim": 80,
+        "work_unit": 1350,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t2 S 在门禁事实未确认前主动做实验，拿到可复现证据（sqlite 3.53.1 实测：tokenize=unicode61 查询'知识库'命中 0 条；tokenize=trigram 命中 1 条（trigra…）",
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：15 tick、2107 token 当量（约 140/tick）、1 条消息"
+      ],
+      "next_time": [
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  },
+  "hub": {
+    "label": "B · 主 Agent 派活",
+    "result": {
+      "mode": "B · 主 Agent 派活",
+      "kind": "hub",
+      "reason": "acceptance_failed",
+      "success": false,
+      "passed": 3,
+      "total": 6,
+      "ticks": 9,
+      "tokens": 2550,
+      "token_budget": 60000,
+      "messages": 0,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 0,
+      "proposals": 0,
+      "handoffs": 0,
+      "request_help": 0,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 0,
+      "task_releases": 0,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 0,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": false,
+      "team_reward": 0.0,
+      "reward_by_agent": {
+        "A": 0.0,
+        "B": 0.0,
+        "C": 0.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "B",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "C",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 1750
+      },
+      "artifacts": [
+        "kb/__init__.py",
+        "kb/cli.py",
+        "kb/search.py",
+        "kb/store.py",
+        "tests/test_kb.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": false,
+        "passed": 3,
+        "total": 6,
+        "results": [
+          {
+            "cid": "C1",
+            "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+            "ok": true,
+            "detail": "4 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "C2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "C3",
+            "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+            "ok": false,
+            "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_d05otnwa\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"
+          },
+          {
+            "cid": "C4",
+            "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+            "ok": false,
+            "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_d05otnwa\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"
+          },
+          {
+            "cid": "C5",
+            "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+            "ok": false,
+            "detail": ""
+          },
+          {
+            "cid": "C6",
+            "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接",
+            "ok": true,
+            "detail": "store/search 均使用 ? 参数化"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 100,
+        "work_unit": 1650,
+        "acceptance": 800
+      }
+    },
+    "retro": {
+      "worked": [],
+      "failed": [
+        "验收项 C3 未通过：中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中（Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept）",
+        "验收项 C4 未通过：英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中（Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept）",
+        "验收项 C5 未通过：CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出（）",
+        "验收失败后没有再分配调查预算，属于无效重试",
+        "成本观察：9 tick、2550 token 当量（约 283/tick）、0 条消息",
+        "全程没有一次返工，说明方案从未被真正质疑过"
+      ],
+      "next_time": [
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  },
+  "team": {
+    "label": "C · Harmes 自主团队",
+    "result": {
+      "mode": "C · Harmes 自主团队",
+      "kind": "team",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 13,
+      "tokens": 3443,
+      "token_budget": 60000,
+      "messages": 10,
+      "rework_units": 1,
+      "challenges": 1,
+      "supports": 1,
+      "proposals": 0,
+      "handoffs": 1,
+      "request_help": 2,
+      "shares": 1,
+      "emergencies": 0,
+      "findings": 1,
+      "verified_tasks": 4,
+      "task_releases": 1,
+      "coordinator_acquires": 1,
+      "coordinator_decisions": 1,
+      "assemblies": 1,
+      "groups_formed": 2,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": false,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "A": 1.0,
+        "B": 1.0,
+        "C": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "B",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "C",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 3043
+      },
+      "artifacts": [
+        "kb/__init__.py",
+        "kb/cli.py",
+        "kb/search.py",
+        "kb/store.py",
+        "tests/test_kb.py"
+      ],
+      "strategy": {
+        "tokenizer": "trigram"
+      },
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "C1",
+            "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+            "ok": true,
+            "detail": "4 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "C2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "C3",
+            "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C4",
+            "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C5",
+            "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+            "ok": true,
+            "detail": "知识库使用指南\t这是关于知识库的说明"
+          },
+          {
+            "cid": "C6",
+            "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接",
+            "ok": true,
+            "detail": "store/search 均使用 ? 参数化"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 120,
+        "explore_unit": 240,
+        "message": 383,
+        "work_unit": 1500,
+        "verify": 800,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t2 B 在门禁事实未确认前主动做实验，拿到可复现证据（sqlite 3.53.1 实测：tokenize=unicode61 查询'知识库'命中 0 条；tokenize=trigram 命中 1 条（trigra…）",
+        "t2 B 用证据质疑既有假设（refs=['cjk_tokenization']），而不是等负责人自己发现",
+        "t2 依赖该假设的任务被自动打回返工：store，策略更新为 {'tokenizer': 'trigram'}",
+        "t5 B 主动补位支援 A（offer_help），缩短任务完成时间",
+        "以 handoff 明确移交任务/文件租约 1 次（例：t10 A → C）",
+        "非作者交叉验证 4 个任务：C→store、B→search、A→tests、A→cli",
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：13 tick、3443 token 当量（约 264/tick）、10 条消息"
+      ],
+      "next_time": [
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "讨论消息已偏多：关键结论应合并为一条带证据的广播，减少寒暄",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  },
+  "team_no_challenge": {
+    "label": "C- · Harmes 去掉质疑机制",
+    "result": {
+      "mode": "C- · Harmes 去掉质疑机制",
+      "kind": "team",
+      "reason": "acceptance_failed",
+      "success": false,
+      "passed": 3,
+      "total": 6,
+      "ticks": 10,
+      "tokens": 2974,
+      "token_budget": 60000,
+      "messages": 3,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 0,
+      "proposals": 0,
+      "handoffs": 0,
+      "request_help": 1,
+      "shares": 1,
+      "emergencies": 0,
+      "findings": 1,
+      "verified_tasks": 4,
+      "task_releases": 0,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 0,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": false,
+      "team_reward": 0.0,
+      "reward_by_agent": {
+        "A": 0.0,
+        "B": 0.0,
+        "C": 0.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "B",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "C",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 2574
+      },
+      "artifacts": [
+        "kb/__init__.py",
+        "kb/cli.py",
+        "kb/search.py",
+        "kb/store.py",
+        "tests/test_kb.py"
+      ],
+      "strategy": {},
+      "acceptance": {
+        "success": false,
+        "passed": 3,
+        "total": 6,
+        "results": [
+          {
+            "cid": "C1",
+            "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+            "ok": true,
+            "detail": "4 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "C2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "C3",
+            "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+            "ok": false,
+            "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_mktz85b4\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"
+          },
+          {
+            "cid": "C4",
+            "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+            "ok": false,
+            "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_mktz85b4\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"
+          },
+          {
+            "cid": "C5",
+            "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+            "ok": false,
+            "detail": ""
+          },
+          {
+            "cid": "C6",
+            "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接",
+            "ok": true,
+            "detail": "store/search 均使用 ? 参数化"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 80,
+        "explore_unit": 240,
+        "message": 104,
+        "work_unit": 1350,
+        "verify": 800,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t2 B 在门禁事实未确认前主动做实验，拿到可复现证据（sqlite 3.53.1 实测：tokenize=unicode61 查询'知识库'命中 0 条；tokenize=trigram 命中 1 条（trigra…）",
+        "非作者交叉验证 4 个任务：A→search、B→store、A→tests、A→cli"
+      ],
+      "failed": [
+        "t2 已确认的事实与既有假设冲突，但缺少质疑机制，冲突被留在原地未触发返工",
+        "验收项 C3 未通过：中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中（Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept）",
+        "验收项 C4 未通过：英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中（Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept）",
+        "验收项 C5 未通过：CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出（）",
+        "验收失败后没有再分配调查预算，属于无效重试",
+        "成本观察：10 tick、2974 token 当量（约 297/tick）、3 条消息",
+        "全程没有一次返工，说明方案从未被真正质疑过"
+      ],
+      "next_time": [
+        "有成员发现与既有假设冲突的证据时，必须走 challenge 并自动触发返工",
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  },
+  "team_memory": {
+    "label": "C2 · 团队 + 跨任务记忆",
+    "result": {
+      "mode": "C2 · 团队 + 跨任务记忆",
+      "kind": "team",
+      "reason": "accepted",
+      "success": true,
+      "passed": 6,
+      "total": 6,
+      "ticks": 10,
+      "tokens": 2748,
+      "token_budget": 60000,
+      "messages": 3,
+      "rework_units": 0,
+      "challenges": 0,
+      "supports": 1,
+      "proposals": 0,
+      "handoffs": 1,
+      "request_help": 1,
+      "shares": 0,
+      "emergencies": 0,
+      "findings": 0,
+      "verified_tasks": 4,
+      "task_releases": 1,
+      "coordinator_acquires": 0,
+      "coordinator_decisions": 0,
+      "assemblies": 0,
+      "groups_formed": 1,
+      "stalls": 0,
+      "expansions": 0,
+      "contractions": 0,
+      "file_conflicts": 0,
+      "memory_loaded": true,
+      "team_reward": 1.0,
+      "reward_by_agent": {
+        "A": 1.0,
+        "B": 1.0,
+        "C": 1.0
+      },
+      "team_composition": [
+        {
+          "id": "A",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "B",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        },
+        {
+          "id": "C",
+          "model": "sim-standard",
+          "cost_factor": 1.0
+        }
+      ],
+      "tokens_by_model": {
+        "sim-standard": 2348
+      },
+      "artifacts": [
+        "kb/__init__.py",
+        "kb/cli.py",
+        "kb/search.py",
+        "kb/store.py",
+        "tests/test_kb.py"
+      ],
+      "strategy": {
+        "tokenizer": "trigram"
+      },
+      "acceptance": {
+        "success": true,
+        "passed": 6,
+        "total": 6,
+        "results": [
+          {
+            "cid": "C1",
+            "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO",
+            "ok": true,
+            "detail": "4 个交付文件齐全且无 TODO"
+          },
+          {
+            "cid": "C2",
+            "text": "自带测试全部通过（python -m unittest）",
+            "ok": true,
+            "detail": "OK"
+          },
+          {
+            "cid": "C3",
+            "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C4",
+            "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中",
+            "ok": true,
+            "detail": "UTF8_OK 1 1"
+          },
+          {
+            "cid": "C5",
+            "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出",
+            "ok": true,
+            "detail": "知识库使用指南\t这是关于知识库的说明"
+          },
+          {
+            "cid": "C6",
+            "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接",
+            "ok": true,
+            "detail": "store/search 均使用 ? 参数化"
+          }
+        ]
+      },
+      "tokens_by_action": {
+        "claim": 100,
+        "work_unit": 1350,
+        "message": 98,
+        "verify": 800,
+        "acceptance": 400
+      }
+    },
+    "retro": {
+      "worked": [
+        "t2 B 主动补位支援 A（offer_help），缩短任务完成时间",
+        "以 handoff 明确移交任务/文件租约 1 次（例：t7 A → C）",
+        "非作者交叉验证 4 个任务：C→store、B→search、A→tests、A→cli",
+        "独立验收 6/6 通过，团队共享同一奖励 R_team=1.0"
+      ],
+      "failed": [
+        "成本观察：10 tick、2748 token 当量（约 274/tick）、3 条消息"
+      ],
+      "next_time": [
+        "有成员发现与既有假设冲突的证据时，必须走 challenge 并自动触发返工",
+        "高风险技术选型（分词器、编码、兼容性）先做小规模实验，再让依赖它的任务开工",
+        "保持交叉验证由非作者执行，验收只认可复现的检查结果"
+      ]
+    }
+  }
+}

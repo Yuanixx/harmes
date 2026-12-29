@@ -1,0 +1,54 @@
+{"t": 0, "type": "team.start", "actor": "team", "mode": "B · 主 Agent 派活", "kind": "hub", "agents": [{"id": "A", "name": "Atlas", "model": "sim-standard"}, {"id": "B", "name": "Boreal", "model": "sim-standard"}, {"id": "C", "name": "Cygnus", "model": "sim-standard"}], "bench": [], "objective": "构建一个可用的个人知识库 MVP：能写入中英文笔记、能检索、有 CLI 与回归测试", "criteria": ["交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO", "自带测试全部通过（python -m unittest）", "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中", "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中", "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出", "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接"]}
+{"t": 0, "type": "lead.assign", "actor": "A", "plan": {"A": ["store"], "B": ["search"], "C": ["tests", "cli"]}}
+{"t": 1, "type": "agent.claim", "actor": "A", "task": "store", "params": {"tokenizer": "unicode61"}, "assumptions": ["cjk_tokenization"]}
+{"t": 1, "type": "agent.decide", "actor": "A", "action": "claim", "status": "working", "task": "store"}
+{"t": 1, "type": "agent.claim", "actor": "B", "task": "search", "params": {}, "assumptions": []}
+{"t": 1, "type": "agent.decide", "actor": "B", "action": "claim", "status": "working", "task": "search"}
+{"t": 1, "type": "agent.claim", "actor": "C", "task": "tests", "params": {}, "assumptions": []}
+{"t": 1, "type": "agent.decide", "actor": "C", "action": "claim", "status": "working", "task": "tests"}
+{"t": 2, "type": "agent.work", "actor": "A", "task": "store", "progress": 1, "units": 3}
+{"t": 2, "type": "agent.decide", "actor": "A", "action": "work", "status": "working", "task": "store"}
+{"t": 2, "type": "agent.work", "actor": "B", "task": "search", "progress": 1, "units": 2}
+{"t": 2, "type": "agent.decide", "actor": "B", "action": "work", "status": "working", "task": "search"}
+{"t": 2, "type": "agent.work", "actor": "C", "task": "tests", "progress": 1, "units": 2}
+{"t": 2, "type": "agent.decide", "actor": "C", "action": "work", "status": "working", "task": "tests"}
+{"t": 3, "type": "agent.work", "actor": "A", "task": "store", "progress": 2, "units": 3}
+{"t": 3, "type": "agent.decide", "actor": "A", "action": "work", "status": "working", "task": "store"}
+{"t": 3, "type": "agent.work", "actor": "B", "task": "search", "progress": 2, "units": 2}
+{"t": 3, "type": "agent.complete", "actor": "B", "task": "search", "files": ["kb/search.py"], "by": ["B"], "reworks": 0}
+{"t": 3, "type": "agent.decide", "actor": "B", "action": "work", "status": "idle", "task": null}
+{"t": 3, "type": "agent.work", "actor": "C", "task": "tests", "progress": 2, "units": 2}
+{"t": 3, "type": "agent.complete", "actor": "C", "task": "tests", "files": ["tests/test_kb.py"], "by": ["C"], "reworks": 0}
+{"t": 3, "type": "agent.decide", "actor": "C", "action": "work", "status": "idle", "task": null}
+{"t": 4, "type": "agent.work", "actor": "A", "task": "store", "progress": 3, "units": 3}
+{"t": 4, "type": "agent.complete", "actor": "A", "task": "store", "files": ["kb/__init__.py", "kb/store.py"], "by": ["A"], "reworks": 0}
+{"t": 4, "type": "agent.decide", "actor": "A", "action": "work", "status": "idle", "task": null}
+{"t": 4, "type": "agent.decide", "actor": "B", "action": "wait", "status": "waiting", "task": null}
+{"t": 4, "type": "agent.claim", "actor": "C", "task": "cli", "params": {}, "assumptions": []}
+{"t": 4, "type": "agent.decide", "actor": "C", "action": "claim", "status": "working", "task": "cli"}
+{"t": 5, "type": "agent.decide", "actor": "A", "action": "wait", "status": "waiting", "task": null}
+{"t": 5, "type": "agent.decide", "actor": "B", "action": "wait", "status": "waiting", "task": null}
+{"t": 5, "type": "agent.work", "actor": "C", "task": "cli", "progress": 1, "units": 2}
+{"t": 5, "type": "agent.decide", "actor": "C", "action": "work", "status": "working", "task": "cli"}
+{"t": 6, "type": "agent.decide", "actor": "A", "action": "wait", "status": "waiting", "task": null}
+{"t": 6, "type": "agent.decide", "actor": "B", "action": "wait", "status": "waiting", "task": null}
+{"t": 6, "type": "agent.work", "actor": "C", "task": "cli", "progress": 2, "units": 2}
+{"t": 6, "type": "agent.complete", "actor": "C", "task": "cli", "files": ["kb/cli.py"], "by": ["C"], "reworks": 0}
+{"t": 6, "type": "agent.decide", "actor": "C", "action": "work", "status": "idle", "task": null}
+{"t": 6, "type": "acceptance.result", "actor": "team", "run": 1, "success": false, "passed": 3, "total": 6, "results": [{"cid": "C1", "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO", "ok": true, "detail": "4 个交付文件齐全且无 TODO"}, {"cid": "C2", "text": "自带测试全部通过（python -m unittest）", "ok": true, "detail": "OK"}, {"cid": "C3", "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中", "ok": false, "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_01innzp_\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"}, {"cid": "C4", "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中", "ok": false, "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_01innzp_\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"}, {"cid": "C5", "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出", "ok": false, "detail": ""}, {"cid": "C6", "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接", "ok": true, "detail": "store/search 均使用 ? 参数化"}]}
+{"t": 6, "type": "lead.retry", "actor": "A", "task": "search", "note": "验收未通过：让 B 重做 search 模块"}
+{"t": 7, "type": "agent.decide", "actor": "A", "action": "wait", "status": "waiting", "task": null}
+{"t": 7, "type": "agent.claim", "actor": "B", "task": "search", "params": {}, "assumptions": []}
+{"t": 7, "type": "agent.decide", "actor": "B", "action": "claim", "status": "working", "task": "search"}
+{"t": 7, "type": "agent.decide", "actor": "C", "action": "wait", "status": "waiting", "task": null}
+{"t": 8, "type": "agent.decide", "actor": "A", "action": "wait", "status": "waiting", "task": null}
+{"t": 8, "type": "agent.work", "actor": "B", "task": "search", "progress": 1, "units": 2}
+{"t": 8, "type": "agent.decide", "actor": "B", "action": "work", "status": "working", "task": "search"}
+{"t": 8, "type": "agent.decide", "actor": "C", "action": "wait", "status": "waiting", "task": null}
+{"t": 9, "type": "agent.decide", "actor": "A", "action": "wait", "status": "waiting", "task": null}
+{"t": 9, "type": "agent.work", "actor": "B", "task": "search", "progress": 2, "units": 2}
+{"t": 9, "type": "agent.complete", "actor": "B", "task": "search", "files": ["kb/search.py"], "by": ["B"], "reworks": 0}
+{"t": 9, "type": "agent.decide", "actor": "B", "action": "work", "status": "idle", "task": null}
+{"t": 9, "type": "agent.decide", "actor": "C", "action": "wait", "status": "waiting", "task": null}
+{"t": 9, "type": "acceptance.result", "actor": "team", "run": 2, "success": false, "passed": 3, "total": 6, "results": [{"cid": "C1", "text": "交付物齐全：kb/store.py、kb/search.py、kb/cli.py、tests/test_kb.py 均存在且无 TODO", "ok": true, "detail": "4 个交付文件齐全且无 TODO"}, {"cid": "C2", "text": "自带测试全部通过（python -m unittest）", "ok": true, "detail": "OK"}, {"cid": "C3", "text": "中文检索：向库中写入含“知识库”的文档后，查询“知识库”能命中", "ok": false, "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_d05otnwa\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"}, {"cid": "C4", "text": "英文检索与持久化：落盘后重新打开数据库，查询 sqlite 仍命中", "ok": false, "detail": "Traceback (most recent call last):\n  File \"C:\\Users\\faker\\AppData\\Local\\Temp\\harmes_accept_d05otnwa\\_accept_probe.py\", line 17, in <module>\n    assert len(zh) >= 1, \"CJK query returned no rows\"\n           ^^^^^^^^^^^^\nAssertionError: CJK query returned no rows"}, {"cid": "C5", "text": "CLI 端到端：kb.cli add 后 kb.cli search “知识库” 返回 0 且有输出", "ok": false, "detail": ""}, {"cid": "C6", "text": "SQL 参数化：执行语句使用 ? 占位符，不做字符串拼接", "ok": true, "detail": "store/search 均使用 ? 参数化"}]}
+{"t": 9, "type": "team.end", "actor": "team", "reason": "acceptance_failed", "success": false, "team_reward": 0.0, "reward_by_agent": {"A": 0.0, "B": 0.0, "C": 0.0}}

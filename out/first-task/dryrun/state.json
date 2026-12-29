@@ -1,0 +1,447 @@
+{
+  "schemaVersion": 1,
+  "id": "team_m27ptxu6",
+  "goal": {
+    "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
+    "acceptance": [
+      "存储与持久化：add 之后新起一个进程 list 仍能看到该文档；重复 add 同一文件按更新处理，不产生重复项。",
+      "中文搜索：search <中文词> 命中包含该词的文档、不命中不包含该词的文档；无命中时输出为空且退出码 0。",
+      "CLI 往返：add → list → search → delete → list 全部通过命令行完成（每一步退出码 0）。",
+      "自动化测试：交付目录自带的测试可运行且全部通过（npm test / node --test / python -m pytest 或 unittest 任一可被验收器识别）。",
+      "无硬编码假数据：验收器每次随机生成文档内容与查询词（nonce），写死答案的实现无法通过。",
+      "README：交付目录根部有 README.md，说明 add / list / search / delete 四个子命令的用法。"
+    ],
+    "constraints": [
+      "交付目录根部提供可执行入口之一：kb.mjs（node kb.mjs 运行）、kb.py（python kb.py 运行）、kb.ts（node kb.ts 运行）或 kb.cmd。",
+      "子命令：add <file>；list；search <query>；delete <file>（delete 使用 add 时的同一路径）。",
+      "list 与 search 每行输出一个文档，行内包含该文档的原始文件名（basename）；search 按子串匹配，中文必须可用。",
+      "数据只存本地文件（交付目录内或用户目录均可），不访问网络；每次调用都是独立进程，不得依赖常驻进程或内存状态。",
+      "不要修改验收标准；不要依赖验收器不存在的环境变量或外部服务。"
+    ],
+    "version": 1
+  },
+  "status": "completed",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_1",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798544205984
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_2",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798544205984
+    },
+    {
+      "id": "C",
+      "name": "Cy",
+      "sessionID": "ses_3",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798544205984
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "实现核心存储与 add/list 子命令（kb.mjs）",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798544205988,
+      "updatedAt": 1798544205996,
+      "owner": "B",
+      "summary": "kb.mjs 用本地 JSON 文件持久化文档，实现 add/list，重复 add 同一路径视为更新。",
+      "evidence": "fixture/kb.mjs + fixture/test/kb.test.mjs",
+      "verifiedBy": "A",
+      "verifyEvidence": "复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"
+    },
+    {
+      "id": "t2",
+      "title": "实现中文全文搜索 search 子命令",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798544205989,
+      "updatedAt": 1798544205999,
+      "owner": "C",
+      "summary": "search 按子串匹配正文与文件名，中文可用；无命中输出为空且退出码 0。",
+      "evidence": "fixture/kb.mjs search 分支（toLowerCase + includes）",
+      "verifiedBy": "B",
+      "verifyEvidence": "运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"
+    },
+    {
+      "id": "t3",
+      "title": "实现 delete 子命令、README 与自动化测试",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798544205989,
+      "updatedAt": 1798544206000,
+      "owner": "A",
+      "summary": "delete 按 add 的同一路径删除；README 写明四个子命令；自带 node --test 自动化测试。",
+      "evidence": "fixture/README.md + fixture/test/kb.test.mjs",
+      "verifiedBy": "C",
+      "verifyEvidence": "复核 fixture/README.md 四个子命令说明与 delete 分支"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "seq": 1,
+      "at": 1798544205990,
+      "from": "A",
+      "to": [
+        "B",
+        "C"
+      ],
+      "performative": "broadcast",
+      "text": "计划拆成 3 个任务：t1 存储与 add/list，t2 中文搜索，t3 delete/README/测试。各自认领，完成后请别人验证。",
+      "refs": [],
+      "cost": 18,
+      "deliveries": [
+        {
+          "memberID": "B",
+          "ok": true
+        },
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "seq": 2,
+      "at": 1798544205991,
+      "from": "B",
+      "to": [
+        "A",
+        "C"
+      ],
+      "performative": "finding",
+      "text": "存储采用本地 JSON 文件，重复 add 同一路径按更新处理，不产生重复项。",
+      "refs": [],
+      "evidence": "fixture kb.mjs 的 load/save 与 add 分支（dry-run 夹具）",
+      "cost": 10,
+      "deliveries": [
+        {
+          "memberID": "A",
+          "ok": true
+        },
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "m3",
+      "seq": 3,
+      "at": 1798544205992,
+      "from": "C",
+      "to": [
+        "A",
+        "B"
+      ],
+      "performative": "challenge",
+      "text": "提醒：README 必须写明 add/list/search/delete 四个子命令；无命中时 search 退出码要为 0。",
+      "refs": [
+        "t3"
+      ],
+      "evidence": "验收标准第 2、6 条",
+      "cost": 16,
+      "deliveries": [
+        {
+          "memberID": "A",
+          "ok": true
+        },
+        {
+          "memberID": "B",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "m4",
+      "seq": 4,
+      "at": 1798544205993,
+      "from": "A",
+      "to": [
+        "C"
+      ],
+      "performative": "message",
+      "text": "收到，README 会写明四个子命令，search 无命中也返回 0。",
+      "refs": [],
+      "cost": 9,
+      "deliveries": [
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 1,
+      "at": 1798544205984,
+      "type": "team.created",
+      "data": {
+        "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
+        "members": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 2,
+      "at": 1798544205986,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 3
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 3,
+      "at": 1798544205988,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "title": "实现核心存储与 add/list 子命令（kb.mjs）",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 4,
+      "at": 1798544205989,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t2",
+      "data": {
+        "title": "实现中文全文搜索 search 子命令",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 5,
+      "at": 1798544205989,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "title": "实现 delete 子命令、README 与自动化测试",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 6,
+      "at": 1798544205990,
+      "type": "message",
+      "memberID": "A",
+      "messageID": "m1",
+      "data": {
+        "from": "A",
+        "to": [
+          "B",
+          "C"
+        ],
+        "performative": "broadcast",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 7,
+      "at": 1798544205991,
+      "type": "message",
+      "memberID": "B",
+      "messageID": "m2",
+      "data": {
+        "from": "B",
+        "to": [
+          "A",
+          "C"
+        ],
+        "performative": "finding",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 8,
+      "at": 1798544205992,
+      "type": "message",
+      "memberID": "C",
+      "messageID": "m3",
+      "data": {
+        "from": "C",
+        "to": [
+          "A",
+          "B"
+        ],
+        "performative": "challenge",
+        "refs": [
+          "t3"
+        ]
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 9,
+      "at": 1798544205993,
+      "type": "message",
+      "memberID": "A",
+      "messageID": "m4",
+      "data": {
+        "from": "A",
+        "to": [
+          "C"
+        ],
+        "performative": "message",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 10,
+      "at": 1798544205994,
+      "type": "task.claimed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "owner": "B"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 11,
+      "at": 1798544205995,
+      "type": "task.completed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "evidence": "fixture/kb.mjs + fixture/test/kb.test.mjs"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 12,
+      "at": 1798544205996,
+      "type": "task.verified",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "note": "",
+        "evidence": "复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 13,
+      "at": 1798544205997,
+      "type": "task.claimed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "owner": "C"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 14,
+      "at": 1798544205998,
+      "type": "task.completed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "evidence": "fixture/kb.mjs search 分支（toLowerCase + includes）"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 15,
+      "at": 1798544205999,
+      "type": "task.verified",
+      "memberID": "B",
+      "taskID": "t2",
+      "data": {
+        "note": "",
+        "evidence": "运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 16,
+      "at": 1798544205999,
+      "type": "task.claimed",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "owner": "A"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 17,
+      "at": 1798544206000,
+      "type": "task.completed",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "evidence": "fixture/README.md + fixture/test/kb.test.mjs"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 18,
+      "at": 1798544206000,
+      "type": "task.verified",
+      "memberID": "C",
+      "taskID": "t3",
+      "data": {
+        "note": "",
+        "evidence": "复核 fixture/README.md 四个子命令说明与 delete 分支"
+      }
+    },
+    {
+      "teamID": "team_m27ptxu6",
+      "seq": 19,
+      "at": 1798544206000,
+      "type": "team.completed",
+      "data": {
+        "reward": 1,
+        "tasks": 3
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 200000,
+    "tokensSpent": 53,
+    "tokensObserved": 3930,
+    "maxMessages": 60,
+    "messagesSpent": 4
+  },
+  "taskSeq": 3,
+  "messageSeq": 4,
+  "eventSeq": 19,
+  "createdAt": 1798544205984,
+  "updatedAt": 1798544206002,
+  "reason": "all tasks verified",
+  "reward": 1
+}

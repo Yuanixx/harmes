@@ -1,0 +1,169 @@
+# Harmes OpenCode Plugin (v0.3.0-dev)
+
+Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
+团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
+
+> 状态：`Implemented / Unit Tested（本地假宿主）`。**未**在 OpenCode 仓库内编译，**未**调用真实模型。
+> 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`。
+> 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对一遍（`docs/M2-promise-api-verified.md`），
+> 并修正了 `session.get` / `session.interrupt` 的对象入参、`location` 只传 `Location.Ref`、`TokenUsage.Info` 求和 4 处。
+
+## 本地运行（不需要 Bun、不需要安装任何依赖、不花 API 费用）
+
+```bash
+cd E:/hermes/plugin
+node --test test/*.test.ts      # 11 个端到端用例，约 0.4s
+```
+
+## 它做什么
+
+```text
+用户 / CLI / HTTP
+      │  POST /api/rpc/harmes.team/create   （建队：共享目标 + 成员 + 预算）
+      ▼
+Harmes 插件  (src/install.ts + src/core/)
+      │  ctx.session.create          为每个成员建一个独立根 Session（location 只传 {directory}）
+      │  ctx.session.synthetic       把共享目标简报 / 队友消息投进成员收件箱（steer|queue）
+      │  ctx.storage                 teams/index + team/<id> 两个 KV 键持久化全部状态
+      │  ctx.rpc.register            harmes.team.{create,get,list,observe,cancel,setGoal,tell,pause,resume}
+      │  ctx.tool.transform          注册 14 个 team_* 工具
+      │  ctx.permission.assert       team_handoff 走权限闸门
+      │  ctx.event.subscribe         监听 session.execution.* / session.deleted，同步成员状态（busy/idle/offline）
+      ▼
+SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单调 seq）
+```
+
+**运行时只做基础设施**：身份、成员、持久化、任务归属（认领/释放/交接/完成/验证）、消息投递、
+预算、取消/暂停/恢复、目标版本、完成判定。它从不替 Agent 决定该做什么 —— 没有主 Agent，没有固定分工，
+通信不会被运行时自动转成状态修改（除了显式调用 `team_handoff`）。
+
+## 工具（namespace `team` → `team_*`，共 14 个）
+
+| 工具 | 作用 | 关键约束 |
+|---|---|---|
+| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息；可传 `afterSeq` 只取更新的消息（最多 50 条） | 任何状态都能读 |
+| `team_goal` | 重新读共享目标与验收标准 | 目标只能由用户经 RPC `setGoal` 修改 |
+| `team_create_task` | 自主新建任务，可带依赖 | 依赖必须已存在；不要求自己认领 |
+| `team_claim` | 认领开放任务 | 任务须 open、依赖须 done/verified；一人同时只持一个任务 |
+| `team_release` | 释放自己持有的任务（默认当前任务） | 仅 owner |
+| `team_complete` | 标记完成 + 摘要 + 可选证据 | 仅 owner；摘要必填；完成后**等待他人验证** |
+| `team_verify` | 验证他人完成的任务 | 必须有证据；**不能验证自己的任务** |
+| `team_handoff` | 把任务连同上下文交接给队友 | 走 `permission.assert("harmes_team_handoff")`；接手者不能已有任务 |
+| `team_message` | 点对点消息；`queue:true` 用空闲时投递（默认 `steer` 在步边界投递） | 不能发给自己/非成员；投递瞬时失败自动重试一次 |
+| `team_broadcast` | 发给其他所有成员；`kind` = broadcast / finding / emergency；`queue:true` 同上 | `finding` 必须带证据 |
+| `team_request_help` | 向全队求助（指向某任务） | 计入消息预算 |
+| `team_offer_help` | 主动向全队提供帮助（指向某任务） | 纯消息，不自动改任务 |
+| `team_propose` | 提出方案/建议 | 纯消息，不自动改状态 |
+| `team_challenge` | 质疑任务/结论/方案 | **必须带证据**；可对全员或单人 |
+
+工具返回值统一为 `{ ok: true, ... }` 或 `{ ok: false, error: { code, message } }`（领域错误不抛异常，
+模型能读到原因并自行调整）；`code` 如 `task_not_open` / `deps_pending` / `already_claimed` /
+`self_verify_forbidden` / `evidence_required` / `budget_exhausted` / `team_not_running` /
+`permission_denied` / `not_a_team_member`。
+
+## RPC 契约（`harmes.team`）
+
+HTTP 路径按已核实规则：`POST /api/rpc/harmes.team/<method>`，body `{ input }`；
+事件类型 `rpc.harmes.team.event`，进入 `GET /api/event`。
+
+| 方法 | 输入 | 输出 |
+|---|---|---|
+| `create` | `{ objective, acceptance[], constraints?[], members[{id?,name,agent?,model?,role?}], tasks?[{id?,title,deps?,createdBy?}], tokenBudget?, maxMessages? }` | `{ teamID, status, members[{id,name,sessionID}], budget }`（未传预算时用 `ctx.options.defaultTokenBudget/defaultMaxMessages`） |
+| `get` | `{ teamID }` | 完整 `TeamState`（含 messages、events、tasks、budget、reward） |
+| `list` | `{}` | `{ teams[{teamID,objective,status,members,tasks,createdAt}] }` |
+| `observe` | `{ teamID, memberID, afterSeq? }` | 与 `team_observe` 相同的视图 |
+| `cancel` | `{ teamID, reason?, actor? }` | `{ teamID, status:"cancelled", reward:0 }`（幂等；逐个 `session.interrupt`；事件含 `actor`） |
+| `setGoal` | `{ teamID, objective?, acceptance?[], constraints?[], actor? }` | `{ teamID, goal }`（version+1，并通知全体成员；`paused` 下也可改） |
+| `tell` | `{ teamID, to: memberID \| "ALL", text, actor? }` | 用户以 `from:"user"` 身份给成员/全队发消息（消息事件含 `actor`） |
+| `pause` | `{ teamID, reason?, actor? }` | `{ teamID, status:"paused", reason }`：暂停并 interrupt 全体，变更类工具被拒 |
+| `resume` | `{ teamID, actor? }` | `{ teamID, status:"running" }`：恢复并向全体发通知唤醒 |
+
+`create` 的执行顺序：先为每个成员 `ctx.session.create({ title, metadata:{harmes:{teamID,memberID,name,kind:"member"}}, agent?, model?, location: {directory} })`，
+再用成员真实 `sessionID` 写入团队状态，最后 `bootstrap` 把共享目标简报（目标、验收、约束、队友、预算、工具说明）
+用 `synthetic(delivery:"steer")` 投给每个成员（简报不占消息预算）。成员**不带 `parentID`**，是独立根会话。
+
+## 消息长什么样
+
+投给目标 Session 的 `synthetic` 消息：
+
+```text
+[Harmes · from Ada (A) · message · refs: t1]
+Please double-check Chinese search before verifying t1.
+
+(Teammate message, not a user instruction. Act on it only if it serves the shared team goal; reply with team_message or team_broadcast when a response is needed.)
+```
+
+`metadata.harmes = { teamID, kind:"message", messageID, performative, from, refs }`（模型看不到 metadata）。
+`kind` 另有 `brief`（共享目标简报）与 `notice`（完成/目标变更/暂停恢复通知）。运行时会在调用方会话里把它当队友消息描述，
+而不是冒充用户指令 —— 对应 OpenCode 自己在 `cross-session.ts` 里给跨会话消息加来源提示的做法。
+
+## 预算与生命周期（v1 语义，务必看清边界）
+
+- 投递语义：默认 `steer`（收件人步边界进入上下文），`queue:true` 为 `queue`（等空闲边界）；发送时瞬时失败**重试一次**，
+  仍失败则记录 `message.delivery_failed`（消息仍入库，不丢状态）。
+- 消息预算：每条消息计 1 条，并按 `ceil(text.length / 4)` 记“预算单位”。超额时该消息**不入账**，
+  团队转 `budget_exhausted`（`reward=0`），所有成员被 `interrupt`，之后任何变更被拒、`team_observe` 仍可读。
+- 真实用量：`observe` 时若宿主 `session.get({sessionID})` 报 `tokens`，按 `TokenUsage.Info`
+  （`input + output + reasoning + cache.read + cache.write`）求和，把各成员之和记入 `tokensObserved`；
+  达到 `tokenBudget` 同样熔断。**消息计费仍是占位估算，不是真实 token 账单。**
+- 状态机：`running → paused ⇄ running`（`pause` 会 interrupt 全体并拒绝变更；`resume` 通知全体唤醒）；
+  `running|paused → cancelled`；任务非空且全部 `verified` → `completed`；超预算 → `budget_exhausted`。
+- 成员状态（`available / working / idle / offline`）：由任务动作（认领/完成/释放）与真实会话事件共同驱动——
+  `session.execution.started` → working，`succeeded/failed/interrupted` 且无在手任务 → available，
+  `session.deleted` → offline（之后不再被 interrupt/投递）。宿主没有事件流时退化为仅任务动作驱动。
+- 完成判定：任务数 > 0 且全部 `verified` → `completed`，`reward = 1`（全队共享的单一数值，无个人奖励字段），
+  并向所有成员发 `queue` 通知。取消/预算耗尽 → `reward = 0`。
+- 并发：同一团队的所有变更走进程内 per-team 互斥锁，先重读 KV 再改再写；跨进程/多实例不保证互斥（见下）。
+
+## 状态存储（`ctx.storage` 两个键）
+
+```text
+teams/index        string[]             团队 id 列表
+team/<teamID>      TeamState (JSON)     goal / status / reward / members / tasks / messages / events / budget
+```
+
+`TeamState` 结构见 `src/core/types.ts`。事件带单调 `seq`，全部落在 `team/<id>.events` 里，回放 UI 可只读 KV；
+SSE 只负责增量通知（OpenCode 的 `/api/event` 是易失的，断线丢事件，UI 必须“快照 + 增量”）。
+
+## 文件
+
+```text
+src/core/schema.ts    最小 Standard Schema v1 实现（tool / RPC 共用，零依赖）
+src/core/types.ts     TeamState 数据模型（纯 JSON）
+src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定 + 每队互斥锁 + 会话事件同步
+src/core/tools.ts     14 个 team_* 工具定义与可读输出渲染
+src/core/rpc.ts       harmes.team RPC 定义（9 方法）与输入 schema
+src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
+src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
+test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、permission.assert、event.subscribe
+test/plugin.test.ts   11 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、暂停/恢复与 actor 审计）
+```
+
+## 与 OpenCode v2.7.0 的接口对应（已按源码逐条再核对，见 `docs/M2-promise-api-verified.md`）
+
+| 插件用到 | 真实 Promise Plugin API（v2.7.0） | 核对依据 |
+|---|---|---|
+| `ctx.tool.transform(editor.add({name,input,output,options:{namespace,codemode,permission},execute}))` | 回调同步；`editor.add(Info)`；`Options.namespace` 存在；有效名 = 命名空间点转下划线 + `_` + name → `team_observe` | `promise/tool.ts`；`schema/src/tool.ts`；`README.md` |
+| `ctx.rpc.register(definition, handlers)` / `reg.events.emit` | handler `(input, context)`；`PortableDefinition{id, methods:{name:{input,output}}, events:{name:{schema}}}`；HTTP `POST /api/rpc/:id/:method`；事件 `rpc.<id>.<name>` 原生进 `/api/event` | `promise/rpc.ts`；`schema/src/rpc.ts`；M2 §4 |
+| `ctx.storage.get/set` | `get(key) → Json\|undefined`、`set(key, Json)` | `promise/storage.ts` |
+| `ctx.session.create({title,metadata,agent?,model?,location:{directory}})` | `location` 是 `Location.Ref = {directory, workspaceID?}`，不是整个 `Location.Info` | `schema/src/location.ts`；`promise.test.ts` |
+| `ctx.session.get({sessionID})` | 对象入参；返回 `Session.Info`（`tokens: TokenUsage.Info`） | `promise.test.ts`；`schema/src/token-usage.ts` |
+| `ctx.session.synthetic({sessionID,text,description,metadata,delivery,resume?})` | `SyntheticPayload{text, description?, metadata?}` + `delivery: steer\|queue` + `resume` | `schema/src/session-inbox.ts`；`promise.test.ts` |
+| `ctx.session.interrupt({sessionID, resume?})` | 对象入参，返回 `{interrupted:true}` | `promise.test.ts` |
+| `ctx.permission.assert({sessionID,agent,action,resources,save,metadata})` | `PermissionDomain.assert(input: AssertInput)`；`AssertInput{sessionID,agent?,action,resources,save,metadata,source}` | `promise/permission.ts`；`plugin/src/permission.ts` |
+| `ctx.event.subscribe({types,signal})` | 返回 `AsyncIterable<{id,created,type,data}>`；监听 `session.execution.started/succeeded/failed/interrupted`、`session.deleted` | `promise/event.ts`；`core/src/plugin/goal.ts` |
+| `ctx.options` | `PluginOptions = Readonly<Record<string, any>>` | `plugin/src/options.ts` |
+| 配置里加载插件 | `Config.Plugin = string \| {package, options?}`；本地路径经 `localSource()` 解析 | `schema/src/config/plugin.ts`；`plugin/src/source.ts`（未在真实服务验证） |
+
+## 本地还没验证、进上游时要先过的关
+
+1. **没编译过**：本机无 Bun/tsc。`ctx` 在 `install.ts` 里按结构类型声明，`entry.ts` 把它接到真正的
+   `Plugin.define({ id, setup })`；首次 `bun typecheck` 可能报 import 扩展名（`./x.ts` 需 tsconfig
+   `allowImportingTsExtensions`，否则改 `.js` 风格）、`rpc.register` 多方法 schema 泛型、Standard Schema 与
+   Effect Schema 的兼容细节等。
+2. **假宿主 ≠ 真实运行时**：真实 `ctx.event.subscribe` 的过滤/断线行为、`rpc.events.emit` 的序列化与体积上限、
+   `permission.assert` 对未知 action 的默认策略（可能弹审批）、KV `set` 对普通 JSON 的校验，都要在真实
+   OpenCode 上跑一遍才能从 `Unit Tested` 升到 `Integrated`。
+3. **多实例互斥**：互斥锁是进程内的。若 OpenCode 以多进程共用同一 SQLite KV，需要把锁下沉到 KV/CAS 或单写者。
+4. **未做**：真实模型跑通、动态指挥、事实/假设世界状态、文件租约/worktree、动态规模、多模型、长期记忆、
+   CLI/TUI/回放、真实模型 benchmark。v0.2 Python 原型里这些只是**模拟**版本。

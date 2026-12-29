@@ -1,0 +1,136 @@
+# Harmes 当前功能状态表
+
+> 更新：2026-12-29 晚（本轮：真实 Promise API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
+> 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
+> `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
+> `Live Verified` 已通过真实模型与真实任务 · `CI Passed` 已过云端 CI · `Blocked` 明确阻塞。
+> **禁止把 `Simulated` 当 `Live Verified`；没有实际执行的格子填“未执行”。**
+
+## 一、一句话结论
+
+v0.2 的 Python 模拟器（26 测试、2 场景 × 4 模式 benchmark）保持不动；v0.3-dev 交付了 **OpenCode 插件形态的
+Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 个 RPC 方法 + KV 持久化 + SSE 事件），
+并按 v2.7.0 源码再核实 Promise Plugin API、修正了 4 处会让真实宿主失效的入参与字段假设；
+**首任务工具链**（独立验收器 6 项 + 证据记录器 + 假宿主全链路演练 + RUNBOOK）已就绪。
+**尚未在真实 OpenCode 中编译/运行，尚未调用真实模型，尚未建库推送**（两项外部闸门未开）。
+
+## 二、基线、仓库与安全
+
+| 能力 | 状态 | 证据 / 位置 |
+|---|---|---|
+| 上游最新版本与 Commit 核对 | 已完成（本轮复核） | `v2.7.0`；`commits/v2.7.0` → `0bca64a…`（`docs/EVIDENCE.md` A1–A2、E1） |
+| 上游许可证 | 已完成 | MIT（`docs/M0-baseline.md`） |
+| Promise Plugin API 签名再核实 | 完成（只读源码） | `docs/M2-promise-api-verified.md`（P1–P16 + 4 处修正） |
+| GitHub Actions 审查 | Designed | 28 个 workflow 分类与禁用名单见 `docs/M2-repo-prep.md`、`EVIDENCE.md` D10（**未在 Fork 上执行**） |
+| 目标仓库 / Fork | **Blocked** | 需用户确认；`Yuanixx/harmes` 当前 404（未建库） |
+| 本地 OpenCode 副本 / 构建基线 | **Blocked** | 未授权克隆/建副本；本机无 Bun/tsc；原版 build/test/typecheck **未执行** |
+| 不把凭据写入仓库 | 保持 | 本轮只读 GitHub MCP 查询与本地文件写入；插件不读取任何环境变量/密钥；未创建 `.git` |
+
+## 三、v0.3-dev 插件运行时（`plugin/`）
+
+| 能力 | 状态 | 证据（用例 / 位置） |
+|---|---|---|
+| 共享目标（目标 + 验收 + 约束 + 版本号） | Implemented + Unit Tested（假宿主） | `runtime.createTeam` / `setGoal`；用例 `create`、`budget/cancel/goal` |
+| 一个成员 = 一个独立根 Session + `metadata.harmes` | Implemented + Unit Tested（假宿主） | `install.createTeam`；`create` 断言 3 个不同 sessionID、无 `parentID`、metadata 正确 |
+| 共享目标简报投递（`synthetic`、`steer`） | Implemented + Unit Tested（假宿主） | `runtime.bootstrap` / `formatTeamBrief`；`create` 断言简报内容与唤醒 |
+| 建会话传 `Location.Ref`（`{directory, workspaceID?}`） | Implemented + Unit Tested（假宿主） | `toLocationRef()`；用例 `host adapter...` 断言 `createInputs[0].location` 深等于 `{directory}` |
+| 统一预算（消息数 + 预算单位）与熔断 | Implemented + Unit Tested（假宿主） | `runtime.ensureBudget/exhaust`；`budget/cancel/goal` 断言第 3 条被拒且不计费、成员被 interrupt |
+| 真实 token 用量读取 | Implemented + Unit Tested（假宿主按真实 `TokenUsage.Info` 形状） | `install.sumTokens` = `input+output+reasoning+cache.read+cache.write`；`host adapter...` 断言 `tokensObserved===205`；真实宿主字段未验证 |
+| `ctx.options` 默认预算 | Implemented + Unit Tested（假宿主） | `resolveOptions(ctx.options, options)`；`host adapter...` 断言 budget 1234/7 |
+| 统一取消（级联 interrupt、幂等、取消后拒变更） | Implemented + Unit Tested（假宿主） | `runtime.cancel`；`budget/cancel/goal` |
+| 暂停/恢复（`paused` 状态机 + 通知 + 拒绝变更） | Implemented + Unit Tested（假宿主） | `runtime.pause/resume` + RPC `pause/resume`；用例 `pause/resume and audit...` |
+| 目标中途变更（version+1 + 全员通知） | Implemented + Unit Tested（假宿主） | `runtime.setGoal`；`budget/cancel/goal`；paused 下可改良 |
+| 用户级 RPC 审计字段（`actor`） | Implemented + Unit Tested（假宿主） | `cancel/setGoal/tell` 事件 `data.actor`；用例 `pause/resume and audit...` |
+| 自主建任务 / 依赖门禁 / 认领 / 释放 / 完成 | Implemented + Unit Tested（假宿主） | `runtime.addTask/claim/release/complete`；用例 `loop`、`handoff` |
+| 任务交接（连同说明，走权限闸门） | Implemented + Unit Tested（假宿主） | `runtime.handoff` + `permission.assert("harmes_team_handoff")`；用例 `handoff` |
+| 非作者验证 + 证据必填 | Implemented + Unit Tested（假宿主） | `runtime.verify`；用例 `loop`（`self_verify_forbidden`、无证据拒） |
+| 对等通信（点对点 / 广播 / 提议 / 质疑 / 求助 / 供助） | Implemented + Unit Tested（假宿主） | `runtime.send` + 6 个工具；用例 `loop` |
+| 通信成本控制：游标观察 / queue 投递 / 投递重试 | Implemented + Unit Tested（假宿主） | `observe({afterSeq})`、`queue:true`、`sendLocked` 重试一次；用例 `communication cost and reliability` |
+| 成员状态跟随真实会话事件（busy/idle/offline） | Implemented + Unit Tested（假宿主） | `runtime.noteSessionEvent` + `ctx.event.subscribe`；用例 `host events...`（started→working、succeeded→available、deleted→offline；持有任务时不误变 available） |
+| 工程决策记录 | 已决定（ADR-0001..0005） | `docs/decisions/`（0005 = 首任务验收契约） |
+| 通信不自动改状态（除显式 handoff） | Implemented | `propose/offer_help/request_help/challenge/broadcast` 只写消息 |
+| 团队唯一收益（全部验证 → `reward=1`；取消/超预算 → 0） | Implemented + Unit Tested（假宿主） | `runtime.maybeComplete/exhaust/cancel`；用例 `loop` |
+| 状态持久化（KV：`teams/index` + `team/<id>`） | Implemented + Unit Tested（假宿主） | `install.createKvStore`；用例 `persistence`（新宿主恢复并继续跑完） |
+| 并发一致性（同队互斥、先读后写） | Implemented + Unit Tested（假宿主，**单进程**） | `runtime.KeyedMutex` + `tx`；用例 `concurrency` |
+| 事件流（单调 seq、写状态 + SSE `rpc.harmes.team.event`） | Implemented + Unit Tested（假宿主） | `runtime.tx` + `install` 事件 sink；用例 `loop` |
+| `team_*` 工具 14 个（namespace `team`） | Implemented + Unit Tested（假宿主） | `core/tools.ts`、`install.ts`；用例 `create` 断言有效名集合 |
+| RPC 9 方法（`create/get/list/observe/cancel/setGoal/tell/pause/resume`） | Implemented + Unit Tested（假宿主） | `core/rpc.ts`、`install.ts`；各用例均经 `callRpc` |
+| 入参校验（Standard Schema v1）与领域错误码 | Implemented + Unit Tested（假宿主） | `core/schema.ts`、`tools.ts`、`runtime.TeamError`；用例 `validation`、`handoff` |
+| 上游类型检查 / 真实 OpenCode 内运行 | **未执行** | 无 Bun/tsc、无副本；见 §六 |
+| 插件测试 | **11/11 通过**（假宿主，约 0.35s） | `cd plugin && node --test test/*.test.ts` |
+
+## 四、首任务工具链（`tools/first-task/`，离线准备）
+
+| 能力 | 状态 | 证据 / 位置 |
+|---|---|---|
+| 冻结契约（目标 / 6 条验收 / 约束 / 3 成员 / 预算） | 完成（ADR-0005） | `contract.ts`、`docs/decisions/ADR-0005-first-task-acceptance-contract.md` |
+| 建队载荷通过 RPC schema | 完成（测试） | `create-c.example.json`；用例 `contract: the create payload...` |
+| 独立验收器 6 项（storage / chinese_search / cli_roundtrip / automated_tests / no_hardcoded_data / readme） | Implemented + Unit Tested（本地进程） | `accept.ts`；对 `fixture/` 6/6 ACCEPTED（约 3.5s）；每次随机 12 位 hex nonce；CLI 在临时 HOME 下运行 |
+| 验收器负向控制 | 完成（测试） | 空目录 → 6 项全 FAIL；「自测过 + README 齐全但 CLI 硬编码」→ 仅 automated_tests/readme PASS，整体 REJECTED（`first-task.test.ts`） |
+| 证据记录器（state/events/messages/acceptance/evidence/SUMMARY） | Implemented + Unit Tested | `record.ts`；`evidence.json` 的 `schema=harmes.first-task.evidence.v1`；支持 CLI 参数 `--state --acceptance --deliverable --out --mode --driver --models --run-id --note` |
+| 假宿主全链路演练 | 完成（**dryrun，决策者是脚本**） | `node tools/first-task/dryrun.ts`：3 成员 → 3 任务（非作者验证）→ `completed/reward=1` → 4 消息/19 事件 → `tokensObserved=3930` → 验收 6/6 → 证据包在 `out/first-task/dryrun/` |
+| 工具链测试 | **5/5 通过**（约 6.7s） | `node --test tools/first-task/*.test.ts` |
+| 真实首跑 RUNBOOK | 写完（标注未执行项） | `tools/first-task/RUNBOOK.md`（含 `POST /api/rpc/harmes.team/create`、accept、record、A/B 边界） |
+| 真实模型首跑（A/B/C） | **Blocked** | 需费用闸门 + 真实 OpenCode 可运行（仓库闸门）；A/B 的 transcript 导出脚本未实现、未验证 |
+
+## 五、任务书 P0 清单对照
+
+| P0 项 | 状态 | 说明 |
+|---|---|---|
+| 检查已完成工作，避免重复开发 | 完成 | 本表 + `docs/CURRENT-STATUS.md` |
+| 核对最新 OpenCode 上游版本 | 完成 | 仍为 v2.7.0 @ `0bca64a` |
+| 确认正式源码基线 | **Blocked** | 等仓库/副本授权 |
+| 完成接入点验证 | 完成 | `docs/M2-access-points.md` + `docs/M2-promise-api-verified.md`（Promise API 入参再核） |
+| 确定最小侵入式集成方案 | 完成（设计 + 代码） | 插件形态，不改核心；`plugin/src/install.ts`、`entry.ts` |
+| 创建多个独立真实 Session | Implemented（假宿主）/ **真实宿主未验证** | 用例 `create`；真实 `session.create` 入参已对源码修正，待试 |
+| 实现跨成员直接通信 | Implemented（假宿主）/ **真实宿主未验证** | `sessions.synthetic` 投递；真实步边界进入上下文待试 |
+| 实现共享目标 | Implemented + Unit Tested | 简报 + `team_goal` + `setGoal` |
+| 实现自主创建与认领任务 | Implemented + Unit Tested | 用例 `loop`、`concurrency` |
+| 实现真实工具执行 | **Blocked** | 依赖真实模型 + 真实 OpenCode 运行时 |
+| 实现统一取消与最低限度预算保护 | Implemented + Unit Tested（假宿主） | 用例 `budget/cancel/goal`；`pause/resume` 另见 §三 |
+| 完成第一个真实模型自主协作任务 | **Blocked** | 需付费模型调用授权 + 可运行的 OpenCode 宿主；离线部分（验收/记录/RUNBOOK）已就绪 |
+| 保存完整验收证据 | 离线部分完成（dryrun 证据包）；真实证据**无** | `out/first-task/dryrun/`（6 文件）；真实证据待首跑 |
+
+## 六、Python v0.2 原型（全部为 `Simulated`，保留为机制参考）
+
+| 能力 | 状态 | 位置 |
+|---|---|---|
+| 共享世界状态（假设/事实/证据/策略/协调者/临时小组/文件租约/小地图） | Simulated | `harmes/world.py` |
+| 11 种通信语义 + 预算计费 | Simulated（本局内真实触发，但 Agent 为规则策略） | `harmes/bus.py`、`harmes/runtime.py` |
+| 质疑 → 返工、主动补位、礼让、文件租约协商、停摆恢复、扩编/收缩 | Simulated | `harmes/policy.py`、`harmes/runtime.py` |
+| 独立验收器（真实子进程跑测试/CLI/FTS5） | Simulated 场景中的**真实验收** | `harmes/acceptance.py`、`harmes/acceptance_plugins.py` |
+| 复盘、跨任务记忆、动态协调裁决 | Simulated | `harmes/retrospective.py`、`harmes/memory.py` |
+| 多场景 benchmark（2 场景 × 4 模式 × 3 种子） | Simulated | `run_benchmark.py`、`out/benchmark.md` |
+| 模拟模型档位计费（`sim-fast`/`sim-strong`） | Simulated（**不是真实 token 成本**） | `harmes/scenario_*.py` |
+
+## 七、尚未开始（相对任务书）
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| M3 | 完整团队生命周期（PAUSED/RESUMING/VERIFYING 等状态机）、成员生命周期 | 部分：`paused ↔ running` 已实现（pause/resume RPC + 事件 + 测试）；成员 `busy/idle/offline` 由会话事件驱动；RESUMING/VERIFYING 等仍 Planned |
+| M4 | 线程/回复/提及/延迟投递/消息合并去重过期 | Planned（v0.3 仅 11 种 performative + steer/queue + 游标） |
+| M5 | 共享世界状态（事实/假设/争议/版本/幂等） | Planned（v0.2 仅模拟） |
+| M6–M7 | 动态任务图、动态支援/交接（v0.3 仅显式 handoff）、动态协调者 | Planned（v0.2 模拟） |
+| M8 | 文件租约落到真实写入路径、worktree 隔离、合并冲突 | Planned（v0.2 模拟租约） |
+| M9 | 并发预算预留-结算、动态编队 | Planned（v0.2 模拟扩编/收缩） |
+| M10 | 多模型混合编队（真实 Provider/模型系统） | Planned（会话创建已预留 `model` 透传） |
+| M11 | 四层记忆、压缩后恢复、长期记忆失效条件 | Planned（v0.2 仅模拟策略记忆） |
+| M12 | 故障注入、重试、崩溃恢复、停摆检测（真实异步版） | Planned |
+| M13 | 独立验收器接入 OpenCode 侧、`PARTIAL_SUCCESS` 等结果分级 | 部分：独立验收器（6 项 + nonce + 负向控制）离线完成；接入 OpenCode/首跑 **Blocked** |
+| M14 | CLI / TUI / 团队面板 / 事件回放 | Planned |
+| M15 | 真实模型 benchmark（A/B/C 及消融） | **Blocked**（付费授权 + 真实宿主） |
+| M16 | 自动复盘 + 改进行为验证 | Planned |
+| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 11 用例 + 工具链 5 用例 + v0.2 26 测试；故障注入/真实集成测试 Planned |
+| M18 | GitHub Actions 适配与 PR 拆分 | **Blocked**（仓库授权） |
+
+## 八、可复核命令
+
+```bash
+cd E:/hermes/plugin && node --test test/*.test.ts            # tests 11, pass 11
+cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 5, pass 5
+cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · ACCEPTED(6/6) · negative rejected
+cd E:/hermes && python -m unittest discover -s tests         # Ran 26 tests, OK
+cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
+cd E:/hermes && node tools/first-task/accept.ts <dir> --out acceptance.json   # 对任意交付目录单独验收
+```

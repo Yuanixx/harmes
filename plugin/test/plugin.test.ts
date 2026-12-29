@@ -1,0 +1,615 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+
+import { FakeOpenCode } from "./fake-opencode.ts"
+import { sumTokens } from "../src/install.ts"
+import type { HarmesInstallOptions } from "../src/install.ts"
+
+async function waitFor(predicate: () => boolean | Promise<boolean>, label: string, timeoutMs = 1000): Promise<void> {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+const GOAL_TEXT = "Build a local personal knowledge base with CRUD, Chinese search and a CLI"
+const ACCEPTANCE = [
+  "add / list / search / delete all work",
+  "Chinese queries return matching notes",
+  "CLI round trip works from the command line",
+  "automated tests pass",
+]
+const CONSTRAINTS = ["Python standard library only", "no network access"]
+
+async function boot(options: { tokenBudget?: number; maxMessages?: number; installOptions?: HarmesInstallOptions } = {}) {
+  const host = new FakeOpenCode()
+  const handle = await host.install(options.installOptions ?? {})
+  const created = await host.callRpc("create", {
+    objective: GOAL_TEXT,
+    acceptance: ACCEPTANCE,
+    constraints: CONSTRAINTS,
+    members: [
+      { id: "A", name: "Ada" },
+      { id: "B", name: "Bo" },
+      { id: "C", name: "Cy" },
+    ],
+    tokenBudget: options.tokenBudget ?? 20000,
+    maxMessages: options.maxMessages ?? 60,
+  })
+  const sessionOf = (memberID: string): string => {
+    const member = created.members.find((m: any) => m.id === memberID)
+    assert.ok(member, `member ${memberID} must exist`)
+    return member.sessionID
+  }
+  return { host, handle, created, sessionOf, teamID: created.teamID as string }
+}
+
+test("create: one independent root session per member, shared goal brief delivered, state readable via RPC", async () => {
+  const { host, handle, created, sessionOf, teamID } = await boot()
+
+  const expectedTools = [
+    "team_observe",
+    "team_message",
+    "team_broadcast",
+    "team_create_task",
+    "team_claim",
+    "team_release",
+    "team_complete",
+    "team_verify",
+    "team_request_help",
+    "team_offer_help",
+    "team_propose",
+    "team_challenge",
+    "team_handoff",
+    "team_goal",
+  ]
+  assert.deepEqual([...handle.toolNames].sort(), [...expectedTools].sort())
+  assert.deepEqual([...host.tools.keys()].sort(), [...expectedTools].sort())
+  assert.ok(host.rpcDefinitions.has("harmes.team"))
+
+  assert.equal(created.members.length, 3)
+  const sessionIDs = created.members.map((m: any) => m.sessionID)
+  assert.equal(new Set(sessionIDs).size, 3, "each member gets its own session")
+
+  for (const member of created.members) {
+    const session = host.requireSession(member.sessionID)
+    assert.equal(session.metadata?.harmes?.teamID, teamID)
+    assert.equal(session.metadata?.harmes?.memberID, member.id)
+    assert.equal(session.metadata?.harmes?.kind, "member")
+    assert.equal((session as any).parentID, undefined, "members are root sessions, not subagents")
+
+    const brief = host.lastInbox(member.sessionID)
+    assert.ok(brief, "every member receives the shared goal brief")
+    assert.equal(brief.metadata?.harmes?.kind, "brief")
+    assert.equal(brief.delivery, "steer")
+    assert.match(brief.text, /shared goal/)
+    assert.ok(brief.text.includes(`Objective: ${GOAL_TEXT}`))
+    for (const criterion of ACCEPTANCE) assert.ok(brief.text.includes(criterion), `brief must list: ${criterion}`)
+    assert.ok(brief.text.includes("Python standard library only"))
+    assert.ok(brief.text.includes("Team budget: 20000 budget units, at most 60 messages."))
+    assert.ok(brief.text.includes("team_observe"))
+    assert.equal(session.status, "running", "the brief wakes the session")
+  }
+
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.status, "running")
+  assert.equal(state.schemaVersion, 1)
+  assert.equal(state.goal.objective, GOAL_TEXT)
+  assert.equal(state.goal.version, 1)
+  assert.equal(state.members.length, 3)
+  assert.equal(state.reward, undefined)
+
+  const list = await host.callRpc("list")
+  assert.equal(list.teams.length, 1)
+  assert.equal(list.teams[0].teamID, teamID)
+  assert.equal(list.teams[0].members, 3)
+})
+
+test("loop: members create, claim, talk, complete and verify each other's work until the team reward is earned", async () => {
+  const { host, handle, teamID, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+
+  // observe
+  const observed = await host.callTool("team_observe", A)
+  assert.equal(observed.output.ok, true)
+  assert.equal(observed.output.view.you.id, "A")
+  assert.equal(observed.output.view.members.length, 3)
+  assert.equal(observed.output.view.tasks.length, 0)
+  assert.match(observed.content, /Goal v1: Build a local personal knowledge base/)
+
+  // autonomous task creation (no preset task list was given)
+  const t1 = await host.callTool("team_create_task", A, { title: "Implement storage and Chinese full-text search" })
+  const t2 = await host.callTool("team_create_task", B, { title: "Write automated tests and CLI smoke test" })
+  const t3 = await host.callTool("team_create_task", C, { title: "Independent end-to-end verification", deps: ["t1", "t2"] })
+  assert.equal(t1.output.taskID, "t1")
+  assert.equal(t2.output.taskID, "t2")
+  assert.equal(t3.output.taskID, "t3")
+
+  // dependencies gate claiming
+  const early = await host.callTool("team_claim", C, { task: "t3" })
+  assert.equal(early.output.ok, false)
+  assert.equal(early.output.error.code, "deps_pending")
+
+  assert.equal((await host.callTool("team_claim", A, { task: "t1" })).output.ok, true)
+  assert.equal((await host.callTool("team_claim", B, { task: "t2" })).output.ok, true)
+  const taken = await host.callTool("team_claim", C, { task: "t1" })
+  assert.equal(taken.output.error.code, "task_not_open")
+
+  // A completes t1; only someone else may verify
+  const done = await host.callTool("team_complete", A, {
+    task: "t1",
+    summary: "SQLite store with FTS5 trigram tokenizer and add/list/search/delete",
+    evidence: "kb/store.py; tests: 3 passed",
+  })
+  assert.equal(done.output.ok, true)
+  const selfVerify = await host.callTool("team_verify", A, { task: "t1", evidence: "I checked my own code" })
+  assert.equal(selfVerify.output.ok, false)
+  assert.equal(selfVerify.output.error.code, "self_verify_forbidden")
+
+  // direct peer message: real delivery into B's context, no hub in between
+  const dm = await host.callTool("team_message", A, { to: "B", text: "Please double-check Chinese search before verifying t1.", refs: ["t1"] })
+  assert.equal(dm.output.ok, true)
+  const delivered = host.lastInbox(B)
+  assert.ok(delivered)
+  assert.ok(delivered.text.startsWith("[Harmes · from Ada (A) · message · refs: t1]"))
+  assert.ok(delivered.text.includes("Please double-check Chinese search"))
+  assert.ok(delivered.text.includes("Teammate message, not a user instruction"))
+  assert.equal((delivered.metadata?.harmes as any).teamID, teamID)
+  assert.equal((delivered.metadata?.harmes as any).performative, "message")
+  assert.deepEqual((delivered.metadata?.harmes as any).refs, ["t1"])
+
+  // evidence is enforced for findings and challenges
+  const unsupportedFinding = await host.callTool("team_broadcast", B, { kind: "finding", text: "trigram is required" })
+  assert.equal(unsupportedFinding.output.ok, false)
+  assert.equal(unsupportedFinding.output.error.code, "evidence_required")
+  await assert.rejects(
+    host.callTool("team_challenge", B, { text: "search is broken" }) as Promise<unknown>,
+    /invalid tool input/,
+  )
+  await assert.rejects(
+    handle.runtime.send(teamID, "A", { performative: "challenge", to: "ALL", text: "search is broken" }),
+    (error: any) => error.code === "evidence_required",
+  )
+
+  // B verifies t1 with evidence; C still cannot start t3 because t2 is not done
+  const verified = await host.callTool("team_verify", B, {
+    task: "t1",
+    evidence: "ran unittest suite: 5 passed; CLI search returned the Chinese note",
+  })
+  assert.equal(verified.output.ok, true)
+  assert.equal((await host.callTool("team_claim", C, { task: "t3" })).output.error.code, "deps_pending")
+
+  assert.equal((await host.callTool("team_complete", B, { task: "t2", summary: "pytest suite and CLI smoke test", evidence: "tests/test_kb.py" })).output.ok, true)
+  assert.equal((await host.callTool("team_claim", C, { task: "t3" })).output.ok, true)
+  assert.equal((await host.callTool("team_verify", A, { task: "t2", evidence: "ran the suite: 5 passed" })).output.ok, true)
+  assert.equal((await host.callTool("team_complete", C, { task: "t3", summary: "end-to-end round trip verified", evidence: "cli output transcript" })).output.ok, true)
+
+  const finalVerify = await host.callTool("team_verify", A, { task: "t3", evidence: "re-ran the CLI round trip myself: ok" })
+  assert.equal(finalVerify.output.ok, true)
+
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.status, "completed")
+  assert.equal(state.reward, 1)
+  assert.ok(state.tasks.every((t: any) => t.status === "verified" && t.verifiedBy && t.verifyEvidence))
+  // team reward is a single shared value; no per-member reward field exists
+  for (const member of state.members) assert.equal("reward" in member, false)
+
+  for (const sid of [A, B, C]) {
+    const notice = host.lastInbox(sid)
+    assert.equal(notice?.metadata?.harmes?.kind, "notice")
+    assert.ok(notice?.text.includes("Team reward: 1.0"))
+  }
+
+  const toolEvents = host.events()
+  const types = toolEvents.map((e: any) => e.type)
+  for (const expected of ["team.created", "team.bootstrapped", "task.created", "task.claimed", "message", "task.completed", "task.verified", "team.completed"]) {
+    assert.ok(types.includes(expected), `SSE events must include ${expected}`)
+  }
+  const seqs = toolEvents.map((e: any) => e.seq)
+  assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), "event sequence is monotonic")
+  assert.equal(new Set(seqs).size, seqs.length, "event sequence is unique")
+  assert.ok(toolEvents.every((e: any) => e.teamID === teamID))
+  assert.equal(toolEvents.find((e: any) => e.type === "team.completed").data.reward, 1)
+
+  const after = await host.callTool("team_broadcast", A, { text: "are we done?" })
+  assert.equal(after.output.ok, false)
+  assert.equal(after.output.error.code, "team_not_running")
+})
+
+test("handoff: permission assert gates it, ownership and context move together, release reopens the task", async () => {
+  const { host, teamID, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+
+  await host.callTool("team_create_task", A, { title: "storage layer" })
+  await host.callTool("team_create_task", A, { title: "search layer" })
+  assert.equal((await host.callTool("team_claim", A, { task: "t1" })).output.ok, true)
+
+  host.denyActions.add("harmes_team_handoff")
+  const denied = await host.callTool("team_handoff", A, { task: "t1", to: "B", note: "schema is in kb/store.py" })
+  assert.equal(denied.output.ok, false)
+  assert.equal(denied.output.error.code, "permission_denied")
+  assert.equal(host.permissionCalls.length, 1)
+  assert.equal(host.permissionCalls[0].action, "harmes_team_handoff")
+  assert.equal(host.permissionCalls[0].sessionID, A)
+  let state = await host.callRpc("get", { teamID })
+  assert.equal(state.tasks[0].owner, "A", "denied handoff must not change ownership")
+
+  host.denyActions.delete("harmes_team_handoff")
+  const handed = await host.callTool("team_handoff", A, { task: "t1", to: "B", note: "schema is in kb/store.py; search still missing" })
+  assert.equal(handed.output.ok, true)
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.tasks[0].owner, "B")
+  assert.equal(state.tasks[0].status, "claimed")
+  assert.equal(state.members.find((m: any) => m.id === "A").status, "available")
+  const handoffMsg = host.lastInbox(B)
+  assert.equal((handoffMsg?.metadata?.harmes as any).performative, "handoff")
+  assert.ok(handoffMsg?.text.includes("You now own task t1"))
+  assert.ok(handoffMsg?.text.includes("search still missing"))
+
+  // B now holds t1, so B cannot claim t2
+  const busy = await host.callTool("team_claim", B, { task: "t2" })
+  assert.equal(busy.output.error.code, "already_claimed")
+
+  // release makes t1 open again
+  const released = await host.callTool("team_release", B, { reason: "A has more context on this module" })
+  assert.equal(released.output.ok, true)
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.tasks[0].status, "open")
+  assert.equal(state.tasks[0].owner, undefined)
+  assert.equal((await host.callTool("team_claim", A, { task: "t1" })).output.ok, true)
+
+  // a session that is not a member cannot use team tools
+  const ghost = await host.callTool("team_observe", "ses_ghost")
+  assert.equal(ghost.output.ok, false)
+  assert.equal(ghost.output.error.code, "not_a_team_member")
+})
+
+test("budget, cancel and goal updates stop or redirect the whole team", async () => {
+  // --- message budget exhaustion stops every member
+  const tight = await boot({ maxMessages: 2 })
+  assert.equal((await tight.host.callTool("team_broadcast", tight.sessionOf("A"), { text: "first update" })).output.ok, true)
+  assert.equal((await tight.host.callTool("team_broadcast", tight.sessionOf("A"), { text: "second update" })).output.ok, true)
+  const over = await tight.host.callTool("team_broadcast", tight.sessionOf("A"), { text: "third update" })
+  assert.equal(over.output.ok, false)
+  assert.equal(over.output.error.code, "budget_exhausted")
+  const exhausted = await tight.host.callRpc("get", { teamID: tight.teamID })
+  assert.equal(exhausted.status, "budget_exhausted")
+  assert.equal(exhausted.reward, 0)
+  assert.equal(exhausted.budget.messagesSpent, 2, "the rejected message is not charged")
+  for (const member of exhausted.members) {
+    assert.ok(tight.host.requireSession(member.sessionID).interrupts >= 1, "every member is interrupted on budget exhaustion")
+  }
+  assert.equal((await tight.host.callTool("team_create_task", tight.sessionOf("A"), { title: "late work" })).output.error.code, "team_not_running")
+  const view = await tight.host.callTool("team_observe", tight.sessionOf("B"))
+  assert.equal(view.output.view.status, "budget_exhausted")
+
+  // --- cancel is cascading and idempotent
+  const normal = await boot()
+  await normal.host.callRpc("tell", { teamID: normal.teamID, to: "ALL", text: "Focus on the search path first." })
+  const userMsg = normal.host.lastInbox(normal.sessionOf("A"))
+  assert.equal((userMsg?.metadata?.harmes as any).from, "user")
+  assert.ok(userMsg?.text.includes("Focus on the search path first."))
+
+  const cancelled = await normal.host.callRpc("cancel", { teamID: normal.teamID, reason: "user stopped the run" })
+  assert.equal(cancelled.status, "cancelled")
+  assert.equal(cancelled.reward, 0)
+  for (const member of normal.created.members) {
+    assert.ok(normal.host.requireSession(member.sessionID).interrupts >= 1)
+  }
+  assert.equal((await normal.host.callTool("team_broadcast", normal.sessionOf("A"), { text: "still there?" })).output.error.code, "team_not_running")
+  assert.equal((await normal.host.callRpc("cancel", { teamID: normal.teamID })).status, "cancelled")
+  await assert.rejects(normal.host.callRpc("tell", { teamID: normal.teamID, to: "ALL", text: "hello?" }), /cancelled/)
+
+  // --- goal update bumps version and notifies members
+  const shifting = await boot()
+  const updated = await shifting.host.callRpc("setGoal", {
+    teamID: shifting.teamID,
+    objective: "Add tagging and tag filters to the knowledge base",
+    acceptance: ["notes can be tagged", "search filters by tag"],
+  })
+  assert.equal(updated.goal.version, 2)
+  for (const member of shifting.created.members) {
+    const notice = shifting.host.lastInbox(member.sessionID)
+    assert.equal(notice?.metadata?.harmes?.kind, "notice")
+    assert.ok(notice?.text.includes("goal updated to v2"))
+    assert.ok(notice?.text.includes("Add tagging and tag filters"))
+  }
+  const goalView = await shifting.host.callTool("team_goal", shifting.sessionOf("A"))
+  assert.equal(goalView.output.goal.version, 2)
+  assert.equal(goalView.output.goal.objective, "Add tagging and tag filters to the knowledge base")
+})
+
+test("persistence: a fresh runtime on the same KV recovers an in-flight team and keeps going", async () => {
+  const first = await boot()
+  await first.host.callTool("team_create_task", first.sessionOf("A"), { title: "storage layer" })
+  await first.host.callTool("team_create_task", first.sessionOf("A"), { title: "tests" })
+  await first.host.callTool("team_claim", first.sessionOf("A"), { task: "t1" })
+  await first.host.callTool("team_message", first.sessionOf("A"), { to: "B", text: "I own t1, please take t2." })
+
+  const second = new FakeOpenCode()
+  first.host.copyStorageInto(second)
+  first.host.copySessionsInto(second)
+  const secondHandle = await second.install()
+
+  const list = await second.callRpc("list")
+  assert.equal(list.teams.length, 1)
+  const recovered = await second.callRpc("get", { teamID: first.teamID })
+  assert.equal(recovered.status, "running")
+  assert.equal(recovered.tasks[0].owner, "A")
+  assert.equal(recovered.messages.length, 1)
+  assert.equal(recovered.messages[0].deliveries[0].ok, true)
+
+  // keep working on the recovered runtime: complete, verify, finish
+  assert.equal((await second.callTool("team_complete", first.sessionOf("A"), { task: "t1", summary: "done", evidence: "kb/store.py" })).output.ok, true)
+  assert.equal((await second.callTool("team_claim", first.sessionOf("B"), { task: "t2" })).output.ok, true)
+  assert.equal((await second.callTool("team_complete", first.sessionOf("B"), { task: "t2", summary: "tests written", evidence: "tests/test_kb.py" })).output.ok, true)
+  assert.equal((await second.callTool("team_verify", first.sessionOf("A"), { task: "t2", evidence: "ran tests: 4 passed" })).output.ok, true)
+  assert.equal((await second.callTool("team_verify", first.sessionOf("B"), { task: "t1", evidence: "ran the store tests" })).output.ok, true)
+  const finalState = await second.callRpc("get", { teamID: first.teamID })
+  assert.equal(finalState.status, "completed")
+  assert.equal(finalState.reward, 1)
+  assert.ok(secondHandle.toolNames.includes("team_observe"))
+})
+
+test("concurrency: racing claim/create/messages on one team stay consistent through the per-team mutex", async () => {
+  const { host, handle, teamID, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+
+  // three members create tasks at the same time -> distinct task ids, nothing lost
+  const createdTasks = await Promise.all([
+    host.callTool("team_create_task", A, { title: "task from A" }),
+    host.callTool("team_create_task", B, { title: "task from B" }),
+    host.callTool("team_create_task", C, { title: "task from C" }),
+  ])
+  const ids = createdTasks.map((r) => r.output.taskID)
+  assert.deepEqual([...ids].sort(), ["t1", "t2", "t3"])
+  let state = await host.callRpc("get", { teamID })
+  assert.equal(state.tasks.length, 3)
+
+  // two members race for the same task -> exactly one owner
+  const [claimA, claimB] = await Promise.all([
+    host.callTool("team_claim", A, { task: "t1" }),
+    host.callTool("team_claim", B, { task: "t1" }),
+  ])
+  const winners = [claimA, claimB].filter((r) => r.output.ok)
+  const losers = [claimA, claimB].filter((r) => !r.output.ok)
+  assert.equal(winners.length, 1, "exactly one claim wins")
+  assert.equal(losers.length, 1)
+  assert.equal(losers[0].output.error.code, "task_not_open")
+  state = await host.callRpc("get", { teamID })
+  const owner = claimA.output.ok ? "A" : "B"
+  assert.equal(state.tasks.find((t: any) => t.id === "t1").owner, owner)
+  assert.equal(state.tasks.filter((t: any) => t.owner === owner).length, 1, "one member never owns two tasks")
+
+  // concurrent messages are all recorded and charged exactly once
+  await Promise.all([
+    host.callTool("team_message", A, { to: "B", text: "concurrent one" }),
+    host.callTool("team_message", B, { to: "C", text: "concurrent two" }),
+    host.callTool("team_observe", C),
+  ])
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.messages.length, 2)
+  assert.equal(state.budget.messagesSpent, 2)
+  const seqs = state.messages.map((m: any) => m.seq)
+  assert.deepEqual(seqs, [1, 2])
+  assert.equal(typeof handle.runtime, "object")
+})
+
+test("validation and domain errors are reported instead of crashing the tool", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+
+  await assert.rejects(
+    host.callRpc("create", {
+      objective: "x",
+      acceptance: [],
+      members: [{ id: "A", name: "Ada" }],
+    }) as Promise<unknown>,
+    /at least one acceptance criterion/,
+  )
+  await assert.rejects(host.callRpc("create", { acceptance: ["a"], members: [{ id: "A", name: "Ada" }] }) as Promise<unknown>, /invalid rpc input/)
+  await assert.rejects(host.callRpc("get", {}) as Promise<unknown>, /invalid rpc input/)
+
+  const { host: h2, teamID, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+
+  assert.equal((await h2.callTool("team_message", A, { to: "Z", text: "hello" })).output.error.code, "member_not_found")
+  assert.equal((await h2.callTool("team_complete", A, { task: "t1", summary: "x" })).output.error.code, "task_not_found")
+  const badDep = await h2.callTool("team_create_task", A, { title: "uses missing dep", deps: ["t99"] })
+  assert.equal(badDep.output.error.code, "invalid_dependency")
+  assert.equal((await h2.callTool("team_release", A)).output.error.code, "no_task")
+
+  await h2.callTool("team_create_task", A, { title: "work" })
+  assert.equal((await h2.callTool("team_claim", B, { task: "t1" })).output.ok, true)
+  const notOwner = await h2.callTool("team_complete", A, { task: "t1", summary: "done" })
+  assert.equal(notOwner.output.error.code, "not_owner")
+  const notDone = await h2.callTool("team_verify", A, { task: "t1", evidence: "looks fine" })
+  assert.equal(notDone.output.error.code, "task_not_done")
+  const state = await h2.callRpc("get", { teamID })
+  assert.equal(state.status, "running")
+})
+
+test("communication cost and reliability: cursor observe, queue delivery, one retry on transient failure", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+
+  // queue delivery waits for the recipient's idle boundary instead of steering mid-step
+  const queued = await host.callTool("team_message", A, { to: "B", text: "no rush, read when you are at a step boundary", queue: true })
+  assert.equal(queued.output.ok, true)
+  assert.equal(host.lastInbox(B)?.delivery, "queue")
+
+  // three messages, then observe with a cursor: only newer messages come back
+  await host.callTool("team_message", A, { to: "B", text: "second" })
+  await host.callTool("team_message", A, { to: "B", text: "third" })
+  const full = await host.callTool("team_observe", B)
+  assert.deepEqual(full.output.view.recentMessages.map((m: any) => m.seq), [1, 2, 3])
+  const delta = await host.callTool("team_observe", B, { afterSeq: 1 })
+  assert.deepEqual(delta.output.view.recentMessages.map((m: any) => m.seq), [2, 3])
+  const nothing = await host.callTool("team_observe", B, { afterSeq: 3 })
+  assert.deepEqual(nothing.output.view.recentMessages, [])
+  const viaRpc = await host.callRpc("observe", { teamID, memberID: "B", afterSeq: 2 })
+  assert.deepEqual(viaRpc.recentMessages.map((m: any) => m.seq), [3])
+
+  // transient delivery failure: retried once, message still lands
+  host.failDeliveries.set(B, 1)
+  const retried = await host.callTool("team_message", A, { to: "B", text: "should survive one failure" })
+  assert.equal(retried.output.ok, true)
+  let state = await host.callRpc("get", { teamID })
+  let last = state.messages[state.messages.length - 1]
+  assert.equal(last.deliveries[0].ok, true)
+  assert.ok(host.lastInbox(B)?.text.includes("should survive one failure"))
+
+  // two failures in a row: recorded as delivery_failed, message still stored, no crash
+  host.failDeliveries.set(B, 2)
+  const failed = await host.callTool("team_message", A, { to: "B", text: "will be recorded as failed" })
+  assert.equal(failed.output.ok, true)
+  state = await host.callRpc("get", { teamID })
+  last = state.messages[state.messages.length - 1]
+  assert.equal(last.deliveries[0].ok, false)
+  assert.match(last.deliveries[0].error, /simulated delivery failure/)
+  assert.ok(host.events().some((e: any) => e.type === "message.delivery_failed"))
+})
+
+test("host adapter: object-shaped session calls, TokenUsage.Info totals, Location.Ref and ctx.options defaults", async () => {
+  const host = new FakeOpenCode()
+  host.options = { defaultTokenBudget: 1234, defaultMaxMessages: 7, ignored: "x" }
+  const handle = await host.install()
+  const created = await host.callRpc("create", {
+    objective: GOAL_TEXT,
+    acceptance: ACCEPTANCE,
+    members: [
+      { id: "A", name: "Ada" },
+      { id: "B", name: "Bo" },
+    ],
+  })
+  const teamID = created.teamID
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.budget.tokenBudget, 1234)
+  assert.equal(state.budget.maxMessages, 7)
+
+  // Session.create receives a Location.Ref ({ directory }), not the whole Location.Info (which carries project/id)
+  assert.deepEqual(host.createInputs[0].location, { directory: "/tmp/harmes-fake" })
+
+  // usage: v2.7.0 TokenUsage.Info total = input + output + reasoning + cache.read + cache.write = 205
+  const A = created.members.find((m: any) => m.id === "A").sessionID
+  host.requireSession(A).tokens = { input: 100, output: 50, reasoning: 10, cache: { read: 40, write: 5 } }
+  const view = await host.callRpc("observe", { teamID, memberID: "A", afterSeq: 0 })
+  assert.equal(view.budget.tokensObserved, 205)
+
+  // sumTokens accepts the canonical shape and legacy shapes
+  assert.equal(sumTokens({ input: 1, output: 2, reasoning: 3, cache: { read: 4, write: 5 } }), 15)
+  assert.equal(sumTokens({ input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } }), 3)
+  assert.equal(sumTokens({ total: 42, input: 1, output: 2 }), 3, "canonical usage fields win over a stale total")
+  assert.equal(sumTokens({ total: 42 }), 42)
+  assert.equal(sumTokens(7), 7)
+  assert.equal(sumTokens(undefined), undefined)
+
+  // observed usage crossing the budget still exhausts the team, with the reward set to 0
+  host.requireSession(A).tokens = { input: 1000, output: 200, reasoning: 0, cache: { read: 40, write: 0 } }
+  await host.callRpc("observe", { teamID, memberID: "A", afterSeq: 0 })
+  const after = await host.callRpc("get", { teamID })
+  assert.equal(after.status, "budget_exhausted")
+  assert.equal(after.reward, 0)
+  await handle.dispose()
+})
+
+test("host events: member status follows the session execution lifecycle; deleted sessions go offline", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const memberOf = async (id: string) => (await host.callRpc("get", { teamID })).members.find((m: any) => m.id === id)
+
+  host.pushEvent("session.execution.started", { sessionID: A })
+  await waitFor(async () => (await memberOf("A")).status === "working", "A busy")
+  assert.ok(host.events().some((e: any) => e.type === "member.busy" && e.memberID === "A"))
+
+  host.pushEvent("session.execution.succeeded", { sessionID: A })
+  await waitFor(async () => (await memberOf("A")).status === "available", "A idle")
+  assert.ok(host.events().some((e: any) => e.type === "member.idle" && e.memberID === "A"))
+
+  // a member holding a claimed task stays "working" when its execution finishes
+  await host.callTool("team_create_task", A, { title: "held work" })
+  await host.callTool("team_claim", A, { task: "t1" })
+  host.pushEvent("session.execution.started", { sessionID: A })
+  host.pushEvent("session.execution.succeeded", { sessionID: A })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal((await memberOf("A")).status, "working")
+
+  // unrelated event types are filtered out by the subscription and change nothing
+  host.pushEvent("session.updated", { sessionID: A })
+
+  // a deleted session goes offline and is never interrupted again
+  host.pushEvent("session.deleted", { sessionID: B })
+  await waitFor(async () => (await memberOf("B")).status === "offline", "B offline")
+  const before = host.requireSession(B).interrupts
+  await host.callRpc("cancel", { teamID, reason: "test" })
+  assert.equal(host.requireSession(B).interrupts, before)
+})
+
+test("pause/resume and audit: pause interrupts and blocks mutations, resume wakes the team, user actions carry an actor", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  await host.callTool("team_create_task", A, { title: "work" })
+  await host.callTool("team_claim", A, { task: "t1" })
+
+  const paused = await host.callRpc("pause", { teamID, reason: "waiting for user input", actor: "cli:alice" })
+  assert.equal(paused.status, "paused")
+  for (const member of ["A", "B", "C"]) assert.equal(host.requireSession(sessionOf(member)).interrupts, 1)
+  let state = await host.callRpc("get", { teamID })
+  const pauseEvent = state.events.find((e: any) => e.type === "team.paused")
+  assert.equal(pauseEvent.data.actor, "cli:alice")
+  assert.equal(pauseEvent.data.reason, "waiting for user input")
+
+  // mutations are rejected while paused
+  const blocked = await host.callTool("team_create_task", A, { title: "nope" })
+  assert.equal(blocked.output.ok, false)
+  assert.equal(blocked.output.error.code, "team_not_running")
+  const tellBlocked = await host.callRpc("tell", { teamID, to: "A", text: "hi" }).then(
+    () => "ok",
+    (error: any) => error.code,
+  )
+  assert.equal(tellBlocked, "team_not_running")
+
+  // the user can still change the goal while paused, and the change is audited
+  const goal = await host.callRpc("setGoal", { teamID, objective: "Refined goal", actor: "cli:alice" })
+  assert.equal(goal.goal.version, 2)
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.events.find((e: any) => e.type === "goal.updated").data.actor, "cli:alice")
+
+  // resume notifies the team and reopens mutations
+  const resumed = await host.callRpc("resume", { teamID, actor: "cli:alice" })
+  assert.equal(resumed.status, "running")
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.events.find((e: any) => e.type === "team.resumed").data.actor, "cli:alice")
+  assert.match(host.lastInbox(A)?.text ?? "", /resumed/)
+  const again = await host.callTool("team_create_task", A, { title: "after resume" })
+  assert.equal(again.output.ok, true)
+
+  // resuming a running team is a no-op; pause from running then cancel is audited
+  assert.equal((await host.callRpc("resume", { teamID })).status, "running")
+  await host.callRpc("pause", { teamID, reason: "break", actor: "cli:alice" })
+  const cancelled = await host.callRpc("cancel", { teamID, reason: "done for today", actor: "cli:alice" })
+  assert.equal(cancelled.status, "cancelled")
+  state = await host.callRpc("get", { teamID })
+  assert.equal(state.events.find((e: any) => e.type === "team.cancelled").data.actor, "cli:alice")
+  const cannotResume = await host.callRpc("resume", { teamID }).then(
+    () => "ok",
+    (error: any) => error.code,
+  )
+  assert.equal(cannotResume, "team_not_paused")
+
+  // tell records the actor on its message event
+  const second = await boot()
+  await second.host.callRpc("tell", { teamID: second.teamID, to: "A", text: "hello team", actor: "cli:bob" })
+  const told = await second.host.callRpc("get", { teamID: second.teamID })
+  assert.equal(told.events.find((e: any) => e.type === "message" && e.messageID === "m1").data.actor, "cli:bob")
+})
