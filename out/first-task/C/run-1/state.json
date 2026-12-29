@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 1,
+  "id": "team_wnlm9vpu",
+  "goal": {
+    "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
+    "acceptance": [
+      "存储与持久化：add 之后新起一个进程 list 仍能看到该文档；重复 add 同一文件按更新处理，不产生重复项。",
+      "中文搜索：search <中文词> 命中包含该词的文档、不命中不包含该词的文档；无命中时输出为空且退出码 0。",
+      "CLI 往返：add → list → search → delete → list 全部通过命令行完成（每一步退出码 0）。",
+      "自动化测试：交付目录自带的测试可运行且全部通过（npm test / node --test / python -m pytest 或 unittest 任一可被验收器识别）。",
+      "无硬编码假数据：验收器每次随机生成文档内容与查询词（nonce），写死答案的实现无法通过。",
+      "README：交付目录根部有 README.md，说明 add / list / search / delete 四个子命令的用法。"
+    ],
+    "constraints": [
+      "交付目录根部提供可执行入口之一：kb.mjs（node kb.mjs 运行）、kb.py（python kb.py 运行）、kb.ts（node kb.ts 运行）或 kb.cmd。",
+      "子命令：add <file>；list；search <query>；delete <file>（delete 使用 add 时的同一路径）。",
+      "list 与 search 每行输出一个文档，行内包含该文档的原始文件名（basename）；search 按子串匹配，中文必须可用。",
+      "数据只存本地文件（交付目录内或用户目录均可），不访问网络；每次调用都是独立进程，不得依赖常驻进程或内存状态。",
+      "不要修改验收标准；不要依赖验收器不存在的环境变量或外部服务。"
+    ],
+    "version": 1
+  },
+  "status": "budget_exhausted",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_d3e561ac4ffeLarJl1RLu843Sj",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798545466709
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_d3e561ab9ffe7qG4rGPk1L9inU",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798545466709
+    },
+    {
+      "id": "C",
+      "name": "Cy",
+      "sessionID": "ses_d3e561ab2ffeV7N1KstaLbUnJI",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798545466709
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "实现 kb.py 核心 CLI（add/list/search/delete）+ 存储 + 中文子串搜索",
+      "status": "open",
+      "createdBy": "C",
+      "deps": [],
+      "createdAt": 1798545490338,
+      "updatedAt": 1798545490338
+    },
+    {
+      "id": "t2",
+      "title": "实现 kb.mjs CLI + 测试 + README（交付主体）",
+      "status": "open",
+      "createdBy": "B",
+      "deps": [],
+      "createdAt": 1798545496475,
+      "updatedAt": 1798545496475
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "seq": 1,
+      "at": 1798545496477,
+      "from": "B",
+      "to": [
+        "A",
+        "C"
+      ],
+      "performative": "broadcast",
+      "text": "Bo: 工作目录为空，我先直接落地完整交付物：根目录 kb.mjs（Node 22，零依赖，JSON 存储到 .kb/store.json）+ test/kb.test.mjs（node --test）+ package.json + README.md。测试通过 KB_DATA_DIR 隔离数据目录，默认无需任何环境变量。请 Ada/Cy 不要并发改 kb.mjs；落地后我会广播，请接手独立验证（黑盒 CLI 往返、中文 nonce、重复 add、无命中空输出退出码 0）并补充 README/边界 review。",
+      "refs": [],
+      "cost": 65,
+      "deliveries": [
+        {
+          "memberID": "A",
+          "ok": true
+        },
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 1,
+      "at": 1798545466709,
+      "type": "team.created",
+      "data": {
+        "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
+        "members": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 2,
+      "at": 1798545466725,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 3
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 3,
+      "at": 1798545466757,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e561ac4ffeLarJl1RLu843Sj"
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 4,
+      "at": 1798545466780,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e561ab9ffe7qG4rGPk1L9inU"
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 5,
+      "at": 1798545466802,
+      "type": "member.busy",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_d3e561ab2ffeV7N1KstaLbUnJI"
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 6,
+      "at": 1798545490338,
+      "type": "task.created",
+      "memberID": "C",
+      "taskID": "t1",
+      "data": {
+        "title": "实现 kb.py 核心 CLI（add/list/search/delete）+ 存储 + 中文子串搜索",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 7,
+      "at": 1798545496475,
+      "type": "task.created",
+      "memberID": "B",
+      "taskID": "t2",
+      "data": {
+        "title": "实现 kb.mjs CLI + 测试 + README（交付主体）",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 8,
+      "at": 1798545496477,
+      "type": "message",
+      "memberID": "B",
+      "messageID": "m1",
+      "data": {
+        "from": "B",
+        "to": [
+          "A",
+          "C"
+        ],
+        "performative": "broadcast",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_wnlm9vpu",
+      "seq": 9,
+      "at": 1798545504684,
+      "type": "budget.exhausted",
+      "data": {
+        "tokenBudget": 200000,
+        "tokensSpent": 65,
+        "tokensObserved": 211202,
+        "maxMessages": 60,
+        "messagesSpent": 1,
+        "reason": "observed token usage reached the team budget"
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 200000,
+    "tokensSpent": 65,
+    "tokensObserved": 211202,
+    "maxMessages": 60,
+    "messagesSpent": 1
+  },
+  "taskSeq": 2,
+  "messageSeq": 1,
+  "eventSeq": 9,
+  "createdAt": 1798545466709,
+  "updatedAt": 1798545504869,
+  "reason": "observed token usage reached the team budget",
+  "reward": 0
+}

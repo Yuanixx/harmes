@@ -1,0 +1,49 @@
+{
+  "schema": "harmes.first-task.acceptance.v1",
+  "ok": false,
+  "dir": "E:\\hermes\\out\\first-task\\C\\workspace",
+  "at": "2026-12-29T11:58:50.020Z",
+  "durationMs": 9,
+  "nonce": "f940f9660bb7",
+  "cli": null,
+  "testCommands": [],
+  "checks": [
+    {
+      "id": "storage",
+      "title": "存储与持久化",
+      "ok": false,
+      "detail": "未找到可执行 CLI 入口（需要交付目录根部有 kb.mjs / kb.py / kb.ts / kb.js / kb.cmd 之一）"
+    },
+    {
+      "id": "chinese_search",
+      "title": "中文全文搜索",
+      "ok": false,
+      "detail": "未找到可执行 CLI 入口（需要交付目录根部有 kb.mjs / kb.py / kb.ts / kb.js / kb.cmd 之一）"
+    },
+    {
+      "id": "cli_roundtrip",
+      "title": "CLI 往返 add/list/search/delete",
+      "ok": false,
+      "detail": "未找到可执行 CLI 入口（需要交付目录根部有 kb.mjs / kb.py / kb.ts / kb.js / kb.cmd 之一）"
+    },
+    {
+      "id": "automated_tests",
+      "title": "自带自动化测试",
+      "ok": false,
+      "detail": "未识别到测试入口：没有 package.json 的 scripts.test，也没有 *.test.* / test_*.py / *_test.py / Cargo.toml / go.mod"
+    },
+    {
+      "id": "no_hardcoded_data",
+      "title": "无硬编码假数据",
+      "ok": false,
+      "detail": "未找到可执行 CLI 入口（需要交付目录根部有 kb.mjs / kb.py / kb.ts / kb.js / kb.cmd 之一）"
+    },
+    {
+      "id": "readme",
+      "title": "README 用法说明",
+      "ok": false,
+      "detail": "交付目录根部没有 README.md"
+    }
+  ],
+  "commands": []
+}

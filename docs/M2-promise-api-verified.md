@@ -25,6 +25,7 @@
 | P14 | `ctx.tool.transform` | `transform(cb: (editor) => void): Promise<Registration>`（回调**同步**）；`editor.add(Info)`；`Info = { name, description?, input, output?, execute, options?: { namespace?, permission?, codemode? } }` | `packages/plugin/src/promise/tool.ts`；`packages/plugin/src/promise/registration.ts`；`packages/schema/src/tool.ts`（`Options.namespace`）；`README` 的 `tools.add({...})` 示例 | 现有 `namespace:"team"` + `codemode:false` + `permission` 的写法有类型依据；`execute` 返回 `{output, content}` 对应 `Tool.Result`（`content` 可为 string） |
 | P15 | 插件配置 | `Config.Plugin = string \| { package: string, options?: Record<string, unknown> }`（config `plugin` 数组）；本地路径经 `localSource` 解析（`./`、`../`、`file://`、绝对路径） | `packages/schema/src/config/plugin.ts`；`packages/plugin/src/source.ts` | RUNBOOK 的「外部加载」写法依据；**未在真实服务上验证** |
 | P16 | RPC 的 HTTP 信封 | `POST /api/rpc/:rpcID/:method`，payload `{ input?: unknown }`，success `{ output?: unknown }`，query `LocationQuery` | `packages/protocol/src/groups/rpc.ts`（`RpcInput` / `RpcOutput`） | RUNBOOK 的 curl 写成 `{ "input": <载荷> }`、响应读 `output`；`LocationQuery` 是否需要本轮未验证 |
+| P17 | 工具 schema 的 JSON Schema 转换（**真实宿主发现**） | 注册工具时上游调 `standardJsonSchema()`：若 `~standard.jsonSchema` 不存在 → 抛 `Schema vendor "<vendor>" does not support JSON Schema conversion`，该工具被 `Skipping invalid tool registration` 跳过；需要 `~standard.jsonSchema.input/output({ target: "draft-2020-12" }) → JsonObject` | `packages/core/src/tool/runtime.ts::standardJsonSchema`；`packages/core/src/tool.ts`（`schemaMakeError` / `register`） | `core/schema.ts` 已补 11 个构造器的 `jsonSchema`（每次 `cloneJson`）；真实加载 14/14 工具注册；`plugin.test.ts` 第 12 例断言 draft-2020-12 结构 |
 
 ## 2. 已修正到代码的 4 处
 
@@ -44,7 +45,9 @@
 
 ## 4. 尚未验证（必须承认）
 
-1. **没有在真实 OpenCode 内编译/运行**：无副本、无 Bun/tsc（仓库闸门未开）。以上是「读源码 + 假宿主按真实形状实现」级别。
-2. `ctx.event.subscribe` 在插件内的实际可用性（如是否受权限、类型过滤实现、断线重连行为）未实跑；插件已做成 `event` 可选、失败不致命。
-3. `Session.Info.tokens` 是否把辅助调用（title/generate/compaction）计入总数：`goal.ts` / `session.ts` 注释显示这类 usage 计入会话总量；`tokensObserved` 直接采用 `Session.Info.tokens` 全量（即真实花费口径），未做扣除。
-4. `Tool.execute` 抛错与 `Tool.Error` 的宿主处理、RPC handler 抛错时宿主的错误 envelope 形态，均未实跑；当前实现遵循源码类型但未验证。
+> 2026-12-29 晚更新：第 1 条已部分过掉——插件已在真实 OpenCode v2.7.0 `serve` 中加载为 `active`，真实 RPC 建队/独立 Session/KV/暂停恢复取消/工具注册均已跑通（`docs/EVIDENCE.md` I 段）。剩余未验证如下。
+
+1. **真实宿主已加载、但只做过无模型冒烟 + 两轮真实模型 run**：`ctx.event.subscribe` 在插件内的实际可用性（权限、类型过滤实现、断线重连行为）只从 run-2 的 `member.busy` 事件侧面看到；`rpc.events.emit` 的 SSE 字节形态与体积上限未单独断言；`permission.assert` 未知 action 的默认策略（run 中未出现 `permission_denied` 证据）。
+2. `Session.Info.tokens` 是否把辅助调用（title/generate/compaction）计入总数：`goal.ts` / `session.ts` 注释显示这类 usage 计入会话总量；`tokensObserved` 直接采用 `Session.Info.tokens` 全量（即真实花费口径），未做扣除。真实 run 中这导致预算被逐轮累计的上下文用量快速击穿（EVIDENCE I4–I5、I10）。
+3. `Tool.execute` 抛错与 `Tool.Error` 的宿主处理、RPC handler 抛错时宿主的错误 envelope 形态，均未实跑；当前实现遵循源码类型但未验证。
+4. `opencode.json` 字段名是 `plugins`（复数）且接受 `"file:///E:/hermes/plugin"`——真实服务上已确认可用；P15 里写的 `plugin` 单数数组名与 `{ package, options }` 形态在本版本真实服务上**未验证**。

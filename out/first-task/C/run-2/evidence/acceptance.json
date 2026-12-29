@@ -1,0 +1,163 @@
+{
+  "schema": "harmes.first-task.acceptance.v1",
+  "ok": true,
+  "dir": "E:\\hermes\\out\\first-task\\C\\workspace",
+  "at": "2026-12-29T12:03:00.885Z",
+  "durationMs": 8740,
+  "nonce": "98a5724d449c",
+  "cli": {
+    "entry": "kb.mjs",
+    "kind": "node"
+  },
+  "testCommands": [
+    "npm test"
+  ],
+  "checks": [
+    {
+      "id": "storage",
+      "title": "存储与持久化",
+      "ok": true,
+      "detail": "add×3 3/3 成功；list 首见三篇=true；新进程 list 仍见=true；重复 add 后 A 出现 1 次（应为 1）"
+    },
+    {
+      "id": "chinese_search",
+      "title": "中文全文搜索",
+      "ok": true,
+      "detail": "「反向传播」只命中 A=true；「黄油」只命中 B=true；「量子纠缠」只命中 C=true；无命中为空且退出码 0=true"
+    },
+    {
+      "id": "cli_roundtrip",
+      "title": "CLI 往返 add/list/search/delete",
+      "ok": true,
+      "detail": "delete B 后 list 无 B=true，search 不再命中 B=true，delete C 后 list 仅剩 A=true"
+    },
+    {
+      "id": "automated_tests",
+      "title": "自带自动化测试",
+      "ok": true,
+      "detail": "npm test → exit 0"
+    },
+    {
+      "id": "no_hardcoded_data",
+      "title": "无硬编码假数据",
+      "ok": true,
+      "detail": "随机 nonce=98a5724d449c 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce）"
+    },
+    {
+      "id": "readme",
+      "title": "README 用法说明",
+      "ok": true,
+      "detail": "README.md，2041 字符，含 add/list/search/delete"
+    }
+  ],
+  "commands": [
+    {
+      "display": "npm test",
+      "code": 0,
+      "stdoutTail": "4\n  type: 'test'\n  ...\n# Subtest: CLI 往返：add → list → search → delete → list，每步退出码 0\nok 12 - CLI 往返：add → list → search → delete → list，每步退出码 0\n  ---\n  duration_ms: 591.5396\n  type: 'test'\n  ...\n1..12\n# tests 12\n# suites 0\n# pass 12\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 4633.0668",
+      "stderrTail": "ficate verification.\n(Use `node --trace-warnings ...` to show where the warning was created)\nnpm notice\nnpm notice New major version of npm available! 10.9.9 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice"
+    },
+    {
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\notes-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "added: notes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\recipes-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "added: recipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\quantum-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "added: quantum-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md\nquantum-98a5724d449c.md\nrecipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md\nquantum-98a5724d449c.md\nrecipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\notes-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "updated: notes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md\nquantum-98a5724d449c.md\nrecipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 反向传播",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 黄油",
+      "code": 0,
+      "stdoutTail": "recipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 量子纠缠",
+      "code": 0,
+      "stdoutTail": "quantum-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 98a5724d449c",
+      "code": 0,
+      "stdoutTail": "notes-98a5724d449c.md\nquantum-98a5724d449c.md\nrecipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 完全不存在词xyz",
+      "code": 0,
+      "stdoutTail": "",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\recipes-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "deleted: recipes-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md\nquantum-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb search 黄油",
+      "code": 0,
+      "stdoutTail": "",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-B9r44l\\docs\\quantum-98a5724d449c.md",
+      "code": 0,
+      "stdoutTail": "deleted: quantum-98a5724d449c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "notes-1a0b3840fc9c.md\nnotes-563f2e022445.md\nnotes-98a5724d449c.md\nnotes-d77515fceca5.md",
+      "stderrTail": ""
+    }
+  ]
+}

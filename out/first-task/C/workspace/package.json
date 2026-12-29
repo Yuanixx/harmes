@@ -1,0 +1,13 @@
+{
+  "name": "local-kb-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local personal knowledge base CLI with Chinese-capable substring search",
+  "type": "module",
+  "bin": {
+    "kb": "./kb.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

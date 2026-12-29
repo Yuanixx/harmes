@@ -3,17 +3,26 @@
 Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主）`。**未**在 OpenCode 仓库内编译，**未**调用真实模型。
-> 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`。
-> 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对一遍（`docs/M2-promise-api-verified.md`），
-> 并修正了 `session.get` / `session.interrupt` 的对象入参、`location` 只传 `Location.Ref`、`TokenUsage.Info` 求和 4 处。
+> 状态：`Implemented / Unit Tested（本地假宿主）/ CI Passed（真实 @opencode/plugin 类型）/ 真实 OpenCode v2.7.0 serve 加载为 active / 真实 DeepSeek 试跑两轮`。
+> 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
+> 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
+> 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。
 
 ## 本地运行（不需要 Bun、不需要安装任何依赖、不花 API 费用）
 
 ```bash
 cd E:/hermes/plugin
-node --test test/*.test.ts      # 11 个端到端用例，约 0.4s
+node --test test/*.test.ts      # 12 个端到端用例，约 0.36s
 ```
+
+## 真实宿主运行记录（OpenCode v2.7.0 `serve`，2026-12-29）
+
+- 加载：`opencode.json` 里 `"plugins":["file:///E:/hermes/plugin"]` → `GET /api/plugin` 中 `harmes.team` 为 `active`。
+- **阻塞点（已修）**：首次加载 14 个 `team_*` 工具全部被上游跳过（`Schema vendor "harmes" does not support JSON Schema conversion`）。
+  原因：上游注册工具时调用 `~standard.jsonSchema.input/output({target:"draft-2020-12"})`。修法：`core/schema.ts` 给全部 schema 构造器补 `jsonSchema`（每次调用 `cloneJson` 返回新对象）。
+- 真实 RPC：`create` 真实建出 3 个独立根 Session（`parentID:null`、`metadata.harmes`）；`list` → 200；`pause/resume/cancel` 生效；`/api/agent` 仍为上游默认 7 个。
+- 真实模型：`aihub/deepseek-v4.1-flash` 两轮模式 C 首任务，均 `budget_exhausted`（`reward=0`；`tokensObserved` 211202 / 1247324），
+  run-2 产出交付物且独立验收 6/6；同一宿主上普通单 Agent 会话 7.6s 正常完成。详见 `docs/EVIDENCE.md` I 段与 `tools/first-task/RUNBOOK.md`。
 
 ## 它做什么
 
@@ -128,7 +137,7 @@ SSE 只负责增量通知（OpenCode 的 `/api/event` 是易失的，断线丢�
 ## 文件
 
 ```text
-src/core/schema.ts    最小 Standard Schema v1 实现（tool / RPC 共用，零依赖）
+src/core/schema.ts    最小 Standard Schema v1 + Standard JSON Schema V1 实现（tool / RPC 共用，零依赖）
 src/core/types.ts     TeamState 数据模型（纯 JSON）
 src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定 + 每队互斥锁 + 会话事件同步
 src/core/tools.ts     14 个 team_* 工具定义与可读输出渲染
@@ -136,7 +145,7 @@ src/core/rpc.ts       harmes.team RPC 定义（9 方法）与输入 schema
 src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
 src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
 test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、permission.assert、event.subscribe
-test/plugin.test.ts   11 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、暂停/恢复与 actor 审计）
+test/plugin.test.ts   12 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、暂停/恢复与 actor 审计、14 个工具都暴露 draft-2020-12 JSON Schema）
 ```
 
 ## 与 OpenCode v2.7.0 的接口对应（已按源码逐条再核对，见 `docs/M2-promise-api-verified.md`）
@@ -155,15 +164,12 @@ test/plugin.test.ts   11 个端到端用例（含宿主入参形状与 TokenUsag
 | `ctx.options` | `PluginOptions = Readonly<Record<string, any>>` | `plugin/src/options.ts` |
 | 配置里加载插件 | `Config.Plugin = string \| {package, options?}`；本地路径经 `localSource()` 解析 | `schema/src/config/plugin.ts`；`plugin/src/source.ts`（未在真实服务验证） |
 
-## 本地还没验证、进上游时要先过的关
+## 已经过掉的关与还没验证的点
 
-1. **没编译过**：本机无 Bun/tsc。`ctx` 在 `install.ts` 里按结构类型声明，`entry.ts` 把它接到真正的
-   `Plugin.define({ id, setup })`；首次 `bun typecheck` 可能报 import 扩展名（`./x.ts` 需 tsconfig
-   `allowImportingTsExtensions`，否则改 `.js` 风格）、`rpc.register` 多方法 schema 泛型、Standard Schema 与
-   Effect Schema 的兼容细节等。
-2. **假宿主 ≠ 真实运行时**：真实 `ctx.event.subscribe` 的过滤/断线行为、`rpc.events.emit` 的序列化与体积上限、
-   `permission.assert` 对未知 action 的默认策略（可能弹审批）、KV `set` 对普通 JSON 的校验，都要在真实
-   OpenCode 上跑一遍才能从 `Unit Tested` 升到 `Integrated`。
-3. **多实例互斥**：互斥锁是进程内的。若 OpenCode 以多进程共用同一 SQLite KV，需要把锁下沉到 KV/CAS 或单写者。
-4. **未做**：真实模型跑通、动态指挥、事实/假设世界状态、文件租约/worktree、动态规模、多模型、长期记忆、
+1. **编译/类型（已过）**：CI `host-compile` 在 pinned v2.7.0 上游仓库内作为 `packages/harmes-plugin` 通过 `tsc --noEmit`（真实 `@opencode/plugin` 类型，含负向控制）。
+2. **真实宿主加载（已过）**：`serve` 加载为 `active`；工具注册要求 Standard JSON Schema 的阻塞点已修；真实建队/独立 Session/RPC/KV/暂停恢复取消/会话事件都跑通。
+   仍需留意的真实行为：`ctx.event.subscribe` 断线重连、`rpc.events.emit` 体积上限、`permission.assert` 对未知 action 的默认策略（run 中出现过 `permission_denied` 才算真正验证过 handoff 闸门）。
+3. **预算口径（未决）**：真实 run 中 `tokensObserved` = 各成员会话 `TokenUsage.Info` 累计值之和，逐轮累加会让 3 人团队在 10 条消息内吃掉 1M+ token；是否改为增量计费/截断需设计决策。
+4. **多实例互斥**：互斥锁是进程内的。若 OpenCode 以多进程共用同一 SQLite KV，需要把锁下沉到 KV/CAS 或单写者。
+5. **未做**：团队到达 `completed`/`reward=1` 的真实闭环（两轮均 `budget_exhausted`）、A/B 对照、动态指挥、事实/假设世界状态、文件租约/worktree、动态规模、多模型、长期记忆、
    CLI/TUI/回放、真实模型 benchmark。v0.2 Python 原型里这些只是**模拟**版本。

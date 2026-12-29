@@ -1,0 +1,21 @@
+{"teamID":"team_x1uao3ly","seq":1,"at":1798545538731,"type":"team.created","data":{"objective":"从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。","members":["A","B","C"]}}
+{"teamID":"team_x1uao3ly","seq":2,"at":1798545538743,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_x1uao3ly","seq":3,"at":1798545538764,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_d3e55016affe3QO5DEUrGCwHUp"}}
+{"teamID":"team_x1uao3ly","seq":4,"at":1798545538783,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_d3e550161ffevk5PNo6dsBRfMm"}}
+{"teamID":"team_x1uao3ly","seq":5,"at":1798545538799,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_d3e55015affe6ZiMJv7p35rHPY"}}
+{"teamID":"team_x1uao3ly","seq":6,"at":1798545555884,"type":"message","memberID":"B","messageID":"m1","data":{"from":"B","to":["A","C"],"performative":"broadcast","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":7,"at":1798545556346,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["A","B"],"performative":"proposal","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":8,"at":1798545562020,"type":"message","memberID":"C","messageID":"m3","data":{"from":"C","to":["B"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":9,"at":1798545564666,"type":"message","memberID":"B","messageID":"m4","data":{"from":"B","to":["C"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":10,"at":1798545565320,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"实现 kb.mjs 核心 CLI（add/list/search/delete，本地 JSON 持久化，中文子串搜索）","deps":[]}}
+{"teamID":"team_x1uao3ly","seq":11,"at":1798545565321,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"编写自动化测试 tests/kb.test.mjs + package.json（node --test，随机 nonce，隔离存储）","deps":[]}}
+{"teamID":"team_x1uao3ly","seq":12,"at":1798545565324,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"编写根目录 README.md（add/list/search/delete 用法、存储位置、测试运行方式）","deps":[]}}
+{"teamID":"team_x1uao3ly","seq":13,"at":1798545565328,"type":"task.created","memberID":"A","taskID":"t4","data":{"title":"独立验收：按 6 条验收标准用随机 nonce 做黑盒往返验证（跨进程、重复 add、中文搜索、无命中退出码 0、npm test）","deps":[]}}
+{"teamID":"team_x1uao3ly","seq":14,"at":1798545566262,"type":"message","memberID":"C","messageID":"m5","data":{"from":"C","to":["A"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":15,"at":1798545572698,"type":"task.claimed","memberID":"A","taskID":"t4","data":{"owner":"A"}}
+{"teamID":"team_x1uao3ly","seq":16,"at":1798545572699,"type":"message","memberID":"A","messageID":"m6","data":{"from":"A","to":["B","C"],"performative":"broadcast","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":17,"at":1798545580294,"type":"message","memberID":"C","messageID":"m7","data":{"from":"C","to":["B"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":18,"at":1798545581170,"type":"message","memberID":"B","messageID":"m8","data":{"from":"B","to":["C"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":19,"at":1798545592197,"type":"message","memberID":"B","messageID":"m9","data":{"from":"B","to":["A","C"],"performative":"broadcast","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":20,"at":1798545699358,"type":"message","memberID":"A","messageID":"m10","data":{"from":"A","to":["B"],"performative":"message","refs":[]}}
+{"teamID":"team_x1uao3ly","seq":21,"at":1798545710652,"type":"budget.exhausted","data":{"tokenBudget":1000000,"tokensSpent":714,"tokensObserved":1247324,"maxMessages":200,"messagesSpent":10,"reason":"observed token usage reached the team budget"}}

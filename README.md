@@ -7,13 +7,14 @@
 - **`harmes/`（Python，v0.2）**：团队运行时的模拟原型 + 两个真实场景 + benchmark + 交互回放（26 测试全绿）。
 - **`plugin/`（TypeScript，v0.3.0-dev）**：按 v2.7.0 已核实的 Promise Plugin API 实现的 **OpenCode 插件形态团队运行时**
   （14 个 `team_*` 工具、9 个 RPC 方法、KV 持久化、SSE 事件、统一预算/取消/暂停恢复、会话事件驱动的成员状态），
-  在本地假宿主上 11 个端到端用例全绿；真实 API 入参形状已按源码再核对（`docs/M2-promise-api-verified.md`）。
+  在本地假宿主上 12 个端到端用例全绿；并已在真实 OpenCode v2.7.0 运行时加载为 `active` 插件、真实调过 DeepSeek 跑首任务（见下「真实运行结果」）。真实 API 入参形状已按源码再核对（`docs/M2-promise-api-verified.md`）。
 - **`tools/first-task/`（TypeScript，零依赖）**：首任务的独立验收器（6 项检查 + 随机 nonce）、证据记录器、
   假宿主全链路演练 `dryrun.ts`（产物在 `out/first-task/dryrun/`），以及开闸后真实首跑的 `RUNBOOK.md`。
-- 仓库：`Yuanixx/harmes`（public，`main`）；未 Fork / 未改上游源码。GitHub Actions `ci` 两个任务全绿：
-  `repo`（Python 26 + 插件 11 + 首任务 5 + dryrun）与 `host-compile`（按 commit `0bca64a` 克隆上游，
-  在真实 `@opencode/plugin` 类型下 `tsc --noEmit` 通过，带负向控制）。
-- **尚未在真实 OpenCode 运行时加载执行（无建队/RPC/KV/SSE 真实运行记录），未调用任何模型 API**。
+- 仓库：`Yuanixx/harmes`（public，`main`）；未 Fork / 未改上游源码。GitHub Actions `ci`：`repo`（Python 26 + 插件 12 + 首任务 5 + dryrun）与
+  `host-compile`（按 commit `0bca64a` 克隆上游 → pristine 上游自带插件/工具测试基线 → 暂存本插件 → 在真实 `@opencode/plugin` 类型下 `tsc --noEmit`（带负向控制）→ 断言上游 tracked 源码零改动）。
+- **真实 OpenCode v2.7.0 运行时已验证**：本地插件以 `harmes.team` `active` 加载、14 个 `team_*` 工具经修复后全部注册、真实 RPC 建队建出 3 个独立根 Session、KV/SSE/暂停/恢复/取消可用；
+  **已真实调用 `aihub/deepseek-v4.1-flash`** 跑了两轮模式 C 首任务：两轮均 `budget_exhausted`（`reward=0`，`tokensObserved` 211202 / 1247324），第二轮已产出交付物且独立验收 **6/6 ACCEPTED**；
+  同一宿主上的普通单 Agent 会话（真实 DeepSeek）仍正常完成。详见下文与 `docs/EVIDENCE.md` I 段。
 
 ## 快速开始（Windows / 任意有 Python 3.10+ 的环境，无三方依赖）
 
@@ -24,7 +25,7 @@ python run_benchmark.py                 # 多场景 × 多扰动种子 benchmark
 python -m unittest discover -s tests    # 26 个回归测试（约 33s，含真实子进程验收）
 
 cd E:/hermes/plugin
-node --test test/*.test.ts              # v0.3 插件：11 个端到端用例（Node 22 原生跑 TS，无依赖、无 API 费用）
+node --test test/*.test.ts              # v0.3 插件：12 个端到端用例（Node 22 原生跑 TS，无依赖、无 API 费用）
 
 cd E:/hermes
 node --test tools/first-task/*.test.ts  # 首任务工具链：5 个用例（验收器正负向 / 证据包 / 契约）
@@ -62,9 +63,22 @@ node tools/first-task/dryrun.ts         # 假宿主全链路演练 → out/first
 - **首任务工具链（本轮新增）**：`tools/first-task/`——独立验收器（6 项 + 随机 nonce，负向控制拒绝空目录与硬编码假实现）、
   证据记录器（`state.json/events.jsonl/messages.jsonl/acceptance.json/evidence.json/SUMMARY.md`）、
   假宿主全链路演练；真实模型跑时只需把脚本化成员换成真实 Session。
-- **验证**：`node --test test/*.test.ts` → 11/11 通过（约 0.4s）；`node --test tools/first-task/*.test.ts` → 5/5；
-  `node tools/first-task/dryrun.ts` → 团队 `completed/reward=1`、验收 6/6 ACCEPTED、负向控制被拒。
-  **这些仍是假宿主 + 脚本决策者，不是真实模型闭环**：没有 LLM、没有真实团队交付物；`entry.ts` 也尚未在上游仓库内编译。
+- **验证（本地假宿主）**：`node --test test/*.test.ts` → 12/12 通过（约 0.4s，第 12 例 = 14 个工具都暴露 Standard JSON Schema draft-2020-12）；
+  `node --test tools/first-task/*.test.ts` → 5/5；`node tools/first-task/dryrun.ts` → 团队 `completed/reward=1`、验收 6/6 ACCEPTED、负向控制被拒。
+  这些仍是假宿主 + 脚本决策者；真实宿主与真实模型结果见下。
+
+### 真实运行结果（2026-12-29，OpenCode v2.7.0 `opencode serve` + 本地插件 + `aihub/deepseek-v4.1-flash`）
+
+| 项 | 结果 |
+|---|---|
+| 插件加载 | `GET /api/plugin` 中 `harmes.team` 状态 `active`；`POST /api/rpc/harmes.team/list` → 200 |
+| 真实缺陷与修复 | 首次加载时 14 个 `team_*` 工具**全被上游跳过**：`Schema vendor "harmes" does not support JSON Schema conversion` → 在 `plugin/src/core/schema.ts` 补齐 `~standard.jsonSchema.input/output({target:"draft-2020-12"})` 后 0 条跳过、14/14 注册 |
+| 建队 | 真实建出 3 个独立根 Session（`parentID:null`、`metadata.harmes`），KV 读回 `TeamState`，`/api/session/:id/inbox` 可见简报与消息，`pause/resume/cancel` 生效且带 `actor` |
+| 原版单 Agent 回归 | 同一宿主的普通会话（非团队）：7.6s `succeeded`，写出 `baseline.txt`，累计 31294 tokens；`/api/agent` 仍为上游默认 7 个 |
+| run-1（模式 C，预算 200000/60） | `budget_exhausted`、`reward=0`、`tokensObserved=211202`、`messagesSpent=1`，无交付物，验收 0/6 → 证据 `out/first-task/C/run-1/evidence/` |
+| run-2（模式 C，预算 1000000/200） | `budget_exhausted`、`reward=0`、`tokensObserved=1247324`、`messagesSpent=10`，**但已产出交付物**：自带测试 12/12、独立验收 **ACCEPTED 6/6**（8740 ms）→ 证据 `out/first-task/C/run-2/evidence/`，交付物 `out/first-task/C/workspace/` |
+| 验收器修复 | `accept.ts` 的 `runShell` 改为 `spawnSync(cmdline,{shell:true})` 并保留 `PATH/PATHEXT/SystemRoot/WINDIR/COMSPEC`，`npm test` 在 Windows 下可执行（`automated_tests` PASS） |
+| 诚实边界 | 团队**从未到达 `completed`**（两轮均 `budget_exhausted`，`reward=0`）：这是「真实模型团队产出 + 独立验收 6/6」，**不是**「真实模型团队任务完成」闭环；A（本任务单 Agent）/B（主 Agent + subagent）对照未跑；成员是否读入 `SKILL.md`、技能发现机制未验证 |
 
 详见 `plugin/README.md`、`tools/first-task/README.md`、`docs/M2-promise-api-verified.md`、`docs/CURRENT-STATUS.md`。
 
@@ -141,10 +155,10 @@ run_benchmark.py         benchmark 入口
 tests/test_runtime.py    原 14 个回归测试
 tests/test_polish.py     本轮新增 12 个测试（租约协商/停摆恢复/动态收缩/异构计费/benchmark/语义覆盖）
 plugin/                  ★ v0.3.0-dev OpenCode 插件原型（TypeScript，零依赖，Node 22 可直接跑）
-  src/core/              schema（最小 Standard Schema）/ types / runtime / tools / rpc
+  src/core/              schema（Standard Schema v1 + Standard JSON Schema V1）/ types / runtime / tools / rpc
   src/install.ts         插件装配：KV 存储、session 适配、工具/权限/RPC/事件接线
-  src/entry.ts           Plugin.define 入口（仅上游仓库内可解析，本地只做语法检查）
-  test/                  假 OpenCode 宿主 + 11 个端到端用例
+  src/entry.ts           Plugin.define 入口（已由 CI 在上游仓库内通过真实类型检查与真实 serve 加载）
+  test/                  假 OpenCode 宿主 + 12 个端到端用例
 tools/first-task/        ★ 首任务工具链：契约/独立验收器/证据记录器/演练夹具/dryrun/RUNBOOK
   contract.ts            冻结的目标、6 条验收标准、约束与建队载荷
   accept.ts              独立验收器（6 项检查 + 随机 nonce + 临时 HOME 隔离）
@@ -194,23 +208,27 @@ out/                     运行产物
     官方 `opencode.goal` 就是这套范式的完整范例；`/api/event` 易失，UI 需「快照 + 增量」；
   - 权限：`Session.create({permissions})` 收窄 + `Permission.assert({...invocation(ctx)})`；团队级权力（改目标/取消全队）OpenCode 无对应物，须自建校验。
   详见 `docs/M1-opencode-architecture.md` 与 `docs/M2-access-points.md`。
-- 当前未做：Fork、改上游代码、建仓库、推送、PR。需要用户先确认四项：目标仓库 / 本地副本路径 / 集成分支 / 同步授权（见 `docs/M2-repo-prep.md`）。
+- 仓库与上游关系：`Yuanixx/harmes` 为本项目自有仓库（未 Fork、未改上游源码；CI 里断言上游 tracked 文件零改动）。
+  插件按 v2.7.0 的本地插件加载机制（`opencode.json` 的 `plugins:["file:///…/plugin"]`）加载；**未向 `anomalyco/opencode` 提 PR**，也尚未在 Fork 上运行上游 28 个 workflow（清单见 `docs/M2-repo-prep.md`）。
 
 ## 状态
 
 - 已完成：
   - v0.2（Python，Simulated）：M0 基线、M1 架构分析、M2 接入点核实（`docs/M2-access-points.md`）、
     两个真实场景 + 四模式对照 + 消融 + benchmark + 回放 + 26 测试。
-  - v0.3.0-dev（TypeScript 插件，Implemented + Unit Tested on 假宿主）：建队/独立 Session/共享目标简报、
+  - v0.3.0-dev（TypeScript 插件，Implemented + Unit Tested + CI Passed + 真实宿主加载 + 真实模型试跑）：建队/独立 Session/共享目标简报、
     14 个 `team_*` 工具、9 个 RPC 方法 + SSE 事件、KV 持久化、预算熔断、级联取消、暂停/恢复、目标版本化、
     交接权限闸门、非作者+证据验证、共享团队收益、并发互斥、会话事件驱动的成员状态、actor 审计；
-    11 个端到端用例全绿；真实 Promise API 入参已按源码再核对（`docs/M2-promise-api-verified.md`）。
+    12 个端到端用例全绿；真实 Promise API 入参已按源码再核对（`docs/M2-promise-api-verified.md`，含 P17 Standard JSON Schema）。
   - 首任务离线准备（`tools/first-task/`）：6 项独立验收 + 随机 nonce、证据记录器、假宿主全链路演练
     （`out/first-task/dryrun/` 含 `SUMMARY.md` 等 6 个文件）、负向控制、RUNBOOK；5 个工具链测试全绿。
-- Blocked（需你决定）：
-  - **仓库闸门**：目标仓库 / 本地 OpenCode 副本路径 / 分支 / 推送授权（`docs/M2-repo-prep.md`）；
-    未解除前不 Fork、不建库、不推送，也不改上游代码。
-  - **真实模型闸门**：任何付费模型调用需明确授权；因此“真实 LLM 首次自主协作任务”尚未执行。
-- 未完成（如实列出）：插件在真实 OpenCode 内的编译（无 Bun/tsc）与集成运行、真实模型闭环与真实交付物、
-  真实模型 benchmark、动态指挥、世界状态（事实/假设）、文件租约/worktree、动态编队、多模型、长期记忆、
-  CLI/TUI/回放。逐条状态见 `docs/CURRENT-STATUS.md`。
+  - 真实运行（2026-12-29）：本地插件在真实 OpenCode v2.7.0 `serve` 中 `active`；修掉「缺 Standard JSON Schema 导致 14 个工具被跳过」；
+    真实 RPC 建队/独立 Session/KV/SSE/暂停恢复取消跑通；真实 DeepSeek 跑了两轮模式 C 首任务（均 `budget_exhausted`、
+    `reward=0`；run-2 产出交付物且独立验收 6/6）；同一宿主的普通单 Agent 会话正常；`accept.ts` 的 Windows `npm test` 修复。
+- 仍未完成（如实列出）：
+  - **团队状态从未 `completed`**：两轮真实跑都因 `tokensObserved` 超预算而 `budget_exhausted`（口径可能把「每轮累计上下文」重复计入，
+    属待设计决策）；因此「真实模型团队任务完成 + reward=1」闭环尚未取得。
+  - 首任务 A（单 Agent）/ B（主 Agent + subagent）对照未跑；`SKILL.md` 是否被成员发现/读入未验证；
+    上游原版全量 `typecheck/test` 未在 CI 跑（只跑了 4 个上游自带插件/工具测试文件作基线）。
+  - 真实模型 benchmark、动态指挥、世界状态（事实/假设）、文件租约/worktree、动态编队、多模型、长期记忆、CLI/TUI/回放。
+  - 逐条状态见 `docs/CURRENT-STATUS.md`，证据台账见 `docs/EVIDENCE.md`（A–I）。

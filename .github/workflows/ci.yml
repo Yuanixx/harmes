@@ -72,6 +72,13 @@ jobs:
         working-directory: upstream
         run: bun install
 
+      - name: upstream baseline (pristine pinned v2.7.0, no harmes code staged)
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+          bun run --cwd packages/core test test/plugin/promise-tool.test.ts test/plugin.test.ts test/config/plugin-source.test.ts test/plugin/module.test.ts
+
       - name: stage harmes plugin as an upstream workspace package
         run: |
           mkdir -p upstream/packages/harmes-plugin
@@ -89,6 +96,15 @@ jobs:
       - name: link workspace
         working-directory: upstream
         run: bun install
+
+      - name: assert upstream tracked sources untouched
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only -- . ':(exclude)bun.lock' ':(exclude)bun.lockb')
+          if [ -n "$changed" ]; then echo "upstream tracked files modified:"; echo "$changed"; exit 1; fi
+          echo "no upstream tracked file modified; only packages/harmes-plugin was added"
+          git status --short | head -20
 
       - name: typecheck harmes plugin against real @opencode/plugin types
         working-directory: upstream
