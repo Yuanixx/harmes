@@ -11,7 +11,7 @@
 - **`tools/first-task/`（TypeScript，零依赖）**：首任务的独立验收器（6 项检查 + 随机 nonce）、证据记录器、
   假宿主全链路演练 `dryrun.ts`（产物在 `out/first-task/dryrun/`），以及开闸后真实首跑的 `RUNBOOK.md`。
 - 仓库：`Yuanixx/harmes`（public，`main`）；未 Fork / 未改上游源码。GitHub Actions `ci`：`repo`（Python 26 + 插件 12 + 首任务 5 + dryrun）与
-  `host-compile`（按 commit `0bca64a` 克隆上游 → pristine 上游自带插件/工具测试基线 → 暂存本插件 → 在真实 `@opencode/plugin` 类型下 `tsc --noEmit`（带负向控制）→ 断言上游 tracked 源码零改动）。
+  `host-compile`（按 commit `0bca64a` 克隆上游 → pristine 上游自带插件/工具测试基线 66 pass / 0 fail → 暂存本插件 → 在真实 `@opencode/plugin` 类型下 `tsc --noEmit`（带负向控制）→ 断言上游 tracked 源码零改动；run `52517322743` 全绿）。
 - **真实 OpenCode v2.7.0 运行时已验证**：本地插件以 `harmes.team` `active` 加载、14 个 `team_*` 工具经修复后全部注册、真实 RPC 建队建出 3 个独立根 Session、KV/SSE/暂停/恢复/取消可用；
   **已真实调用 `aihub/deepseek-v4.1-flash`** 跑了两轮模式 C 首任务：两轮均 `budget_exhausted`（`reward=0`，`tokensObserved` 211202 / 1247324），第二轮已产出交付物且独立验收 **6/6 ACCEPTED**；
   同一宿主上的普通单 Agent 会话（真实 DeepSeek）仍正常完成。详见下文与 `docs/EVIDENCE.md` I 段。
