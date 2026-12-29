@@ -2,7 +2,7 @@
 
 > 状态：离线演练通过（`dryrun.ts`）；**2026-12-29 已在真实 OpenCode v2.7.0 + `aihub/deepseek-v4.1-flash` 上执行模式 C 两轮**（见 §5，均为旧预算口径）。
 > 模式 A（同目标单 Agent 对照）与 B（主 Agent + subagent）**尚未执行**；§5 只记录真的跑过的命令与结果，未执行项仍标 `[未执行]`。
-> **预算账本已改为按成员增量（ADR-0006），闭环最小修复见 ADR-0007，消息已读回执见 ADR-0009，成员生命周期事件见 ADR-0010**：本地测试 33 + 5 通过；**真实宿主 + 本地 stub provider 无模型预检已通过（J12）**；**真实宿主无模型预检（闭环/生命周期/工具暴露/重启持久化/未读已读/成员事件与初始任务）42/42 + 5/5 通过（J19、J21、J24，`node tools/preflight-stub/run.mjs`）**；
+> **预算账本已改为按成员增量（ADR-0006），闭环最小修复见 ADR-0007，消息已读回执见 ADR-0009，成员生命周期事件见 ADR-0010，v0.4 团队管理入口见 ADR-0011**：本地测试 41 + 5 + 4 通过；**真实宿主 + 本地 stub provider 无模型预检已通过（J12）**；**真实宿主无模型预检（闭环/生命周期/工具暴露/重启持久化/未读已读/成员事件与初始任务/管理入口与结果回传/文件锁/唤醒治理/Skills 发现）verify 63/63 + persist 7/7 通过（J19、J21、J24、J25，`node tools/preflight-stub/run.mjs`）**；
 > C 组 run-3 复跑步骤与授权闸门见 §6，状态 `[未执行 / 等待预算授权]`（费用上限未启用：aihub `cost` 恒为 0，见 ADR-0006 决定 6）。
 
 ## 0. 冻结的契约
@@ -23,7 +23,7 @@
 3. OpenCode 服务在本机启动（默认端口以实际为准），三组模式各用**独立空工作区**：
    `out/first-task/A/workspace`、`out/first-task/B/workspace`、`out/first-task/C/workspace`。
    把 `.opencode/skills/team-collaboration/SKILL.md` 复制进每个工作区的 `.opencode/skills/team-collaboration/`
-   （或装到 OpenCode 全局 skills 目录），让成员能读到协作协议——**skill 是否被真实 OpenCode 自动提供给成员模型，2026-12-29 两轮真实 run 仍未验证**；
+   （或装到 OpenCode 全局 skills 目录 `<configDir>/skills/`），让成员能读到协作协议——**Skills 发现路径已在真实宿主验证**（`GET /api/skill` 返回全局 `<configDir>/skills/` 与项目 `.opencode/skills/`，EVIDENCE J25）；但**成员模型是否实际读入并遵循 Skill 仍未验证**（需真实模型 run）；
    简报（`formatTeamBrief`）本身已写明工具、规则与验收，skill 是补充而非唯一依赖。
 4. 三组使用**同一模型**（OpenCode 当前默认 agent 模型，不切换 Provider）。
 5. 确认 `.opencode` 里没有把 fixture 或本仓库的答案泄漏进工作区（工作区应是空目录 + 仅 skill）。
@@ -118,10 +118,10 @@ cwd = `out/first-task/C/workspace`（先放 `.opencode/skills/team-collaboration
 
 ### 6.1 启动前闸门（缺一不启动）
 
-1. **预算修复全绿**：`cd plugin && node --test test/*.test.ts` 33 pass（plugin 18 + budget 15）；`node --test tools/first-task/*.test.ts` 6 pass；`node --test tools/small-tasks/*.test.ts` 4 pass；`python -m unittest discover -s tests` 26 pass；`node tools/first-task/dryrun.ts` OK；`node tools/small-tasks/run.ts` 两任务 OK；`node --check plugin/src/entry.ts` OK。
-   **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）；一键编排 `node tools/preflight-stub/run.mjs` 覆盖插件 active、14/14 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`，ADR-0009）、成员生命周期事件（`member.busy`/`member.idle(task_completed/team_completed)`/`member.interrupted`/`member.resumed`，ADR-0010）、初始任务 `task.created` 与通知、生命周期（pause/resume/cancel）与重启持久化：verify 42/42 + persist 5/5（EVIDENCE J19、J21、J24，证据 `out/first-task/C/preflight-stub-closure/`）。
+1. **预算修复全绿**：`cd plugin && node --test test/*.test.ts` 41 pass（plugin 26 + budget 15）；`node --test tools/first-task/*.test.ts` 6 pass；`node --test tools/small-tasks/*.test.ts` 4 pass；`python -m unittest discover -s tests` 26 pass；`node tools/first-task/dryrun.ts` OK；`node tools/small-tasks/run.ts` 两任务 OK；`node tools/skills/sync.mjs --check` OK；`node --check plugin/src/entry.ts` OK。
+   **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）；一键编排 `node tools/preflight-stub/run.mjs` 覆盖插件 active、23/23 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`，ADR-0009）、成员生命周期事件（`member.busy`/`member.idle(task_completed/team_completed)`/`member.interrupted`/`member.resumed`，ADR-0010）、初始任务 `task.created` 与通知、生命周期（pause/resume/cancel）、v0.4 管理入口（普通会话 `team_create`/权限/防递归/上限/文件锁/结果回传/`team_result`/取消回传，ADR-0011）、Skills 发现路径与重启持久化：verify 63/63 + persist 7/7（EVIDENCE J19、J21、J24、J25，证据 `out/first-task/C/preflight-stub-closure/`）。
    **验收器隔离**：`accept.ts` 在临时副本内运行（不写原交付目录），nonce 只写正文（ADR-0008、EVIDENCE J16）；run-2 交付物复跑仍 6/6。
-   **CI 闸门**：PR #1（`fix/budget-closure`）四批改动均已验证——run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15、J19、J21）；PR #1 已合入 `main`（merge commit `090e9d3`），合并后 `main` CI run `52536149058` 两 job success（EVIDENCE J23）；第十一轮成员生命周期事件（commit `cbb87d5`）由 `main` run `52545442567` 验证两 job success（EVIDENCE J24）。
+   **CI 闸门**：PR #1（`fix/budget-closure`）四批改动均已验证——run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15、J19、J21）；PR #1 已合入 `main`（merge commit `090e9d3`），合并后 `main` CI run `52536149058` 两 job success（EVIDENCE J23）；第十一轮成员生命周期事件（commit `cbb87d5`）由 `main` run `52545442567` 验证两 job success（EVIDENCE J24）；第十二轮 v0.4（ADR-0011）的 `main` CI run 待推送后回填（EVIDENCE J25）。
 2. **预算授权明确**：用户明确本轮允许真实模型调用，并给出**修正后语义下的有限上限**（`tokenBudget` = 增量 observed tokens 上限，**包含 cache.read**；`maxMessages` = 消息条数上限）。
    不因 run-1/run-2 失败自动扩大；不无限追加；预算耗尽即停，不自动开第二轮。**费用上限未启用**（aihub `cost` 恒 0，不能作为计费依据）；若用户要求按金额控制，需先提供可靠价格/计费数据，另立 `costBudget`（USD）方案。
 3. **Provider / 模型未变**：仍为 `aihub/deepseek-v4.1-flash`（`opencode.json` 的 `providers.aihub`，隔离配置目录 `%TEMP%\harmes-live`）；不得调用新 Provider 或切换模型。
@@ -170,4 +170,4 @@ node tools/first-task/record.ts --state out/first-task/C/run-3/state.json \
 - 互斥锁是进程内的；单服务进程下有效，多进程共用同一 KV 不保证。
 - 闭环最小修复（ADR-0007：任务创建通知、id/姓名寻址、`member.offline`、持有任务提示）只在假宿主与 stub 宿主验证机制生效，是否改变真实模型行为需 run-3 验证。
 - 验收器已修（ADR-0008、J16）：检查在临时副本内运行，不写原交付目录；nonce 只写正文，只按文件名匹配的实现会被拒。run-2 交付物复跑 6/6（8633 ms）。
-- 文档与代码状态标注：预算账本与闭环修复为 `Implemented / Unit Tested / Real-host stub-verified`；两批改动均已 `CI Passed`（run `52524993274` 与 `52526419987`，PR #1）；`Live Verified` 需 run-3 之后才能写。
+- 文档与代码状态标注：预算账本、闭环修复、管理入口与结果回传为 `Implemented / Unit Tested / Real-host stub-verified`；两批改动均已 `CI Passed`（run `52524993274` 与 `52526419987`，PR #1），v0.4 的 CI 结果待推送后回填；`Live Verified` 需 run-3 之后才能写。

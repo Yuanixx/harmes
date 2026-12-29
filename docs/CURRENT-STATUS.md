@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 深夜（第十一轮：**成员生命周期事件与状态一致性（ADR-0010）**——`setMemberStatus` 单一状态迁移出口（仅在状态真正变化时发 `member.busy`/`member.idle`/`member.offline`，带 `status`/`reason`）；`claim`/`release`/`handoff`/`complete`/`team.completed` 与宿主 `session.execution.*` 统一走该出口，完成后离线成员保持 `offline`；`pause` 发 `member.interrupted(why=paused)`、`resume` 发 `member.resumed`，暂停期间 `session.deleted` 仍置 `offline`；离线成员不能 `addTask/claim/release/handoff/complete/verify/send` 或接收 `handoff`（`member_offline`）；初始任务补发 `task.created` 与通知（简报后按序、跳过创建者、不计消息预算），修复初始任务重复 id；插件测试 **33 pass**，真实宿主无模型预检 verify **42/42** + persist **5/5**（EVIDENCE J24）；已推送 `main`（commit `cbb87d5`），CI run `52545442567` 两 job success。第十轮：**分支收尾**——PR #1 以 merge commit `090e9d3` 合入 `main`（经用户授权），`fix/budget-closure` 已删除，仓库仅剩 `main`；合并后 `main` CI run `52536149058` 两 job success；**后续直接在 `main` 上工作，不再建分支**（EVIDENCE J23）。第九轮：**消息已读/未读与读取回执（ADR-0009）**——`TeamMessage.reads`、`team_observe { markRead?: boolean }`（默认 false；RPC 同参；仍 14 工具）、`TeamView.unread` / `members[].unread` / `recentMessages[].readBy`、`message.read` 事件；冻结终态（cancelled / budget_exhausted）严格只读不落回执；小型任务协作指标新增 `readReceipts` / `readsByMember` / `messagesFullyRead` / `unreadMessages`；插件测试 **31 pass**，small-tasks 4/4，真实宿主无模型预检 verify **35/35** + persist **5/5**（新增未读/已读检查），证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J21）；已推送 PR #1，CI run `52535611847` 两 job success。第八轮：**真实宿主无模型预检全绿**——`tools/preflight-stub/run.mjs` 用真实 `opencode v2.7.0 serve` + 本地 stub（无真实模型/外部 API）验证：插件 `harmes.team` active、14/14 `team_*` 工具暴露给模型、闭环（建任务/任务创建通知/认领/按姓名发消息/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（`pause` 拒绝变更、`resume`、`cancel`→`cancelled`+`reward=0`+`team.cancelled`+`member.offline`×2）、以及**同一数据目录重启宿主后状态与 synthetic 投递原样恢复**；`verify` 29/29 + `persist` 5/5，证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19）；已推送 PR #1，CI run `52528040229` 两 job success。第七轮（CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717` / `94d8a2d`）的 run `52524993274` 与 `52526419987` 中 `repo` 与 `host-compile` 均全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-30 凌晨（第十二轮：**v0.4 团队管理入口与协作治理（ADR-0011）**——新增 7 个管理工具 `team_create/team_list/team_status/team_pause/team_resume/team_cancel/team_result`（权限动作 `harmes_team_manage`）与 2 个文件锁工具 `team_lock_file/team_unlock_file`，`team_*` 工具 **14 → 23**；`TeamState.manager` 记录发起会话，普通会话可直接 `team_create` 建队（默认 3 成员、继承发起会话 agent/model、默认 200,000 tokens / 200 消息；上限 1,000,000 / 1000 / 每会话 1 个 active 团队），成员不可递归建队、非 manager 不可管理；终态（`completed`/`cancelled`/`budget_exhausted`）自动向 manager 会话投递一次 `kind:"result"` 最终结果，`team_result` 返回任务/证据/预算/协作记录；通知合并（30ms 窗口）、去重、限流（500ms / 20 每分钟）与空闲成员事件驱动唤醒（`member.idle_wake`，签名防循环）；协作文件锁（冲突 `file_locked`、任务完成/释放自动解锁、handoff 转移、离线/终态释放）；`skills/harmes/SKILL.md` 与 `skills/team-collaboration/SKILL.md` + `tools/skills/sync.mjs`（仓库 `.opencode/skills/` 与全局 `~/.config/opencode/skills/` 已同步），真实宿主 `GET /api/skill` 验证全局/项目两种发现路径。**本地回归**：插件测试 **41 pass**（plugin 26 + budget 15）、first-task 6/6、small-tasks 4/4、Python 26/26、两次 dryrun OK；真实宿主无模型预检 verify **63/63** + persist **7/7**（EVIDENCE J25）；CI 结果待本轮推送后补充。第十一轮：**成员生命周期事件与状态一致性（ADR-0010）**——`setMemberStatus` 单一状态迁移出口（仅在状态真正变化时发 `member.busy`/`member.idle`/`member.offline`，带 `status`/`reason`）；`claim`/`release`/`handoff`/`complete`/`team.completed` 与宿主 `session.execution.*` 统一走该出口，完成后离线成员保持 `offline`；`pause` 发 `member.interrupted(why=paused)`、`resume` 发 `member.resumed`，暂停期间 `session.deleted` 仍置 `offline`；离线成员不能 `addTask/claim/release/handoff/complete/verify/send` 或接收 `handoff`（`member_offline`）；初始任务补发 `task.created` 与通知（简报后按序、跳过创建者、不计消息预算），修复初始任务重复 id；插件测试 **33 pass**，真实宿主无模型预检 verify **42/42** + persist **5/5**（EVIDENCE J24）；已推送 `main`（commit `cbb87d5`），CI run `52545442567` 两 job success。第十轮：**分支收尾**——PR #1 以 merge commit `090e9d3` 合入 `main`（经用户授权），`fix/budget-closure` 已删除，仓库仅剩 `main`；合并后 `main` CI run `52536149058` 两 job success；**后续直接在 `main` 上工作，不再建分支**（EVIDENCE J23）。第九轮：**消息已读/未读与读取回执（ADR-0009）**——`TeamMessage.reads`、`team_observe { markRead?: boolean }`（默认 false；RPC 同参；仍 14 工具）、`TeamView.unread` / `members[].unread` / `recentMessages[].readBy`、`message.read` 事件；冻结终态（cancelled / budget_exhausted）严格只读不落回执；小型任务协作指标新增 `readReceipts` / `readsByMember` / `messagesFullyRead` / `unreadMessages`；插件测试 **31 pass**，small-tasks 4/4，真实宿主无模型预检 verify **35/35** + persist **5/5**（新增未读/已读检查），证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J21）；已推送 PR #1，CI run `52535611847` 两 job success。第八轮：**真实宿主无模型预检全绿**——`tools/preflight-stub/run.mjs` 用真实 `opencode v2.7.0 serve` + 本地 stub（无真实模型/外部 API）验证：插件 `harmes.team` active、14/14 `team_*` 工具暴露给模型、闭环（建任务/任务创建通知/认领/按姓名发消息/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（`pause` 拒绝变更、`resume`、`cancel`→`cancelled`+`reward=0`+`team.cancelled`+`member.offline`×2）、以及**同一数据目录重启宿主后状态与 synthetic 投递原样恢复**；`verify` 29/29 + `persist` 5/5，证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19）；已推送 PR #1，CI run `52528040229` 两 job success。第七轮（CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717` / `94d8a2d`）的 run `52524993274` 与 `52526419987` 中 `repo` 与 `host-compile` 均全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -9,8 +9,8 @@
 
 ## 一、一句话结论
 
-v0.2 的 Python 模拟器（26 测试、2 场景 × 4 模式 benchmark）保持不动；v0.3-dev 交付了 **OpenCode 插件形态的
-Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 个 RPC 方法 + KV 持久化 + SSE 事件），
+v0.2 的 Python 模拟器（26 测试、2 场景 × 4 模式 benchmark）保持不动；v0.4-dev 交付了 **OpenCode 插件形态的
+Harmes 团队运行时**（TypeScript，零依赖，23 个 `team_*` 工具 + 9 个 RPC 方法 + KV 持久化 + SSE 事件；普通会话可直接 `team_create` 建队、管理并在终态收到最终结果），
 并按 v2.7.0 源码再核实 Promise Plugin API、修正了 4 处会让真实宿主失效的入参与字段假设；
 **首任务工具链**（独立验收器 6 项 + 证据记录器 + 假宿主全链路演练 + RUNBOOK）已就绪。
 **已在 GitHub Actions 中对 pinned v2.7.0 的真实 `@opencode/plugin` 类型通过 `tsc --noEmit`（含负向控制），
@@ -75,13 +75,18 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | 状态持久化（KV：`teams/index` + `team/<id>`） | Implemented + Unit Tested（假宿主） | `install.createKvStore`；用例 `persistence`（新宿主恢复并继续跑完） |
 | 并发一致性（同队互斥、先读后写） | Implemented + Unit Tested（假宿主，**单进程**） | `runtime.KeyedMutex` + `tx`；用例 `concurrency` |
 | 事件流（单调 seq、写状态 + SSE `rpc.harmes.team.event`） | Implemented + Unit Tested（假宿主） | `runtime.tx` + `install` 事件 sink；用例 `loop` |
-| `team_*` 工具 14 个（namespace `team`） | Implemented + Unit Tested（假宿主） | `core/tools.ts`、`install.ts`；用例 `create` 断言有效名集合 |
+| `team_*` 工具 23 个（namespace `team`：成员 14 + 管理 7 + 文件锁 2） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `core/tools.ts`、`install.ts`；用例 `create` 断言有效名集合；真实宿主预检 23/23 暴露（EVIDENCE J25） |
+| 团队管理工具与 manager 身份（ADR-0011） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `team_create/list/status/pause/resume/cancel/result`（权限 `harmes_team_manage`）；`TeamState.manager`；非 manager `not_team_manager`、成员建队 `member_cannot_create_team`、每会话 active 上限 `team_limit`、预算硬上限 `budget_limit`；默认 3 成员/200k tokens/200 消息并继承发起会话 agent/model；用例 `v0.4 manager...`（2 例）+ 真实宿主预检 12 项 |
+| 终态结果自动回传（ADR-0011） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `runtime.deliverResult`（`completed`/`cancelled`/`budget_exhausted` 向 manager 投递一次 `kind:"result"`，记 `team.result_delivered` / `team.result_delivery_failed`）；`team_result` 返回结构化记录；用例 `v0.4 result...`（3 例）+ 真实宿主预检 5 项 + 重启持久化 2 项 |
+| 通知合并/去重/限流与空闲唤醒（ADR-0011） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `RuntimeOptions{noticeCoalesceMs=30,noticeMinIntervalMs=500,maxNoticeDeliveriesPerMinute=20}`；`notice.coalesced`/`notice.deduplicated`/`notice.rate_limited`/`member.idle_wake`；`working` 成员 `resume:false`；`lastIdleWake.signature` 防循环；用例 `v0.4 wakeups...`（2 例） |
+| 协作文件锁（ADR-0011） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `TeamState.fileLocks`；`team_lock_file`/`team_unlock_file`；冲突 `file_locked`、非 owner `not_lock_owner`；任务完成/释放自动解锁、handoff 转移、离线/终态释放；用例 `v0.4 file locks...` + 真实宿主预检 2 项 |
+| Harmes Skills 与发现路径（ADR-0011） | Implemented + **Real-host verified（stub，无模型）** | `skills/harmes/SKILL.md`、`skills/team-collaboration/SKILL.md`、`tools/skills/sync.mjs`；真实宿主 `GET /api/skill` 发现全局 `<configDir>/skills/harmes` 与项目 `<workdir>/.opencode/skills/team-collaboration`；本机全局 `~/.config/opencode/skills/` 已安装；仍未记录 `skill.loaded` 行为事件 |
 | RPC 9 方法（`create/get/list/observe/cancel/setGoal/tell/pause/resume`） | Implemented + Unit Tested（假宿主） | `core/rpc.ts`、`install.ts`；各用例均经 `callRpc` |
 | 入参校验（Standard Schema v1）与领域错误码 | Implemented + Unit Tested（假宿主）+ 真实宿主 | `core/schema.ts`、`tools.ts`、`runtime.TeamError`；用例 `validation`、`handoff` |
 | Standard JSON Schema V1（工具注册必需） | Implemented + Unit Tested + **真实宿主验过** | `core/schema.ts` 的 `~standard.jsonSchema.input/output({target:"draft-2020-12"})`；缺它时真实宿主跳过 14 个工具（EVIDENCE I1），补齐后 0 条跳过（I2）；用例 `every team tool exposes Standard JSON Schema...` |
 | 上游类型检查（真实 `@opencode/plugin` 类型） | **CI Passed** | `host-compile`：`tsc --noEmit` 通过 + 负向控制 `error TS2322`（EVIDENCE H4–H5） |
 | 真实 OpenCode 内运行（加载/建队/工具/RPC/KV/事件） | **已加载并真实运行（Integrated）** | `harmes.team` `active`；真实建出 3 个独立根 Session；RPC `list` 200；`pause/resume/cancel` 生效；`/api/agent` 仍为默认 7 个（EVIDENCE I1–I3） |
-| 插件测试 | **33/33 通过**（假宿主，约 0.6s） | `cd plugin && node --test test/*.test.ts`（`plugin.test.ts` 18 + `budget.test.ts` 15） |
+| 插件测试 | **41/41 通过**（假宿主，约 1s） | `cd plugin && node --test test/*.test.ts`（`plugin.test.ts` 26 + `budget.test.ts` 15） |
 
 ## 四、首任务工具链（`tools/first-task/`，离线准备）
 
@@ -111,13 +116,15 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 
 | 能力 | 状态 | 证据 / 位置 |
 |---|---|---|
-| 插件加载 + 工具注册 | Real-host verified（stub，无模型） | `/api/plugin` 中 `harmes.team` = active；stub 收到的 OpenAI 请求 `tools` 含 14/14 `team_*`（`missing=- extra=-`） |
+| 插件加载 + 工具注册 | Real-host verified（stub，无模型） | `/api/plugin` 中 `harmes.team` = active；stub 收到的 OpenAI 请求 `tools` 含 23/23 `team_*`（`missing=- extra=-`）；`GET /api/skill` 发现全局 `harmes` 与项目 `team-collaboration` |
+| v0.4 管理入口与结果回传（ADR-0011） | Real-host verified（stub，无模型） | 普通会话 `POST /api/session` → 真实 `team_create`：`manager.sessionID` 记录、3 成员 `A/B/C` 继承 agent `build`、简报齐发；`team_list`/`team_status` 正常；`team_limit`、`budget_limit`、成员 `member_cannot_create_team` / `not_team_manager` 均被拒；`team_pause`/`team_resume`；`team_lock_file` 冲突 `file_locked`（`SRC//app.ts` vs `src/app.ts`）与 `team_unlock_file`；成员完成任务闭环 `completed/reward=1`；manager 会话收到 `kind:"result"`（status=completed, reward=1，含任务证据）且仅一次；`team_result` 返回完整记录；终态后第二团队可建、`team_cancel` 回传 `cancelled` |
+| 重启持久化 | Real-host verified（stub，无模型） | 同一数据目录重启宿主后，闭环、生命周期与 managed 团队状态与重启前逐字节一致（含 `reads`、`manager.resultDeliveredAt`）；成员会话 synthetic 投递仍在（A3/B4/C4）；manager 会话的 `kind:"result"` 投递仍在（1 条） |
+| 编排与证据 | Implemented + 已跑通 | `node tools/preflight-stub/run.mjs` → verify **63/63** + persist **7/7**；证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19、J21、J24、J25；新增 `skills-discovery.json`、`managed-state.json`、`managed-summary.json`）；说明 `tools/preflight-stub/README.md` |
 | 闭环：建任务 / 通知 / 认领 / 姓名寻址 / 消息投递 / 完成 / 非作者验证 | Real-host verified（stub，无模型） | 真实 `team_create_task`、`team_claim`、`team_message`、`team_complete`、`team_verify` 执行；任务创建通知以 synthetic `kind:"notice"` 落 B/C 会话（带 `taskID`、不计消息预算、不通知创建者）；`to:"Ada"` 解析为 A；A 会话收到 `kind:"message"` 投递；`completed/reward=1`、2 任务非作者验证；事件含 task 生命周期；完成后 `team_create_task` 被拒 `team_not_running` 且团队结构/消息预算不变（仅 token 记账单调增） |
 | 生命周期 | Real-host verified（stub，无模型） | `pause` 拒绝变更且不落消息，并为每个活跃成员发 `member.interrupted(why=paused)`（成员不置 offline）；`resume` 恢复 `running` 并逐成员发 `member.resumed`；`cancel` → `cancelled/reward=0` + `team.cancelled`×1 + `member.offline`×2，全员 offline，后续 `tell` 被拒 |
 | 成员生命周期与初始任务（ADR-0010） | Real-host verified（stub，无模型） | 闭环：每成员均有 `member.busy`/`member.idle`；完成者 `member.idle(task_completed)`；完成后全员 `idle` 且 `member.idle(team_completed)` 在 `team.completed` 之后；生命周期团队以初始任务创建：`task.created` 事件、通知只到其他成员（B=1/A=0） |
 | 消息已读/未读与回执（ADR-0009） | Real-host verified（stub，无模型） | 普通 `team_observe` 报 `Unread for you: 1 (m1)` 但不落回执（`reads=[]`）；`team_observe {markRead:true}` 返回 `Marked read: 1 (m1)`，`m1.reads=[{memberID:"A"}]`，追加一条 `message.read` 事件（`memberID:"A"`、`messageID:"m1"`、`data.via:"observe"`）；重复 `markRead` 幂等（`Marked read: 0`，回执/事件各仍 1 条）且不扣消息预算；完成态事件含 `message.read` |
 | 重启持久化 | Real-host verified（stub，无模型） | 同一数据目录重启宿主后，闭环与生命周期团队状态与重启前逐字节一致（含 `reads`）；三成员会话 synthetic 投递仍在（A3/B4/C4） |
-| 编排与证据 | Implemented + 已跑通 | `node tools/preflight-stub/run.mjs` → verify 42/42 + persist 5/5；证据 `out/first-task/C/preflight-stub-closure/`（EVIDENCE J19、J21、J24）；说明 `tools/preflight-stub/README.md` |
 | 限制 | — | 工具调用由 stub 脚本标记驱动，**不是真实模型决策**；不证明模型会自主协作（需 run-3） |
 
 ## 五、任务书 P0 清单对照
@@ -158,7 +165,7 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | M4 | 线程/回复/提及/延迟投递/消息合并去重过期 | Planned（v0.3 仅 11 种 performative + steer/queue + 游标） |
 | M5 | 共享世界状态（事实/假设/争议/版本/幂等） | Planned（v0.2 仅模拟） |
 | M6–M7 | 动态任务图、动态支援/交接（v0.3 仅显式 handoff）、动态协调者 | Planned（v0.2 模拟） |
-| M8 | 文件租约落到真实写入路径、worktree 隔离、合并冲突 | Planned（v0.2 模拟租约） |
+| M8 | 文件租约落到真实写入路径、worktree 隔离、合并冲突 | 部分：协作式文件锁已实现（`team_lock_file`/`team_unlock_file`，冲突 `file_locked`、自动释放/转移，ADR-0011），但**不拦截真实写入**；worktree 隔离与合并冲突 Planned |
 | M9 | 并发预算预留-结算、动态编队 | Planned（v0.2 模拟扩编/收缩） |
 | M10 | 多模型混合编队（真实 Provider/模型系统） | Planned（会话创建已预留 `model` 透传） |
 | M11 | 四层记忆、压缩后恢复、长期记忆失效条件 | Planned（v0.2 仅模拟策略记忆） |
@@ -167,18 +174,19 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | M14 | CLI / TUI / 团队面板 / 事件回放 | Planned（真实运行只能经 HTTP RPC/KV 与证据包观察） |
 | M15 | 真实模型 benchmark（A/B/C 及消融） | **部分**：仅 C 模式 2 轮真实 run（均 `budget_exhausted`）；A/B 对照、消融、多模型均未跑 |
 | M16 | 自动复盘 + 改进行为验证 | Planned |
-| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 33 用例（含预算边界/乱序/并发/熔断冻结/消息已读回执/成员生命周期事件/初始任务）+ 工具链 6 用例 + 小型任务 4 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次 + 真实宿主 stub 无模型验证（EVIDENCE J12、J19、J21、J24）；真实模型持续集成测试 Planned |
+| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 41 用例（含预算边界/乱序/并发/熔断冻结/消息已读回执/成员生命周期事件/初始任务/管理入口/结果回传/文件锁/通知合并与唤醒）+ 工具链 6 用例 + 小型任务 4 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次 + 真实宿主 stub 无模型验证（EVIDENCE J12、J19、J21、J24、J25）；真实模型持续集成测试 Planned |
 | M18 | GitHub Actions 适配与 PR 拆分 | 部分：自建 CI 两任务已跑（含上游基线、构件补齐）；未 Fork、未对上游提 PR |
 
 ## 八、可复核命令
 
 ```bash
-cd E:/hermes/plugin && node --test test/*.test.ts            # tests 33, pass 33（plugin.test.ts 18 + budget.test.ts 15）
+cd E:/hermes/plugin && node --test test/*.test.ts            # tests 41, pass 41（plugin.test.ts 26 + budget.test.ts 15）
+cd E:/hermes && node tools/skills/sync.mjs --check --global  # skills 源与仓库/全局副本一致
 cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 6, pass 6
 cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · tokensObserved=3930 · ACCEPTED(6/6) · negative rejected · 7 文件证据包
 cd E:/hermes && node --test tools/small-tasks/*.test.ts      # tests 4, pass 4
 cd E:/hermes && node tools/small-tasks/run.ts                # 两任务 dryrun · completed/reward=1 · ACCEPTED · 证据在 out/small-tasks/
-cd E:/hermes && node tools/preflight-stub/run.mjs            # 真实宿主 + 本地 stub（无模型）：verify 42/42 + persist 5/5 · 证据在 out/first-task/C/preflight-stub-closure/
+cd E:/hermes && node tools/preflight-stub/run.mjs            # 真实宿主 + 本地 stub（无模型）：verify 63/63 + persist 7/7 · 证据在 out/first-task/C/preflight-stub-closure/
 cd E:/hermes && python -m unittest discover -s tests         # Ran 26 tests, OK
 cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
 cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6（副本内运行，不写原目录）
@@ -207,10 +215,10 @@ CI：PR #1（`fix/budget-closure`）三批改动均已通过：run `52524993274`
    已补（第十一轮）：成员生命周期事件 `member.busy`/`member.idle`/`member.offline`/`member.interrupted`/`member.resumed` 与状态迁移一一对应（ADR-0010、J24）。
    已修（第七轮）：`accept.ts` 改为临时副本内运行（不再污染交付目录/`.kb`）、nonce 只写正文并新增「只按文件名搜索」负向用例（ADR-0008、J16）；
    真实宿主 `observe` RPC 因 view 含 `undefined` 属性报 500（J12）。
-4. **A/B 对照未跑**、`SKILL.md` 发现未验证。
+4. **A/B 对照未跑**；Skills 发现路径已在真实宿主验证（`GET /api/skill`：全局 `<configDir>/skills/` 与项目 `.opencode/skills/`），`skill.loaded` 行为记录仍未实现（OpenCode 不向插件暴露模型加载了哪个 Skill）。
 5. **CI 状态**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）由 PR #1 run `52524993274` 验证（`repo` + `host-compile` 均 pass）；第二批改动（验收器修复 + 小型任务 + CI 新步骤，commit `94d8a2d`）由 run `52526419987` 再次验证通过（`repo` 含 Python 26 + 插件 30 + first-task 6 + small-tasks 4 + 两次 dryrun；`host-compile` 真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制；EVIDENCE J15）；第三批（真实宿主无模型预检 `tools/preflight-stub/` + 证据 + 文档，commit `0ee2170`）由 run `52528040229` 验证，两 job 均 success（EVIDENCE J19）；第四批（消息已读/未读与读取回执，commit `78ee039`）由 run `52535611847` 验证，两 job 均 success（EVIDENCE J21）。**PR #1 已于 2026-12-29 合入 `main`（merge commit `090e9d3`），分支 `fix/budget-closure` 已删除，`main` CI run `52536149058` 两 job success（EVIDENCE J23）**；第五批（成员生命周期事件与状态一致性 + 初始任务可见性，ADR-0010，commit `cbb87d5`，直接在 `main`）由 run `52545442567` 验证，两 job 均 success（EVIDENCE J24）；`bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
-6. **架构分层后的已知缺口（`docs/ARCHITECTURE.md`）**：L3 Skills 层只有外部 `SKILL.md`，**没有** Skill 发现/加载/版本记录与 learned policy 接口；
-   L1/L4 已有消息读取回执（`reads` / `message.read` / `unread` / `readBy`，ADR-0009），但仍无消息已读后的行为关联分析；
+6. **架构分层后的已知缺口（`docs/ARCHITECTURE.md`）**：L3 Skills 层的发现路径与两份 Skill 已在真实宿主验证（ADR-0011），仍**没有** `skill.loaded` 加载/版本行为事件与 learned policy 接口；
+   L1/L4 已有消息读取回执（`reads` / `message.read` / `unread` / `readBy`，ADR-0009）与协作文件锁（ADR-0011，协作式，不拦截真实写入），但仍无消息已读后的行为关联分析；
    `session.execution.*` 与失败工具调用不进入可复核轨迹；
    小型任务证据包已把结果指标与协作指标分表（`result` / `collaboration`），但尚无脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。
    P2 小型协作任务（独立探索 / 私有信息汇总）契约、独立验收与无模型 dry-run 已完成（EVIDENCE J17），但 `private_aggregation` 的私有文件隔离目前只是任务约束、运行时未强制按成员隔离读取；真实模型实验未跑。
