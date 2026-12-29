@@ -3,7 +3,7 @@
 Harmes 团队运行时的 **TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主，95 例 = plugin 26 + budget 15 + v041 6 + panel 19 + gui-controller 12 + gui-render 17）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露 23/23/重启持久化/消息读取回执/成员生命周期事件/管理入口与结果回传/文件锁/唤醒治理/Skills 发现/终态投递 `msg_` id，verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25、K10）/ CI Passed（PR #1 已合入 `main`；v0.4 提交 `76e1fad`/`0b04e00` 由 run `52554707251` 验证；v0.4.1 见 EVIDENCE K）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）、成员生命周期事件（ADR-0010）、v0.4 团队管理入口（ADR-0011）与 v0.4.1 用量拆分/终态幂等/重叠启发式/只读面板（ADR-0012）已实现、未 Live Verified`。
+> 状态：`Implemented / Unit Tested（本地假宿主，95 例 = plugin 26 + budget 15 + v041 6 + panel 19 + gui-controller 12 + gui-render 17）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露 23/23/重启持久化/消息读取回执/成员生命周期事件/管理入口与结果回传/文件锁/唤醒治理/Skills 发现/终态投递 `msg_` id，verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25、K10）/ CI Passed（PR #1 已合入 `main`；v0.4 提交 `76e1fad`/`0b04e00` 由 run `52554707251` 验证；v0.4.1 提交 `fce32d3` 由 run `52566146303` 验证两 job success）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）、成员生命周期事件（ADR-0010）、v0.4 团队管理入口（ADR-0011）与 v0.4.1 用量拆分/终态幂等/重叠启发式/只读面板（ADR-0012）已实现、未 Live Verified`。
 > 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
 > 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
 > 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。
