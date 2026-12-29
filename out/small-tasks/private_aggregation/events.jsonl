@@ -1,16 +1,23 @@
-{"teamID":"team_xc40domb","seq":1,"at":1798552511230,"type":"team.created","data":{"objective":"三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。","members":["A","B","C"]}}
-{"teamID":"team_xc40domb","seq":2,"at":1798552511230,"type":"team.bootstrapped","data":{"members":3}}
-{"teamID":"team_xc40domb","seq":3,"at":1798552511231,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"收集三条私有线索，计算并写入 answer.json","deps":[]}}
-{"teamID":"team_xc40domb","seq":4,"at":1798552511232,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"独立复核 answer.json 与三条私有线索","deps":["t1"]}}
-{"teamID":"team_xc40domb","seq":5,"at":1798552511233,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B"],"performative":"message","refs":[]}}
-{"teamID":"team_xc40domb","seq":6,"at":1798552511234,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["B"],"performative":"message","refs":[]}}
-{"teamID":"team_xc40domb","seq":7,"at":1798552511234,"type":"message.read","memberID":"B","messageID":"m1","data":{"via":"observe","seq":1,"from":"A"}}
-{"teamID":"team_xc40domb","seq":8,"at":1798552511234,"type":"message.read","memberID":"B","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
-{"teamID":"team_xc40domb","seq":9,"at":1798552511235,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
-{"teamID":"team_xc40domb","seq":10,"at":1798552511237,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"private/B.txt + 收到的 A/C 私有线索消息"}}
-{"teamID":"team_xc40domb","seq":11,"at":1798552511237,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"核对 private/A.txt、消息 m1/m2 与 answer.json 的 sum/words"}}
-{"teamID":"team_xc40domb","seq":12,"at":1798552511238,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
-{"teamID":"team_xc40domb","seq":13,"at":1798552511239,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"answer.json + private/A.txt + private/B.txt + private/C.txt"}}
-{"teamID":"team_xc40domb","seq":14,"at":1798552511239,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"复核 answer.json 的 sum 与排序后的 words，与三条线索一致"}}
-{"teamID":"team_xc40domb","seq":15,"at":1798552511239,"type":"team.completed","data":{"reward":1,"tasks":2}}
-{"teamID":"team_xc40domb","seq":16,"at":1798552511240,"type":"usage.sampled","data":{"source":"observe","totalDelta":3660,"teamTokensObserved":3660,"tokenBudget":50000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1160,"baseline":0,"previous":0,"delta":1160,"memberTokens":1160},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1470,"baseline":0,"previous":0,"delta":1470,"memberTokens":1470},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1030,"baseline":0,"previous":0,"delta":1030,"memberTokens":1030}]}}
+{"teamID":"team_4xr50wvm","seq":1,"at":1798555706470,"type":"team.created","data":{"objective":"三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。","members":["A","B","C"]}}
+{"teamID":"team_4xr50wvm","seq":2,"at":1798555706470,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_4xr50wvm","seq":3,"at":1798555706471,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"收集三条私有线索，计算并写入 answer.json","deps":[]}}
+{"teamID":"team_4xr50wvm","seq":4,"at":1798555706471,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"独立复核 answer.json 与三条私有线索","deps":["t1"]}}
+{"teamID":"team_4xr50wvm","seq":5,"at":1798555706473,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B"],"performative":"message","refs":[]}}
+{"teamID":"team_4xr50wvm","seq":6,"at":1798555706474,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["B"],"performative":"message","refs":[]}}
+{"teamID":"team_4xr50wvm","seq":7,"at":1798555706475,"type":"message.read","memberID":"B","messageID":"m1","data":{"via":"observe","seq":1,"from":"A"}}
+{"teamID":"team_4xr50wvm","seq":8,"at":1798555706475,"type":"message.read","memberID":"B","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
+{"teamID":"team_4xr50wvm","seq":9,"at":1798555706476,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
+{"teamID":"team_4xr50wvm","seq":10,"at":1798555706476,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_2","status":"working","reason":"task_claimed","taskID":"t1"}}
+{"teamID":"team_4xr50wvm","seq":11,"at":1798555706477,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"private/B.txt + 收到的 A/C 私有线索消息"}}
+{"teamID":"team_4xr50wvm","seq":12,"at":1798555706477,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"available","reason":"task_completed","taskID":"t1"}}
+{"teamID":"team_4xr50wvm","seq":13,"at":1798555706478,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"核对 private/A.txt、消息 m1/m2 与 answer.json 的 sum/words"}}
+{"teamID":"team_4xr50wvm","seq":14,"at":1798555706478,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
+{"teamID":"team_4xr50wvm","seq":15,"at":1798555706478,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_3","status":"working","reason":"task_claimed","taskID":"t2"}}
+{"teamID":"team_4xr50wvm","seq":16,"at":1798555706480,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"answer.json + private/A.txt + private/B.txt + private/C.txt"}}
+{"teamID":"team_4xr50wvm","seq":17,"at":1798555706480,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"available","reason":"task_completed","taskID":"t2"}}
+{"teamID":"team_4xr50wvm","seq":18,"at":1798555706480,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"复核 answer.json 的 sum 与排序后的 words，与三条线索一致"}}
+{"teamID":"team_4xr50wvm","seq":19,"at":1798555706480,"type":"team.completed","data":{"reward":1,"tasks":2}}
+{"teamID":"team_4xr50wvm","seq":20,"at":1798555706480,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"idle","reason":"team_completed"}}
+{"teamID":"team_4xr50wvm","seq":21,"at":1798555706480,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"idle","reason":"team_completed"}}
+{"teamID":"team_4xr50wvm","seq":22,"at":1798555706480,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"idle","reason":"team_completed"}}
+{"teamID":"team_4xr50wvm","seq":23,"at":1798555706481,"type":"usage.sampled","data":{"source":"observe","totalDelta":3660,"teamTokensObserved":3660,"tokenBudget":50000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1160,"baseline":0,"previous":0,"delta":1160,"memberTokens":1160},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1470,"baseline":0,"previous":0,"delta":1470,"memberTokens":1470},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1030,"baseline":0,"previous":0,"delta":1030,"memberTokens":1030}]}}

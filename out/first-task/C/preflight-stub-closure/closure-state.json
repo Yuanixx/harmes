@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_f10doahj",
+  "id": "team_titzss4g",
   "goal": {
     "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
     "acceptance": [
@@ -16,46 +16,46 @@
     {
       "id": "A",
       "name": "Ada",
-      "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+      "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552554428,
+      "joinedAt": 1798555711682,
       "usage": {
         "baseline": 0,
         "lastObserved": 1950,
         "tokensObserved": 1950,
         "samples": 27,
-        "lastSampledAt": 1798552556328
+        "lastSampledAt": 1798555713730
       }
     },
     {
       "id": "B",
       "name": "Bo",
-      "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+      "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552554428,
+      "joinedAt": 1798555711682,
       "usage": {
         "baseline": 0,
         "lastObserved": 1560,
         "tokensObserved": 1560,
         "samples": 24,
-        "lastSampledAt": 1798552556373
+        "lastSampledAt": 1798555713756
       }
     },
     {
       "id": "C",
       "name": "Cy",
-      "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+      "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552554428,
+      "joinedAt": 1798555711682,
       "usage": {
         "baseline": 0,
         "lastObserved": 1040,
         "tokensObserved": 1040,
         "samples": 20,
-        "lastSampledAt": 1798552556372
+        "lastSampledAt": 1798555713754
       }
     }
   ],
@@ -66,8 +66,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798552554874,
-      "updatedAt": 1798552555939,
+      "createdAt": 1798555712216,
+      "updatedAt": 1798555713314,
       "owner": "B",
       "summary": "t1 produced the answer",
       "evidence": "answer.txt written by the team",
@@ -82,8 +82,8 @@
       "deps": [
         "t1"
       ],
-      "createdAt": 1798552555079,
-      "updatedAt": 1798552556190,
+      "createdAt": 1798555712419,
+      "updatedAt": 1798555713562,
       "owner": "C",
       "summary": "t2 review passed",
       "evidence": "checked answer.txt against acceptance",
@@ -95,7 +95,7 @@
     {
       "id": "m1",
       "seq": 1,
-      "at": 1798552555391,
+      "at": 1798555712738,
       "from": "B",
       "to": [
         "A"
@@ -113,16 +113,16 @@
       "reads": [
         {
           "memberID": "A",
-          "at": 1798552555679
+          "at": 1798555713021
         }
       ]
     }
   ],
   "events": [
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 1,
-      "at": 1798552554428,
+      "at": 1798555711682,
       "type": "team.created",
       "data": {
         "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
@@ -134,48 +134,54 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 2,
-      "at": 1798552554446,
+      "at": 1798555711701,
       "type": "team.bootstrapped",
       "data": {
         "members": 3
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 3,
-      "at": 1798552554473,
+      "at": 1798555711729,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 4,
-      "at": 1798552554488,
+      "at": 1798555711747,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 5,
-      "at": 1798552554504,
+      "at": 1798555711765,
       "type": "member.busy",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 6,
-      "at": 1798552554607,
+      "at": 1798555711865,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -185,7 +191,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -197,9 +203,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 7,
-      "at": 1798552554636,
+      "at": 1798555711896,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -209,7 +215,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -221,9 +227,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 8,
-      "at": 1798552554638,
+      "at": 1798555711898,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -233,7 +239,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -245,52 +251,60 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 9,
-      "at": 1798552554639,
+      "at": 1798555711899,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 10,
-      "at": 1798552554640,
+      "at": 1798555711900,
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 11,
-      "at": 1798552554642,
+      "at": 1798555711902,
       "type": "member.idle",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 12,
-      "at": 1798552554853,
+      "at": 1798555712118,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 13,
-      "at": 1798552554874,
+      "at": 1798555712216,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t1",
@@ -300,9 +314,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 14,
-      "at": 1798552554906,
+      "at": 1798555712245,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -312,7 +326,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 260,
             "baseline": 0,
@@ -324,29 +338,33 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 15,
-      "at": 1798552554941,
+      "at": 1798555712277,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 16,
-      "at": 1798552554964,
+      "at": 1798555712300,
       "type": "member.busy",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 17,
-      "at": 1798552554989,
+      "at": 1798555712324,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -356,7 +374,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 390,
             "baseline": 0,
@@ -368,20 +386,22 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 18,
-      "at": 1798552554991,
+      "at": 1798555712326,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 19,
-      "at": 1798552555019,
+      "at": 1798555712355,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -391,7 +411,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 260,
             "baseline": 0,
@@ -403,9 +423,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 20,
-      "at": 1798552555032,
+      "at": 1798555712368,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -415,7 +435,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 260,
             "baseline": 0,
@@ -427,41 +447,47 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 21,
-      "at": 1798552555033,
+      "at": 1798555712369,
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 22,
-      "at": 1798552555035,
+      "at": 1798555712371,
       "type": "member.idle",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 23,
-      "at": 1798552555063,
+      "at": 1798555712401,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 24,
-      "at": 1798552555079,
+      "at": 1798555712419,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t2",
@@ -473,9 +499,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 25,
-      "at": 1798552555106,
+      "at": 1798555712447,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -485,7 +511,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 520,
             "baseline": 0,
@@ -497,29 +523,33 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 26,
-      "at": 1798552555127,
+      "at": 1798555712470,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 27,
-      "at": 1798552555147,
+      "at": 1798555712490,
       "type": "member.busy",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 28,
-      "at": 1798552555180,
+      "at": 1798555712526,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -529,7 +559,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 650,
             "baseline": 0,
@@ -541,9 +571,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 29,
-      "at": 1798552555203,
+      "at": 1798555712551,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -553,7 +583,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 390,
             "baseline": 0,
@@ -565,9 +595,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 30,
-      "at": 1798552555204,
+      "at": 1798555712552,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -577,7 +607,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 390,
             "baseline": 0,
@@ -589,52 +619,60 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 31,
-      "at": 1798552555205,
+      "at": 1798555712553,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 32,
-      "at": 1798552555206,
+      "at": 1798555712555,
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 33,
-      "at": 1798552555207,
+      "at": 1798555712556,
       "type": "member.idle",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 34,
-      "at": 1798552555266,
+      "at": 1798555712609,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 35,
-      "at": 1798552555285,
+      "at": 1798555712627,
       "type": "task.claimed",
       "memberID": "B",
       "taskID": "t1",
@@ -643,9 +681,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 36,
-      "at": 1798552555309,
+      "at": 1798555712646,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -655,7 +693,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 520,
             "baseline": 0,
@@ -667,9 +705,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 37,
-      "at": 1798552555330,
+      "at": 1798555712682,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -679,7 +717,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 650,
             "baseline": 0,
@@ -691,9 +729,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 38,
-      "at": 1798552555391,
+      "at": 1798555712738,
       "type": "message",
       "memberID": "B",
       "messageID": "m1",
@@ -707,9 +745,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 39,
-      "at": 1798552555425,
+      "at": 1798555712759,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -719,7 +757,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 780,
             "baseline": 0,
@@ -731,19 +769,21 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 40,
-      "at": 1798552555443,
+      "at": 1798555712795,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 41,
-      "at": 1798552555469,
+      "at": 1798555712816,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -753,7 +793,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 910,
             "baseline": 0,
@@ -765,9 +805,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 42,
-      "at": 1798552555480,
+      "at": 1798555712841,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -777,7 +817,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 780,
             "baseline": 0,
@@ -789,30 +829,34 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 43,
-      "at": 1798552555482,
+      "at": 1798555712843,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 44,
-      "at": 1798552555536,
+      "at": 1798555712890,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 45,
-      "at": 1798552555599,
+      "at": 1798555712947,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -822,7 +866,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 910,
             "baseline": 0,
@@ -834,9 +878,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 46,
-      "at": 1798552555629,
+      "at": 1798555712968,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -846,7 +890,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1040,
             "baseline": 0,
@@ -858,30 +902,34 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 47,
-      "at": 1798552555631,
+      "at": 1798555712970,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 48,
-      "at": 1798552555666,
+      "at": 1798555713006,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 49,
-      "at": 1798552555679,
+      "at": 1798555713021,
       "type": "message.read",
       "memberID": "A",
       "messageID": "m1",
@@ -892,9 +940,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 50,
-      "at": 1798552555695,
+      "at": 1798555713038,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -904,7 +952,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1170,
             "baseline": 0,
@@ -916,9 +964,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 51,
-      "at": 1798552555716,
+      "at": 1798555713058,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -928,7 +976,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1300,
             "baseline": 0,
@@ -940,30 +988,34 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 52,
-      "at": 1798552555717,
+      "at": 1798555713059,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 53,
-      "at": 1798552555752,
+      "at": 1798555713096,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 54,
-      "at": 1798552555782,
+      "at": 1798555713146,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -973,7 +1025,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1430,
             "baseline": 0,
@@ -985,9 +1037,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 55,
-      "at": 1798552555800,
+      "at": 1798555713166,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -997,7 +1049,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1560,
             "baseline": 0,
@@ -1009,20 +1061,22 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 56,
-      "at": 1798552555801,
+      "at": 1798555713168,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 57,
-      "at": 1798552555849,
+      "at": 1798555713217,
       "type": "task.completed",
       "memberID": "B",
       "taskID": "t1",
@@ -1031,9 +1085,22 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
+      "teamID": "team_titzss4g",
       "seq": 58,
-      "at": 1798552555866,
+      "at": 1798555713217,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "available",
+        "reason": "task_completed",
+        "taskID": "t1"
+      }
+    },
+    {
+      "teamID": "team_titzss4g",
+      "seq": 59,
+      "at": 1798555713233,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1043,7 +1110,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 1040,
             "baseline": 0,
@@ -1055,9 +1122,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 59,
-      "at": 1798552555883,
+      "teamID": "team_titzss4g",
+      "seq": 60,
+      "at": 1798555713255,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1067,7 +1134,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 1170,
             "baseline": 0,
@@ -1079,19 +1146,21 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 60,
-      "at": 1798552555913,
+      "teamID": "team_titzss4g",
+      "seq": 61,
+      "at": 1798555713288,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 61,
-      "at": 1798552555939,
+      "teamID": "team_titzss4g",
+      "seq": 62,
+      "at": 1798555713314,
       "type": "task.verified",
       "memberID": "A",
       "taskID": "t1",
@@ -1101,9 +1170,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 62,
-      "at": 1798552555956,
+      "teamID": "team_titzss4g",
+      "seq": 63,
+      "at": 1798555713333,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1113,7 +1182,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1690,
             "baseline": 0,
@@ -1125,9 +1194,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 63,
-      "at": 1798552555974,
+      "teamID": "team_titzss4g",
+      "seq": 64,
+      "at": 1798555713355,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1137,7 +1206,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1820,
             "baseline": 0,
@@ -1149,30 +1218,34 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 64,
-      "at": 1798552555975,
+      "teamID": "team_titzss4g",
+      "seq": 65,
+      "at": 1798555713357,
       "type": "member.idle",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 65,
-      "at": 1798552556008,
+      "teamID": "team_titzss4g",
+      "seq": 66,
+      "at": 1798555713391,
       "type": "member.busy",
       "memberID": "C",
       "data": {
-        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 66,
-      "at": 1798552556022,
+      "teamID": "team_titzss4g",
+      "seq": 67,
+      "at": 1798555713405,
       "type": "task.claimed",
       "memberID": "C",
       "taskID": "t2",
@@ -1181,9 +1254,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 67,
-      "at": 1798552556039,
+      "teamID": "team_titzss4g",
+      "seq": 68,
+      "at": 1798555713421,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1193,7 +1266,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 520,
             "baseline": 0,
@@ -1205,9 +1278,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 68,
-      "at": 1798552556057,
+      "teamID": "team_titzss4g",
+      "seq": 69,
+      "at": 1798555713440,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1217,7 +1290,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 650,
             "baseline": 0,
@@ -1229,9 +1302,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 69,
-      "at": 1798552556098,
+      "teamID": "team_titzss4g",
+      "seq": 70,
+      "at": 1798555713483,
       "type": "task.completed",
       "memberID": "C",
       "taskID": "t2",
@@ -1240,9 +1313,22 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 70,
-      "at": 1798552556112,
+      "teamID": "team_titzss4g",
+      "seq": 71,
+      "at": 1798555713483,
+      "type": "member.idle",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "available",
+        "reason": "task_completed",
+        "taskID": "t2"
+      }
+    },
+    {
+      "teamID": "team_titzss4g",
+      "seq": 72,
+      "at": 1798555713500,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1252,7 +1338,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 780,
             "baseline": 0,
@@ -1264,9 +1350,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 71,
-      "at": 1798552556136,
+      "teamID": "team_titzss4g",
+      "seq": 73,
+      "at": 1798555713517,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1276,7 +1362,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 910,
             "baseline": 0,
@@ -1288,19 +1374,21 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 72,
-      "at": 1798552556165,
+      "teamID": "team_titzss4g",
+      "seq": 74,
+      "at": 1798555713548,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 73,
-      "at": 1798552556190,
+      "teamID": "team_titzss4g",
+      "seq": 75,
+      "at": 1798555713562,
       "type": "task.verified",
       "memberID": "B",
       "taskID": "t2",
@@ -1310,9 +1398,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 74,
-      "at": 1798552556190,
+      "teamID": "team_titzss4g",
+      "seq": 76,
+      "at": 1798555713562,
       "type": "team.completed",
       "data": {
         "reward": 1,
@@ -1320,9 +1408,45 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 75,
-      "at": 1798552556222,
+      "teamID": "team_titzss4g",
+      "seq": 77,
+      "at": 1798555713562,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_titzss4g",
+      "seq": 78,
+      "at": 1798555713562,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_titzss4g",
+      "seq": 79,
+      "at": 1798555713562,
+      "type": "member.idle",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_titzss4g",
+      "seq": 80,
+      "at": 1798555713600,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1332,7 +1456,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 1300,
             "baseline": 0,
@@ -1344,9 +1468,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 76,
-      "at": 1798552556295,
+      "teamID": "team_titzss4g",
+      "seq": 81,
+      "at": 1798555713681,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1356,7 +1480,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 1430,
             "baseline": 0,
@@ -1368,9 +1492,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 77,
-      "at": 1798552556328,
+      "teamID": "team_titzss4g",
+      "seq": 82,
+      "at": 1798555713730,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1380,7 +1504,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+            "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh",
             "ok": true,
             "observed": 1950,
             "baseline": 0,
@@ -1392,9 +1516,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 78,
-      "at": 1798552556372,
+      "teamID": "team_titzss4g",
+      "seq": 83,
+      "at": 1798555713754,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1404,7 +1528,7 @@
         "members": [
           {
             "memberID": "C",
-            "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+            "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt",
             "ok": true,
             "observed": 1040,
             "baseline": 0,
@@ -1416,9 +1540,9 @@
       }
     },
     {
-      "teamID": "team_f10doahj",
-      "seq": 79,
-      "at": 1798552556373,
+      "teamID": "team_titzss4g",
+      "seq": 84,
+      "at": 1798555713756,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -1428,7 +1552,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+            "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy",
             "ok": true,
             "observed": 1560,
             "baseline": 0,
@@ -1449,16 +1573,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798552554428,
-      "syncedAt": 1798552556190,
+      "adoptedAt": 1798555711682,
+      "syncedAt": 1798555713562,
       "syncs": 12
     }
   },
   "taskSeq": 2,
   "messageSeq": 1,
-  "eventSeq": 79,
-  "createdAt": 1798552554428,
-  "updatedAt": 1798552556376,
+  "eventSeq": 84,
+  "createdAt": 1798555711682,
+  "updatedAt": 1798555713760,
   "reason": "all tasks verified",
   "reward": 1
 }

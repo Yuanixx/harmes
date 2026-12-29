@@ -1,3 +1,3 @@
 member=A
-number=907
-word=wdd7306
+number=154
+word=w293bac

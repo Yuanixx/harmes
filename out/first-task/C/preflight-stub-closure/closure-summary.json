@@ -1,17 +1,17 @@
 {
-  "teamID": "team_f10doahj",
+  "teamID": "team_titzss4g",
   "sessions": [
     {
       "id": "A",
-      "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+      "sessionID": "ses_d3db9c75bffeDOpZeiSOzl7JIh"
     },
     {
       "id": "B",
-      "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+      "sessionID": "ses_d3db9c751ffepqXgxyQwSX5rFy"
     },
     {
       "id": "C",
-      "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+      "sessionID": "ses_d3db9c748ffemX0C5wltwGMFBt"
     }
   ],
   "checks": [
@@ -38,12 +38,12 @@
     {
       "name": "B received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_f10doahj · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_f10doahj · new task t2]\nAda (A) created task t2: closure t2:"
+      "detail": "[Harmes · team team_titzss4g · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_titzss4g · new task t2]\nAda (A) created task t2: closure t2:"
     },
     {
       "name": "C received task-created notices for t1 and t2",
       "ok": true,
-      "detail": "[Harmes · team team_f10doahj · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_f10doahj · new task t2]\nAda (A) created task t2: closure t2:"
+      "detail": "[Harmes · team team_titzss4g · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_titzss4g · new task t2]\nAda (A) created task t2: closure t2:"
     },
     {
       "name": "A (creator) did not receive its own task notice",
@@ -83,17 +83,17 @@
     {
       "name": "team_observe markRead records a read receipt for m1 by A",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798552555679}]"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798555713021}]"
     },
     {
       "name": "message.read event records member, message and via=observe",
       "ok": true,
-      "detail": "[{\"teamID\":\"team_f10doahj\",\"seq\":49,\"at\":1798552555679,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
+      "detail": "[{\"teamID\":\"team_titzss4g\",\"seq\":49,\"at\":1798555713021,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
     },
     {
       "name": "markRead is idempotent and read receipts are not charged to the message budget",
       "ok": true,
-      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798552555679}] events=1 messagesSpent=1"
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798555713021}] events=1 messagesSpent=1"
     },
     {
       "name": "tool team_complete executed by B",
@@ -143,12 +143,27 @@
     {
       "name": "event sequence records the message read receipt",
       "ok": true,
-      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798552555679}]}]"
+      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798555713021}]}]"
+    },
+    {
+      "name": "every member's activity is recorded as member.busy and member.idle events",
+      "ok": true,
+      "detail": "[[\"A\",[\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"member.idle:execution_finished\",\"member.busy:execution_started\",\"membe"
+    },
+    {
+      "name": "task completion returns the owner to available with member.idle(task_completed)",
+      "ok": true,
+      "detail": "[[\"B\",\"t1\"],[\"C\",\"t2\"]]"
+    },
+    {
+      "name": "completion marks active members idle and emits member.idle(team_completed)",
+      "ok": true,
+      "detail": "statuses=A:idle,B:idle,C:idle"
     },
     {
       "name": "post-completion tool call rejected with team_not_running",
       "ok": true,
-      "detail": "ERROR [team_not_running]: team team_f10doahj is completed (all tasks verified)"
+      "detail": "ERROR [team_not_running]: team team_titzss4g is completed (all tasks verified)"
     },
     {
       "name": "rejected call did not change team state",

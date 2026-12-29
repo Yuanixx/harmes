@@ -559,6 +559,7 @@ test("host events: member status follows the session execution lifecycle; delete
 test("pause/resume and audit: pause interrupts and blocks mutations, resume wakes the team, user actions carry an actor", async () => {
   const { host, sessionOf, teamID } = await boot()
   const A = sessionOf("A")
+  const C = sessionOf("C")
   await host.callTool("team_create_task", A, { title: "work" })
   await host.callTool("team_claim", A, { task: "t1" })
 
@@ -569,6 +570,12 @@ test("pause/resume and audit: pause interrupts and blocks mutations, resume wake
   const pauseEvent = state.events.find((e: any) => e.type === "team.paused")
   assert.equal(pauseEvent.data.actor, "cli:alice")
   assert.equal(pauseEvent.data.reason, "waiting for user input")
+  // Every interrupted member is recorded; pause does not fabricate offline/idle status.
+  const interrupted = state.events.filter((e: any) => e.type === "member.interrupted")
+  assert.deepEqual(interrupted.map((e: any) => e.memberID), ["A", "B", "C"])
+  assert.ok(interrupted.every((e: any) => e.data?.why === "paused"))
+  assert.equal(state.members.find((m: any) => m.id === "A").status, "working", "the claimed task stays visible while paused")
+  assert.equal(state.members.find((m: any) => m.id === "B").status, "available")
 
   // mutations are rejected while paused
   const blocked = await host.callTool("team_create_task", A, { title: "nope" })
@@ -591,9 +598,29 @@ test("pause/resume and audit: pause interrupts and blocks mutations, resume wake
   assert.equal(resumed.status, "running")
   state = await host.callRpc("get", { teamID })
   assert.equal(state.events.find((e: any) => e.type === "team.resumed").data.actor, "cli:alice")
+  assert.deepEqual(
+    state.events.filter((e: any) => e.type === "member.resumed").map((e: any) => e.memberID),
+    ["A", "B", "C"],
+  )
   assert.match(host.lastInbox(A)?.text ?? "", /resumed/)
   const again = await host.callTool("team_create_task", A, { title: "after resume" })
   assert.equal(again.output.ok, true)
+
+  // A session deleted while paused still goes offline; resume does not wake or notify it.
+  await host.callRpc("pause", { teamID, reason: "break", actor: "cli:alice" })
+  host.pushEvent("session.deleted", { sessionID: C })
+  await waitFor(
+    async () => (await host.callRpc("get", { teamID })).members.find((m: any) => m.id === "C").status === "offline",
+    "C offline while paused",
+  )
+  const resumedAgain = await host.callRpc("resume", { teamID, actor: "cli:alice" })
+  assert.equal(resumedAgain.status, "running")
+  state = await host.callRpc("get", { teamID })
+  const resumedEvents = state.events.filter((e: any) => e.type === "member.resumed")
+  assert.equal(resumedEvents.length, 5, "3 from the first resume + 2 from the second (C is offline)")
+  assert.equal(resumedEvents.filter((e: any) => e.memberID === "C").length, 1)
+  const resumedNoticesC = host.inbox(C).filter((item: any) => /resumed/.test(item.text))
+  assert.equal(resumedNoticesC.length, 1, "the offline member is not woken again")
 
   // resuming a running team is a no-op; pause from running then cancel is audited
   assert.equal((await host.callRpc("resume", { teamID })).status, "running")
@@ -831,4 +858,134 @@ test("view: observe output contains no undefined property values (real-host RPC 
   assert.equal(view.status, "running")
   assert.equal(view.tasks.length, 0)
   assert.equal(view.you.id, "A")
+})
+
+test("member lifecycle: task transitions emit busy/idle events, offline members cannot act or receive handoffs, completion leaves them offline", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+  const stateOf = async () => host.callRpc("get", { teamID })
+  const memberOf = async (id: string) => (await stateOf()).members.find((m: any) => m.id === id)
+
+  // claim: available -> working emits member.busy with reason task_claimed
+  await host.callTool("team_create_task", A, { title: "t1" })
+  await host.callTool("team_create_task", A, { title: "t2" })
+  await host.callTool("team_claim", A, { task: "t1" })
+  let state = await stateOf()
+  const claimed = state.events.filter((e: any) => e.type === "member.busy" && e.data?.reason === "task_claimed")
+  assert.equal(claimed.length, 1)
+  assert.equal(claimed[0].memberID, "A")
+  assert.equal(claimed[0].data.taskID, "t1")
+  assert.equal(claimed[0].data.status, "working")
+  assert.equal((await memberOf("A")).status, "working")
+
+  // release: working -> available emits member.idle with reason task_released
+  await host.callTool("team_release", A, { task: "t1", reason: "pausing" })
+  state = await stateOf()
+  assert.ok(
+    state.events.some(
+      (e: any) => e.type === "member.idle" && e.memberID === "A" && e.data?.reason === "task_released" && e.data?.taskID === "t1",
+    ),
+  )
+  assert.equal((await memberOf("A")).status, "available")
+
+  // handoff: A working -> available (handoff_out), B available -> working (handoff_in)
+  await host.callTool("team_claim", A, { task: "t1" })
+  const handed = await host.callTool("team_handoff", A, { task: "t1", to: "B", note: "take t1" })
+  assert.equal(handed.output.ok, true)
+  state = await stateOf()
+  assert.ok(state.events.some((e: any) => e.type === "member.idle" && e.memberID === "A" && e.data?.reason === "handoff_out"))
+  assert.ok(
+    state.events.some(
+      (e: any) => e.type === "member.busy" && e.memberID === "B" && e.data?.reason === "handoff_in" && e.data?.taskID === "t1",
+    ),
+  )
+  assert.equal((await memberOf("A")).status, "available")
+  assert.equal((await memberOf("B")).status, "working")
+
+  // complete: working -> available emits member.idle with reason task_completed
+  await host.callTool("team_complete", B, { task: "t1", summary: "t1 done" })
+  state = await stateOf()
+  assert.ok(
+    state.events.some(
+      (e: any) => e.type === "member.idle" && e.memberID === "B" && e.data?.reason === "task_completed" && e.data?.taskID === "t1",
+    ),
+  )
+  assert.equal((await memberOf("B")).status, "available")
+
+  // C's session is deleted: the member goes offline with a reason
+  host.pushEvent("session.deleted", { sessionID: C })
+  await waitFor(async () => (await memberOf("C")).status === "offline", "C offline")
+  state = await stateOf()
+  assert.ok(state.events.some((e: any) => e.type === "member.offline" && e.memberID === "C" && e.data?.reason === "session deleted"))
+
+  // an offline member cannot act, and nobody can hand it a task
+  const claimByC = await host.callTool("team_claim", C, { task: "t2" })
+  assert.equal(claimByC.output.ok, false)
+  assert.equal(claimByC.output.error.code, "member_offline")
+  const sendByC = await host.callTool("team_message", C, { to: "A", text: "still here?" })
+  assert.equal(sendByC.output.error.code, "member_offline")
+  await host.callTool("team_claim", A, { task: "t2" })
+  const handoffToC = await host.callTool("team_handoff", A, { task: "t2", to: "C", note: "nope" })
+  assert.equal(handoffToC.output.ok, false)
+  assert.equal(handoffToC.output.error.code, "member_offline")
+
+  // A verifies B's t1 (cross-verification) -> team still running because t2 is open
+  const verifiedT1 = await host.callTool("team_verify", A, { task: "t1", evidence: "checked t1" })
+  assert.equal(verifiedT1.output.ok, true)
+  assert.equal((await stateOf()).status, "running")
+
+  // complete + verify t2 -> team completes; active members become idle, offline C stays offline
+  await host.callTool("team_complete", A, { task: "t2", summary: "t2 done" })
+  await host.callTool("team_verify", B, { task: "t2", evidence: "checked t2" })
+  state = await stateOf()
+  assert.equal(state.status, "completed")
+  assert.equal(state.reward, 1)
+  assert.equal((await memberOf("A")).status, "idle")
+  assert.equal((await memberOf("B")).status, "idle")
+  assert.equal((await memberOf("C")).status, "offline")
+  const completedIdle = state.events.filter((e: any) => e.type === "member.idle" && e.data?.reason === "team_completed")
+  assert.deepEqual(completedIdle.map((e: any) => e.memberID).sort(), ["A", "B"])
+  const completedIndex = state.events.findIndex((e: any) => e.type === "team.completed")
+  assert.ok(state.events.indexOf(completedIdle[0]) > completedIndex, "member.idle(team_completed) follows team.completed")
+})
+
+test("create: initial tasks are recorded as task.created and announced to the other members after the brief", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const created = await host.callRpc("create", {
+    objective: "initial tasks",
+    acceptance: ["a"],
+    constraints: [],
+    members: [
+      { id: "A", name: "Ada" },
+      { id: "B", name: "Bo" },
+    ],
+    tasks: [{ id: "t1", title: "first initial task" }, { title: "second initial task", deps: ["t1"] }],
+    tokenBudget: 1000,
+    maxMessages: 10,
+  })
+  const sessionOf = (id: string): string => created.members.find((m: any) => m.id === id).sessionID
+  const state = await host.callRpc("get", { teamID: created.teamID })
+  const createdEvents = state.events.filter((e: any) => e.type === "task.created")
+  assert.deepEqual(createdEvents.map((e: any) => [e.taskID, e.memberID]), [
+    ["t1", "A"],
+    ["t2", "A"],
+  ])
+  const teamCreatedIndex = state.events.findIndex((e: any) => e.type === "team.created")
+  assert.ok(state.events.findIndex((e: any) => e.type === "task.created") > teamCreatedIndex)
+
+  const inboxB = host.inbox(sessionOf("B"))
+  const briefIndex = inboxB.findIndex((item) => (item.metadata?.harmes as any)?.kind === "brief")
+  const noticeIndex = (taskID: string) =>
+    inboxB.findIndex((item) => (item.metadata?.harmes as any)?.kind === "notice" && (item.metadata?.harmes as any)?.taskID === taskID)
+  assert.ok(briefIndex >= 0, "the brief is delivered first")
+  assert.ok(noticeIndex("t1") > briefIndex, "task notice follows the brief")
+  assert.ok(noticeIndex("t2") > noticeIndex("t1"), "notices keep task creation order")
+  assert.ok(inboxB[noticeIndex("t1")].text.includes("new task t1"))
+  assert.ok(inboxB[noticeIndex("t2")].text.includes("deps: t1"))
+  assert.ok(!host.inbox(sessionOf("A")).some((item) => (item.metadata?.harmes as any)?.kind === "notice"), "creator is not notified")
+  assert.equal(state.budget.messagesSpent, 0, "task notices are not charged to the message budget")
+  assert.equal(state.messages.length, 0)
 })

@@ -293,6 +293,39 @@ check("team reached completed with reward=1", closureFinal.status === "completed
 check("both tasks verified, non-author verifiers", closureFinal.tasks.length === 2 && closureFinal.tasks.every((task) => task.status === "verified" && task.verifiedBy && task.verifiedBy !== task.owner), JSON.stringify(closureFinal.tasks.map((task) => [task.id, task.owner, task.verifiedBy])))
 check("event sequence records task lifecycle and completion", ["task.created", "task.claimed", "task.completed", "task.verified", "team.completed"].every((type) => eventTypes.includes(type)), JSON.stringify(eventTypes))
 check("event sequence records the message read receipt", eventTypes.includes("message.read") && closureFinal.messages.every((message) => message.reads?.some((read) => read.memberID === "A")), JSON.stringify(closureFinal.messages.map((message) => ({ id: message.id, reads: message.reads ?? [] }))))
+check(
+  "every member's activity is recorded as member.busy and member.idle events",
+  ["A", "B", "C"].every(
+    (id) =>
+      closureFinal.events.some((event) => event.type === "member.busy" && event.memberID === id) &&
+      closureFinal.events.some((event) => event.type === "member.idle" && event.memberID === id),
+  ),
+  JSON.stringify(
+    ["A", "B", "C"].map((id) => [
+      id,
+      closureFinal.events.filter((event) => event.memberID === id && (event.type === "member.busy" || event.type === "member.idle")).map((event) => `${event.type}:${event.data?.reason ?? ""}`),
+    ]),
+  ),
+)
+check(
+  "task completion returns the owner to available with member.idle(task_completed)",
+  ["B", "C"].every((id) =>
+    closureFinal.events.some(
+      (event) => event.type === "member.idle" && event.memberID === id && event.data?.reason === "task_completed" && event.data?.status === "available",
+    ),
+  ),
+  JSON.stringify(closureFinal.events.filter((event) => event.type === "member.idle" && event.data?.reason === "task_completed").map((event) => [event.memberID, event.data?.taskID])),
+)
+check(
+  "completion marks active members idle and emits member.idle(team_completed)",
+  closureFinal.members.every((member) => member.status === "idle") &&
+    ["A", "B", "C"].every((id) =>
+      closureFinal.events.some(
+        (event) => event.type === "member.idle" && event.memberID === id && event.data?.reason === "team_completed" && event.data?.status === "idle",
+      ),
+    ),
+  `statuses=${closureFinal.members.map((member) => `${member.id}:${member.status}`).join(",")}`,
+)
 
 // 5) post-completion mutation must be rejected and not change team state.
 // The rejected call still runs a session turn, so session-activity events (member.busy /
@@ -346,10 +379,12 @@ const lifecycle = await rpc("create", {
     { id: "A", name: "Ada", model: { providerID: "stub", id: "stub-model" } },
     { id: "B", name: "Bo", model: { providerID: "stub", id: "stub-model" } },
   ],
+  tasks: [{ id: "t1", title: "lifecycle initial task" }],
   tokenBudget: 50000,
   maxMessages: 20,
 })
 const lifecycleID = lifecycle.teamID
+const lifecycleSession = (id) => lifecycle.members.find((member) => member.id === id).sessionID
 console.log("lifecycle team", lifecycleID, JSON.stringify(lifecycle.members))
 
 await waitFor(async () => {
@@ -359,9 +394,37 @@ await waitFor(async () => {
   return bootstrapped && idles >= 2 ? state : undefined
 }, "lifecycle bootstrap")
 
+// Initial tasks passed at creation: recorded as task.created and announced like later tasks.
+const lifecycleBoot = await rpc("get", { teamID: lifecycleID })
+const initialTaskEvents = lifecycleBoot.events.filter((event) => event.type === "task.created" && event.taskID === "t1" && event.memberID === "A")
+check(
+  "initial task passed at creation is recorded as task.created",
+  lifecycleBoot.tasks.length === 1 && lifecycleBoot.tasks[0].id === "t1" && initialTaskEvents.length === 1,
+  `tasks=${lifecycleBoot.tasks.length} task.created=${initialTaskEvents.length} events=${lifecycleBoot.events.slice(0, 4).map((event) => event.type).join(",")}`,
+)
+const initialNoticeB = (await syntheticMessages(lifecycleSession("B"))).filter(
+  (item) => item.metadata?.harmes?.kind === "notice" && item.metadata?.harmes?.taskID === "t1" && item.metadata?.harmes?.teamID === lifecycleID,
+)
+const initialNoticeA = (await syntheticMessages(lifecycleSession("A"))).filter(
+  (item) => item.metadata?.harmes?.kind === "notice" && item.metadata?.harmes?.taskID === "t1",
+)
+check(
+  "initial task notice reaches the other member only",
+  initialNoticeB.length === 1 && initialNoticeA.length === 0 && (initialNoticeB[0].text ?? "").includes("new task t1"),
+  `B=${initialNoticeB.length} A=${initialNoticeA.length}`,
+)
+
 const paused = await rpc("pause", { teamID: lifecycleID, reason: "preflight pause", actor: "preflight" })
 const sPaused = await rpc("get", { teamID: lifecycleID })
 check("pause moves team to paused and records team.paused", paused.status === "paused" && sPaused.status === "paused" && sPaused.events.some((event) => event.type === "team.paused"), `status=${sPaused.status} events=${sPaused.events.map((e) => e.type).slice(-3).join(",")}`)
+const interruptedEvents = sPaused.events.filter((event) => event.type === "member.interrupted")
+check(
+  "pause interrupts every active member and records member.interrupted(why=paused)",
+  interruptedEvents.length === 2 &&
+    interruptedEvents.every((event) => event.memberID && event.data?.why === "paused" && event.data?.sessionID) &&
+    sPaused.members.every((member) => member.status !== "offline"),
+  `interrupted=${interruptedEvents.length} status=${sPaused.members.map((member) => `${member.id}:${member.status}`).join(",")}`,
+)
 const tellWhilePaused = await rpcExpectError("tell", { teamID: lifecycleID, to: "A", text: "should be rejected while paused" })
 const sPaused2 = await rpc("get", { teamID: lifecycleID })
 check("mutation while paused is rejected and not stored", !!tellWhilePaused && sPaused2.messages.length === 0, String(tellWhilePaused).slice(0, 140))
@@ -369,6 +432,12 @@ check("mutation while paused is rejected and not stored", !!tellWhilePaused && s
 const resumed = await rpc("resume", { teamID: lifecycleID, actor: "preflight" })
 const sResumed = await rpc("get", { teamID: lifecycleID })
 check("resume restores running and records team.resumed", resumed.status === "running" && sResumed.status === "running" && sResumed.events.some((event) => event.type === "team.resumed"), `status=${sResumed.status}`)
+const resumedMemberEvents = sResumed.events.filter((event) => event.type === "member.resumed")
+check(
+  "resume records member.resumed for every active member",
+  resumedMemberEvents.length === 2 && resumedMemberEvents.every((event) => event.memberID && event.data?.sessionID),
+  `member.resumed=${resumedMemberEvents.length} members=${resumedMemberEvents.map((event) => event.memberID).join(",")}`,
+)
 
 const cancelled = await rpc("cancel", { teamID: lifecycleID, reason: "preflight cancel", actor: "preflight" })
 const sCancelled = await rpc("get", { teamID: lifecycleID })
@@ -384,7 +453,7 @@ writeJson("lifecycle-summary.json", {
   teamID: lifecycleID,
   sessions: lifecycle.members.map((m) => ({ id: m.id, sessionID: m.sessionID })),
   events: lifecycleFinal.events.map((event) => ({ seq: event.seq, type: event.type, memberID: event.memberID ?? null, data: event.data ?? null })),
-  checks: checks.slice(-6),
+  checks: checks.slice(-10),
 })
 
 // ================================================================ tool registration surface

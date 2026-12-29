@@ -1,8 +1,8 @@
 {
   "schema": "harmes.small-task.evidence.v1",
-  "generatedAt": "2026-12-29T13:55:10.915Z",
+  "generatedAt": "2026-12-29T14:48:26.166Z",
   "mode": "dryrun",
-  "runID": "dryrun-team_pftkwx69",
+  "runID": "dryrun-team_61muswp4",
   "driver": "FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)",
   "models": null,
   "task": {
@@ -33,8 +33,8 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798552510858,
-      "syncedAt": 1798552510890,
+      "adoptedAt": 1798555706110,
+      "syncedAt": 1798555706143,
       "syncs": 27
     }
   },
@@ -82,12 +82,12 @@
     ]
   },
   "timing": {
-    "startedAt": 1798552510857,
-    "finishedAt": 1798552510901,
+    "startedAt": 1798555706108,
+    "finishedAt": 1798555706152,
     "wallMs": 44
   },
   "counts": {
-    "events": 29,
+    "events": 40,
     "messages": 3,
     "tasks": 4
   },
@@ -190,30 +190,30 @@
       "flagged": [
         {
           "file": "part-a.txt",
-          "code": "33647229"
+          "code": "ab99b7ba"
         },
         {
           "file": "part-b.txt",
-          "code": "2d5a0f2c"
+          "code": "f4bd166d"
         },
         {
           "file": "part-c.txt",
-          "code": "a7080c73"
+          "code": "a0cfbadb"
         }
       ]
     },
     "observed": [
       {
         "file": "part-a.txt",
-        "code": "33647229"
+        "code": "ab99b7ba"
       },
       {
         "file": "part-b.txt",
-        "code": "2d5a0f2c"
+        "code": "f4bd166d"
       },
       {
         "file": "part-c.txt",
-        "code": "a7080c73"
+        "code": "a0cfbadb"
       }
     ]
   },

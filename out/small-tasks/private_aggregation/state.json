@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_xc40domb",
+  "id": "team_4xr50wvm",
   "goal": {
     "objective": "三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。",
     "acceptance": [
@@ -24,13 +24,13 @@
       "sessionID": "ses_1",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552511230,
+      "joinedAt": 1798555706470,
       "usage": {
         "baseline": 0,
         "lastObserved": 1160,
         "tokensObserved": 1160,
         "samples": 13,
-        "lastSampledAt": 1798552511240
+        "lastSampledAt": 1798555706481
       }
     },
     {
@@ -39,13 +39,13 @@
       "sessionID": "ses_2",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552511230,
+      "joinedAt": 1798555706470,
       "usage": {
         "baseline": 0,
         "lastObserved": 1470,
         "tokensObserved": 1470,
         "samples": 13,
-        "lastSampledAt": 1798552511240
+        "lastSampledAt": 1798555706481
       }
     },
     {
@@ -54,13 +54,13 @@
       "sessionID": "ses_3",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798552511230,
+      "joinedAt": 1798555706470,
       "usage": {
         "baseline": 0,
         "lastObserved": 1030,
         "tokensObserved": 1030,
         "samples": 13,
-        "lastSampledAt": 1798552511240
+        "lastSampledAt": 1798555706481
       }
     }
   ],
@@ -71,10 +71,10 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798552511231,
-      "updatedAt": 1798552511237,
+      "createdAt": 1798555706471,
+      "updatedAt": 1798555706478,
       "owner": "B",
-      "summary": "合并 A/B/C 三条线索：sum=2473，words=w7e1add,wb276c2,wdd7306",
+      "summary": "合并 A/B/C 三条线索：sum=1874，words=w293bac,w941f18,wa63293",
       "evidence": "private/B.txt + 收到的 A/C 私有线索消息",
       "verifiedBy": "A",
       "verifyEvidence": "核对 private/A.txt、消息 m1/m2 与 answer.json 的 sum/words"
@@ -87,8 +87,8 @@
       "deps": [
         "t1"
       ],
-      "createdAt": 1798552511232,
-      "updatedAt": 1798552511239,
+      "createdAt": 1798555706471,
+      "updatedAt": 1798555706480,
       "owner": "C",
       "summary": "answer.json 与三条私有线索一致，words 已按字典序升序",
       "evidence": "answer.json + private/A.txt + private/B.txt + private/C.txt",
@@ -100,13 +100,13 @@
     {
       "id": "m1",
       "seq": 1,
-      "at": 1798552511233,
+      "at": 1798555706473,
       "from": "A",
       "to": [
         "B"
       ],
       "performative": "message",
-      "text": "我的私有线索：number=907 word=wdd7306",
+      "text": "我的私有线索：number=154 word=w293bac",
       "refs": [],
       "cost": 8,
       "deliveries": [
@@ -118,20 +118,20 @@
       "reads": [
         {
           "memberID": "B",
-          "at": 1798552511234
+          "at": 1798555706475
         }
       ]
     },
     {
       "id": "m2",
       "seq": 2,
-      "at": 1798552511234,
+      "at": 1798555706474,
       "from": "C",
       "to": [
         "B"
       ],
       "performative": "message",
-      "text": "我的私有线索：number=684 word=wb276c2",
+      "text": "我的私有线索：number=943 word=w941f18",
       "refs": [],
       "cost": 8,
       "deliveries": [
@@ -143,16 +143,16 @@
       "reads": [
         {
           "memberID": "B",
-          "at": 1798552511234
+          "at": 1798555706475
         }
       ]
     }
   ],
   "events": [
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 1,
-      "at": 1798552511230,
+      "at": 1798555706470,
       "type": "team.created",
       "data": {
         "objective": "三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。",
@@ -164,18 +164,18 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 2,
-      "at": 1798552511230,
+      "at": 1798555706470,
       "type": "team.bootstrapped",
       "data": {
         "members": 3
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 3,
-      "at": 1798552511231,
+      "at": 1798555706471,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t1",
@@ -185,9 +185,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 4,
-      "at": 1798552511232,
+      "at": 1798555706471,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t2",
@@ -199,9 +199,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 5,
-      "at": 1798552511233,
+      "at": 1798555706473,
       "type": "message",
       "memberID": "A",
       "messageID": "m1",
@@ -215,9 +215,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 6,
-      "at": 1798552511234,
+      "at": 1798555706474,
       "type": "message",
       "memberID": "C",
       "messageID": "m2",
@@ -231,9 +231,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 7,
-      "at": 1798552511234,
+      "at": 1798555706475,
       "type": "message.read",
       "memberID": "B",
       "messageID": "m1",
@@ -244,9 +244,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 8,
-      "at": 1798552511234,
+      "at": 1798555706475,
       "type": "message.read",
       "memberID": "B",
       "messageID": "m2",
@@ -257,9 +257,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 9,
-      "at": 1798552511235,
+      "at": 1798555706476,
       "type": "task.claimed",
       "memberID": "B",
       "taskID": "t1",
@@ -268,9 +268,22 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
+      "teamID": "team_4xr50wvm",
       "seq": 10,
-      "at": 1798552511237,
+      "at": 1798555706476,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_2",
+        "status": "working",
+        "reason": "task_claimed",
+        "taskID": "t1"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 11,
+      "at": 1798555706477,
       "type": "task.completed",
       "memberID": "B",
       "taskID": "t1",
@@ -279,9 +292,22 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 11,
-      "at": 1798552511237,
+      "teamID": "team_4xr50wvm",
+      "seq": 12,
+      "at": 1798555706477,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_2",
+        "status": "available",
+        "reason": "task_completed",
+        "taskID": "t1"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 13,
+      "at": 1798555706478,
       "type": "task.verified",
       "memberID": "A",
       "taskID": "t1",
@@ -291,9 +317,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 12,
-      "at": 1798552511238,
+      "teamID": "team_4xr50wvm",
+      "seq": 14,
+      "at": 1798555706478,
       "type": "task.claimed",
       "memberID": "C",
       "taskID": "t2",
@@ -302,9 +328,22 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 13,
-      "at": 1798552511239,
+      "teamID": "team_4xr50wvm",
+      "seq": 15,
+      "at": 1798555706478,
+      "type": "member.busy",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_3",
+        "status": "working",
+        "reason": "task_claimed",
+        "taskID": "t2"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 16,
+      "at": 1798555706480,
       "type": "task.completed",
       "memberID": "C",
       "taskID": "t2",
@@ -313,9 +352,22 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 14,
-      "at": 1798552511239,
+      "teamID": "team_4xr50wvm",
+      "seq": 17,
+      "at": 1798555706480,
+      "type": "member.idle",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_3",
+        "status": "available",
+        "reason": "task_completed",
+        "taskID": "t2"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 18,
+      "at": 1798555706480,
       "type": "task.verified",
       "memberID": "B",
       "taskID": "t2",
@@ -325,9 +377,9 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 15,
-      "at": 1798552511239,
+      "teamID": "team_4xr50wvm",
+      "seq": 19,
+      "at": 1798555706480,
       "type": "team.completed",
       "data": {
         "reward": 1,
@@ -335,9 +387,45 @@
       }
     },
     {
-      "teamID": "team_xc40domb",
-      "seq": 16,
-      "at": 1798552511240,
+      "teamID": "team_4xr50wvm",
+      "seq": 20,
+      "at": 1798555706480,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_1",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 21,
+      "at": 1798555706480,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_2",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 22,
+      "at": 1798555706480,
+      "type": "member.idle",
+      "memberID": "C",
+      "data": {
+        "sessionID": "ses_3",
+        "status": "idle",
+        "reason": "team_completed"
+      }
+    },
+    {
+      "teamID": "team_4xr50wvm",
+      "seq": 23,
+      "at": 1798555706481,
       "type": "usage.sampled",
       "data": {
         "source": "observe",
@@ -388,16 +476,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798552511230,
-      "syncedAt": 1798552511240,
+      "adoptedAt": 1798555706470,
+      "syncedAt": 1798555706481,
       "syncs": 13
     }
   },
   "taskSeq": 2,
   "messageSeq": 2,
-  "eventSeq": 16,
-  "createdAt": 1798552511230,
-  "updatedAt": 1798552511240,
+  "eventSeq": 23,
+  "createdAt": 1798555706470,
+  "updatedAt": 1798555706481,
   "reason": "all tasks verified",
   "reward": 1
 }

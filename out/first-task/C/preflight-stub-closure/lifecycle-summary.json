@@ -1,13 +1,13 @@
 {
-  "teamID": "team_04io1n35",
+  "teamID": "team_2yhd3u9t",
   "sessions": [
     {
       "id": "A",
-      "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
+      "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh"
     },
     {
       "id": "B",
-      "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
+      "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN"
     }
   ],
   "events": [
@@ -25,6 +25,15 @@
     },
     {
       "seq": 2,
+      "type": "task.created",
+      "memberID": "A",
+      "data": {
+        "title": "lifecycle initial task",
+        "deps": []
+      }
+    },
+    {
+      "seq": 3,
       "type": "team.bootstrapped",
       "memberID": null,
       "data": {
@@ -32,23 +41,27 @@
       }
     },
     {
-      "seq": 3,
+      "seq": 4,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
-      }
-    },
-    {
-      "seq": 4,
-      "type": "member.busy",
-      "memberID": "B",
-      "data": {
-        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
       "seq": 5,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+        "status": "working",
+        "reason": "execution_started"
+      }
+    },
+    {
+      "seq": 6,
       "type": "usage.sampled",
       "memberID": null,
       "data": {
@@ -59,7 +72,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+            "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -68,15 +81,6 @@
             "memberTokens": 130
           }
         ]
-      }
-    },
-    {
-      "seq": 6,
-      "type": "member.idle",
-      "memberID": "A",
-      "data": {
-        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
-        "outcome": "session.execution.succeeded"
       }
     },
     {
@@ -91,7 +95,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+            "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -105,14 +109,50 @@
     {
       "seq": 8,
       "type": "member.idle",
-      "memberID": "B",
+      "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
+        "status": "available",
+        "reason": "execution_finished",
         "outcome": "session.execution.succeeded"
       }
     },
     {
       "seq": 9,
+      "type": "usage.sampled",
+      "memberID": null,
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 390,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "B",
+            "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+            "ok": true,
+            "observed": 260,
+            "baseline": 0,
+            "previous": 130,
+            "delta": 130,
+            "memberTokens": 260
+          }
+        ]
+      }
+    },
+    {
+      "seq": 10,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+        "status": "available",
+        "reason": "execution_finished",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "seq": 11,
       "type": "team.paused",
       "memberID": null,
       "data": {
@@ -121,7 +161,25 @@
       }
     },
     {
-      "seq": 10,
+      "seq": 12,
+      "type": "member.interrupted",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
+        "why": "paused"
+      }
+    },
+    {
+      "seq": 13,
+      "type": "member.interrupted",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+        "why": "paused"
+      }
+    },
+    {
+      "seq": 14,
       "type": "team.resumed",
       "memberID": null,
       "data": {
@@ -129,23 +187,43 @@
       }
     },
     {
-      "seq": 11,
+      "seq": 15,
+      "type": "member.resumed",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh"
+      }
+    },
+    {
+      "seq": 16,
+      "type": "member.resumed",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN"
+      }
+    },
+    {
+      "seq": 17,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "seq": 12,
+      "seq": 18,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+        "status": "working",
+        "reason": "execution_started"
       }
     },
     {
-      "seq": 13,
+      "seq": 19,
       "type": "team.cancelled",
       "memberID": null,
       "data": {
@@ -154,29 +232,46 @@
       }
     },
     {
-      "seq": 14,
+      "seq": 20,
       "type": "member.offline",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+        "sessionID": "ses_d3db9be86ffeg9ehhU5BpDTcWh",
+        "status": "offline",
         "reason": "cancelled"
       }
     },
     {
-      "seq": 15,
+      "seq": 21,
       "type": "member.offline",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+        "sessionID": "ses_d3db9be7dffeb9J9kEeauE01hN",
+        "status": "offline",
         "reason": "cancelled"
       }
     }
   ],
   "checks": [
     {
+      "name": "initial task passed at creation is recorded as task.created",
+      "ok": true,
+      "detail": "tasks=1 task.created=1 events=team.created,task.created,team.bootstrapped,member.busy"
+    },
+    {
+      "name": "initial task notice reaches the other member only",
+      "ok": true,
+      "detail": "B=1 A=0"
+    },
+    {
       "name": "pause moves team to paused and records team.paused",
       "ok": true,
-      "detail": "status=paused events=usage.sampled,member.idle,team.paused"
+      "detail": "status=paused events=team.paused,member.interrupted,member.interrupted"
+    },
+    {
+      "name": "pause interrupts every active member and records member.interrupted(why=paused)",
+      "ok": true,
+      "detail": "interrupted=2 status=A:available,B:available"
     },
     {
       "name": "mutation while paused is rejected and not stored",
@@ -187,6 +282,11 @@
       "name": "resume restores running and records team.resumed",
       "ok": true,
       "detail": "status=running"
+    },
+    {
+      "name": "resume records member.resumed for every active member",
+      "ok": true,
+      "detail": "member.resumed=2 members=A,B"
     },
     {
       "name": "cancel sets cancelled/reward=0 and records team.cancelled",

@@ -1,9 +1,9 @@
 {
   "base": "http://127.0.0.1:4198",
-  "at": "2026-12-29T13:55:58.678Z",
+  "at": "2026-12-29T14:48:36.105Z",
   "ok": true,
-  "closureTeamID": "team_f10doahj",
-  "lifecycleTeamID": "team_04io1n35",
+  "closureTeamID": "team_titzss4g",
+  "lifecycleTeamID": "team_2yhd3u9t",
   "syntheticCounts": {
     "A": 3,
     "B": 4,
@@ -13,12 +13,12 @@
     {
       "name": "closure team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_f10doahj status=completed events=81"
+      "detail": "team=team_titzss4g status=completed events=86"
     },
     {
       "name": "lifecycle team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_04io1n35 status=cancelled events=15"
+      "detail": "team=team_2yhd3u9t status=cancelled events=21"
     },
     {
       "name": "restored closure team is completed with reward=1 and 2 verified tasks",

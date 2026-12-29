@@ -10,6 +10,7 @@
 
 import type {
   DeliveryResult,
+  MemberStatus,
   MemberUsage,
   Performative,
   TeamEvent,
@@ -332,6 +333,44 @@ export class HarmesRuntime {
   }
 
   /**
+   * Members whose session is gone are offline: they can still be observed, but they cannot act
+   * for the team (claim/complete/verify/send/handoff) or receive a task. Keeping this check at the
+   * boundary stops a deleted session from leaving work in limbo or verifying on someone's behalf.
+   */
+  private requireActiveMember(state: TeamState, memberID: string): TeamMember {
+    const member = this.member(state, memberID)
+    if (member.status === "offline") {
+      throw new TeamError(
+        "member_offline",
+        `member ${memberID} is offline (its session is gone); it cannot act for the team any more`,
+      )
+    }
+    return member
+  }
+
+  /**
+   * Single place where a member status changes, so state and event log can never drift apart:
+   * only a real transition emits an event (`member.busy` for working, `member.idle` for
+   * available/idle, `member.offline` for offline) carrying `status` and the reason.
+   */
+  private setMemberStatus(
+    state: TeamState,
+    memberID: string,
+    next: MemberStatus,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    data: Record<string, unknown> = {},
+  ): boolean {
+    const member = this.member(state, memberID)
+    if (member.status === next) return false
+    member.status = next
+    const payload = { sessionID: member.sessionID, status: next, ...data }
+    if (next === "offline") ev("member.offline", { memberID, data: payload })
+    else if (next === "working") ev("member.busy", { memberID, data: payload })
+    else ev("member.idle", { memberID, data: payload })
+    return true
+  }
+
+  /**
    * Resolves a member reference for addressing: canonical member id first, then exact
    * (case-insensitive) display name. Models sometimes address teammates by name ("Bo") instead
    * of id ("B"); accepting both avoids silent-looking delivery failures, while ambiguous names
@@ -401,7 +440,9 @@ export class HarmesRuntime {
    *  - execution started            -> member is busy ("working") even before claiming a task
    *  - execution finished/failed    -> back to "available" (unless they still hold a claimed task)
    *  - session deleted              -> "offline" (never messaged or interrupted again)
-   * Unknown sessions / non-running teams are ignored; the runtime never fails a host event.
+   * Unknown sessions are ignored; the runtime never fails a host event. Terminal teams
+   * (completed / cancelled / budget_exhausted) are frozen and ignore every late host event;
+   * a paused team still tracks session deletion so `resume` does not wake a dead session.
    */
   async noteSessionEvent(type: string, sessionID: string): Promise<void> {
     const teams = await this.store.list()
@@ -409,19 +450,16 @@ export class HarmesRuntime {
       const member = state.members.find((m) => m.sessionID === sessionID)
       if (!member) continue
       await this.tx(state.id, (current, ev) => {
-        if (current.status !== "running") return
+        if (current.status !== "running" && current.status !== "paused") return
         const target = current.members.find((m) => m.id === member.id)
         if (!target || target.status === "offline") return
-        if (type === "session.execution.started") {
-          if (target.status !== "working") {
-            target.status = "working"
-            ev("member.busy", { memberID: target.id, data: { sessionID } })
-          }
+        if (type === "session.deleted") {
+          this.setMemberStatus(current, target.id, "offline", ev, { reason: "session deleted" })
           return
         }
-        if (type === "session.deleted") {
-          target.status = "offline"
-          ev("member.offline", { memberID: target.id, data: { sessionID, reason: "session deleted" } })
+        if (current.status !== "running") return
+        if (type === "session.execution.started") {
+          this.setMemberStatus(current, target.id, "working", ev, { reason: "execution_started" })
           return
         }
         if (
@@ -429,9 +467,8 @@ export class HarmesRuntime {
           type === "session.execution.failed" ||
           type === "session.execution.interrupted"
         ) {
-          if (!this.currentTaskOf(current, target.id) && target.status !== "available") {
-            target.status = "available"
-            ev("member.idle", { memberID: target.id, data: { sessionID, outcome: type } })
+          if (!this.currentTaskOf(current, target.id)) {
+            this.setMemberStatus(current, target.id, "available", ev, { reason: "execution_finished", outcome: type })
           }
         }
       })
@@ -525,7 +562,13 @@ export class HarmesRuntime {
 
     let pendingTasks = input.tasks ?? []
     for (const spec of pendingTasks) {
-      const id = spec.id ?? `t${++state.taskSeq}`
+      let id = spec.id ?? ""
+      if (id.length === 0) {
+        // Skip ids already taken by explicitly named tasks so a mixed list cannot collide.
+        do {
+          id = `t${++state.taskSeq}`
+        } while (state.tasks.some((t) => t.id === id))
+      }
       if (state.tasks.some((t) => t.id === id)) throw new TeamError("task_exists", `duplicate task id: ${id}`)
       const createdBy = spec.createdBy ?? state.members[0].id
       this.member(state, createdBy)
@@ -548,16 +591,24 @@ export class HarmesRuntime {
     }
 
     await this.mutex.run(teamID, async () => {
-      const event: TeamEvent = {
-        teamID: state.id,
-        seq: ++state.eventSeq,
-        at: now,
-        type: "team.created",
-        data: { objective, members: state.members.map((m) => m.id) },
+      const created: TeamEvent[] = []
+      const push = (type: string, fields: Partial<TeamEvent> = {}): TeamEvent => {
+        const event: TeamEvent = { teamID: state.id, seq: ++state.eventSeq, at: now, type, ...fields }
+        state.events.push(event)
+        created.push(event)
+        return event
       }
-      state.events.push(event)
+      push("team.created", { data: { objective, members: state.members.map((m) => m.id) } })
+      // Initial tasks are real tasks too: record their creation so the event log matches the task table.
+      for (const task of state.tasks) {
+        push("task.created", {
+          memberID: task.createdBy,
+          taskID: task.id,
+          data: { title: task.title, deps: task.deps },
+        })
+      }
       await this.store.save(state)
-      this.host.emit?.(event)
+      for (const event of created) this.host.emit?.(event)
     })
     return state
   }
@@ -578,6 +629,8 @@ export class HarmesRuntime {
           ev("brief.delivery_failed", { memberID: member.id, data: { error: String(error) } })
         }
       }
+      // Tasks passed at creation are announced like later ones, after every brief has been delivered.
+      for (const task of state.tasks) await this.announceTask(state, ev, task)
       ev("team.bootstrapped", { data: { members: state.members.length } })
     })
   }
@@ -1015,6 +1068,27 @@ export class HarmesRuntime {
 
   // ------------------------------------------------------------------ tasks
 
+  /** Runtime notice for a new task (not charged to the message budget). */
+  private taskNoticeText(state: TeamState, task: TeamTask): string {
+    const creator = this.member(state, task.createdBy)
+    return (
+      `[Harmes · team ${state.id} · new task ${task.id}]\n` +
+      `${creator.name} (${creator.id}) created task ${task.id}: ${task.title}${task.deps.length > 0 ? ` (deps: ${task.deps.join(", ")})` : ""}.\n` +
+      `Call team_observe to see the full task table, then team_claim ${task.id} if it serves the shared goal.`
+    )
+  }
+
+  private async announceTask(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    task: TeamTask,
+  ): Promise<void> {
+    await this.notice(state, ev, this.taskNoticeText(state, task), {
+      excludeMemberID: task.createdBy,
+      taskID: task.id,
+    })
+  }
+
   async addTask(
     teamID: string,
     memberID: string,
@@ -1023,7 +1097,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const title = input.title.trim()
       if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
       const deps = [...new Set(input.deps ?? [])]
@@ -1048,15 +1122,7 @@ export class HarmesRuntime {
       ev("task.created", { memberID, taskID: id, data: { title, deps } })
       // A new task is pushed to the other members as a runtime notice (not charged to the
       // message budget): in run-2 members observed once before tasks existed and never saw them.
-      const creator = this.member(state, memberID)
-      await this.notice(
-        state,
-        ev,
-        `[Harmes · team ${state.id} · new task ${id}]\n` +
-          `${creator.name} (${creator.id}) created task ${id}: ${title}${deps.length > 0 ? ` (deps: ${deps.join(", ")})` : ""}.\n` +
-          `Call team_observe to see the full task table, then team_claim ${id} if it serves the shared goal.`,
-        { excludeMemberID: memberID, taskID: id },
-      )
+      await this.announceTask(state, ev, task)
       return { state, task }
     })
   }
@@ -1065,7 +1131,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const task = this.task(state, taskID)
       if (task.status !== "open") {
         throw new TeamError("task_not_open", `task ${taskID} is ${task.status}${task.owner ? ` (owner ${task.owner})` : ""}`)
@@ -1083,8 +1149,8 @@ export class HarmesRuntime {
       task.status = "claimed"
       task.owner = memberID
       task.updatedAt = this.host.now()
-      this.member(state, memberID).status = "working"
       ev("task.claimed", { memberID, taskID, data: { owner: memberID } })
+      this.setMemberStatus(state, memberID, "working", ev, { reason: "task_claimed", taskID })
       return { state, task }
     })
   }
@@ -1097,7 +1163,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const taskID = input.taskID ?? this.currentTaskOf(state, memberID)?.id
       if (!taskID) throw new TeamError("no_task", "you do not hold a task to release")
       const task = this.task(state, taskID)
@@ -1107,8 +1173,8 @@ export class HarmesRuntime {
       task.status = "open"
       delete task.owner
       task.updatedAt = this.host.now()
-      this.member(state, memberID).status = "available"
       ev("task.released", { memberID, taskID, data: { reason: input.reason ?? "" } })
+      this.setMemberStatus(state, memberID, "available", ev, { reason: "task_released", taskID })
       return { state, taskID }
     })
   }
@@ -1121,9 +1187,12 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const recipient = this.resolveMemberRef(state, input.to)
       if (recipient.id === memberID) throw new TeamError("invalid_handoff", "you cannot hand a task to yourself")
+      if (recipient.status === "offline") {
+        throw new TeamError("member_offline", `cannot hand off task ${input.taskID} to ${recipient.id}: the member is offline`)
+      }
       const task = this.task(state, input.taskID)
       if (task.owner !== memberID || task.status !== "claimed") {
         throw new TeamError("not_owner", `task ${input.taskID} is not claimed by you`)
@@ -1136,9 +1205,9 @@ export class HarmesRuntime {
       await this.ensureBudget(state, ev)
       task.owner = recipient.id
       task.updatedAt = this.host.now()
-      this.member(state, memberID).status = "available"
-      this.member(state, recipient.id).status = "working"
       ev("task.handoff", { memberID, taskID: task.id, data: { from: memberID, to: recipient.id } })
+      this.setMemberStatus(state, memberID, "available", ev, { reason: "handoff_out", taskID: task.id, to: recipient.id })
+      this.setMemberStatus(state, recipient.id, "working", ev, { reason: "handoff_in", taskID: task.id, from: memberID })
       const { message } = await this.sendLocked(state, ev, memberID, {
         performative: "handoff",
         to: recipient.id,
@@ -1157,7 +1226,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const task = this.task(state, input.taskID)
       if (task.owner !== memberID || task.status !== "claimed") {
         throw new TeamError("not_owner", `task ${input.taskID} is not claimed by you`)
@@ -1168,8 +1237,8 @@ export class HarmesRuntime {
       task.summary = summary
       task.evidence = input.evidence?.trim() || undefined
       task.updatedAt = this.host.now()
-      this.member(state, memberID).status = "available"
       ev("task.completed", { memberID, taskID: task.id, data: { evidence: task.evidence ?? "" } })
+      this.setMemberStatus(state, memberID, "available", ev, { reason: "task_completed", taskID: task.id })
       return { state, task }
     })
   }
@@ -1182,7 +1251,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       const task = this.task(state, input.taskID)
       const evidence = input.evidence.trim()
       if (evidence.length === 0) {
@@ -1211,8 +1280,12 @@ export class HarmesRuntime {
     state.status = "completed"
     state.reason = "all tasks verified"
     state.reward = 1
-    for (const m of state.members) m.status = "idle"
     ev("team.completed", { data: { reward: state.reward, tasks: state.tasks.length } })
+    // Offline members stay offline: completion must not invent activity for a deleted session.
+    for (const m of state.members) {
+      if (m.status === "offline") continue
+      this.setMemberStatus(state, m.id, "idle", ev, { reason: "team_completed" })
+    }
     await this.notice(state, ev, "All tasks are verified. The team has completed the shared goal. Team reward: 1.0 (shared equally by every member).")
   }
 
@@ -1222,7 +1295,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.member(state, memberID)
+      this.requireActiveMember(state, memberID)
       return this.sendLocked(state, ev, memberID, input)
     })
   }
@@ -1392,8 +1465,7 @@ export class HarmesRuntime {
       } catch (error) {
         ev("member.interrupt_failed", { memberID: member.id, data: { error: String(error), why } })
       }
-      member.status = "offline"
-      ev("member.offline", { memberID: member.id, data: { sessionID: member.sessionID, reason: why } })
+      this.setMemberStatus(state, member.id, "offline", ev, { reason: why })
     }
   }
 
@@ -1442,8 +1514,10 @@ export class HarmesRuntime {
   }
 
   /**
-   * Pause the team without ending it: members are interrupted, every mutating tool is rejected while
-   * paused, and `resume` wakes everyone again with a notice. Goal/read/cancel still work.
+   * Pause the team without ending it: members are interrupted (each successful interrupt is
+   * recorded as `member.interrupted` with why=paused; their status is kept so a held task stays
+   * visible), every mutating tool is rejected while paused, and `resume` wakes everyone again
+   * with a notice and one `member.resumed` event per active member. Goal/read/cancel still work.
    */
   async pause(teamID: string, input: { reason?: string; actor?: string } = {}): Promise<TeamState> {
     return this.tx(teamID, async (state, ev) => {
@@ -1456,6 +1530,7 @@ export class HarmesRuntime {
         if (member.status === "offline") continue
         try {
           await this.host.interrupt(member.sessionID)
+          ev("member.interrupted", { memberID: member.id, data: { sessionID: member.sessionID, why: "paused" } })
         } catch (error) {
           ev("member.interrupt_failed", { memberID: member.id, data: { error: String(error), why: "paused" } })
         }
@@ -1475,6 +1550,10 @@ export class HarmesRuntime {
       // Do not wake the team again if the observed usage is already at/over budget.
       await this.syncObservedUsage(state, ev, "resume")
       ev("team.resumed", { data: { actor: actor ?? "user" } })
+      for (const member of state.members) {
+        if (member.status === "offline") continue
+        ev("member.resumed", { memberID: member.id, data: { sessionID: member.sessionID } })
+      }
       await this.notice(
         state,
         ev,

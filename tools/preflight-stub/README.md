@@ -32,9 +32,9 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 | `verify.mjs` | 闭环 + 生命周期 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
 | `persist.mjs` | 宿主重启后的持久化检查：团队状态与 synthetic 投递是否原样恢复 |
 
-## 检查项（35 + 5）
+## 检查项（42 + 5）
 
-**verify.mjs（35 项）**
+**verify.mjs（42 项）**
 
 - 宿主加载 `harmes.team` 插件且状态 `active`。
 - 14 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
@@ -44,10 +44,12 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - **已读/未读（ADR-0009）**：A 普通 `team_observe` 显示 `Unread for you: 1 (m1)` 但不落回执；`team_observe {markRead:true}` 返回 `Marked read: 1 (m1)` 并在 `m1.reads` 记录 A、追加一条 `message.read` 事件（`memberID:"A"`、`messageID:"m1"`、`data.via:"observe"`）；重复 `markRead` 幂等（`Marked read: 0`，回执/事件各仍 1 条）且 `messagesSpent` 仍为 1；完成态事件序列含 `message.read`。
   - B `team_complete` t1 → A `team_verify`（非作者）；C 认领 t2（依赖 t1 已完成）→ 完成 → B 验证。
   - 团队 `completed` / `reward=1`；两任务均 `verified` 且验证者非作者；事件含 `task.created/claimed/completed/verified` 与 `team.completed`。
+  - **成员生命周期事件（ADR-0010）**：每个成员均有 `member.busy` 与 `member.idle`；完成者（B/C）有 `member.idle(task_completed, status=available)`；完成后全员 `idle` 且每人有 `member.idle(team_completed, status=idle)`。
   - 完成后再调 `team_create_task` 被拒（`team_not_running`）；团队结构/消息/`messagesSpent` 不变、无新 `task.created`、`tokensObserved` 只增不减（被拒调用本身仍是一次真实会话轮次，产生 260 tokens 记账）。
-- **生命周期团队**（A/B，预算 50000 / 20 条消息）：
-  - `pause` → `paused` + `team.paused`；暂停期间 `tell` 被拒且不落消息。
-  - `resume` → `running` + `team.resumed`。
+- **生命周期团队**（A/B，预算 50000 / 20 条消息，**创建时带初始任务 t1**）：
+  - 初始任务：`task.created` 事件（`taskID:"t1"`、`memberID:"A"`）存在；初始任务通知只到其他成员（B 的 synthetic `kind:"notice"` 带 `taskID:"t1"`，创建者 A 无）。
+  - `pause` → `paused` + `team.paused`，并为每个活跃成员发 `member.interrupted(why=paused)`（2 条，成员不置 offline）；暂停期间 `tell` 被拒且不落消息。
+  - `resume` → `running` + `team.resumed`，并为每个活跃成员发 `member.resumed`（2 条）。
   - `cancel` → `cancelled` / `reward=0` + `team.cancelled`×1 + `member.offline`×2，成员全部 offline，后续 `tell` 被拒。
 
 **persist.mjs（5 项，宿主在同一数据目录重启后）**

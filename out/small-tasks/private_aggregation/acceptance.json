@@ -3,7 +3,7 @@
   "taskID": "private_aggregation",
   "ok": true,
   "workspace": "E:\\hermes\\out\\small-tasks\\private_aggregation\\workspace",
-  "at": "2026-12-29T13:55:11.241Z",
+  "at": "2026-12-29T14:48:26.482Z",
   "checks": [
     {
       "id": "answer_file",
@@ -15,29 +15,29 @@
       "id": "sum_exact",
       "title": "sum 等于三条私有整数之和",
       "ok": true,
-      "detail": "sum=2473"
+      "detail": "sum=1874"
     },
     {
       "id": "words_exact",
       "title": "words 恰好是三个私有词且按字典序升序",
       "ok": true,
-      "detail": "words=w7e1add,wb276c2,wdd7306"
+      "detail": "words=w293bac,w941f18,wa63293"
     }
   ],
   "expected": {
-    "sum": 2473,
+    "sum": 1874,
     "words": [
-      "w7e1add",
-      "wb276c2",
-      "wdd7306"
+      "w293bac",
+      "w941f18",
+      "wa63293"
     ]
   },
   "observed": {
-    "sum": 2473,
+    "sum": 1874,
     "words": [
-      "w7e1add",
-      "wb276c2",
-      "wdd7306"
+      "w293bac",
+      "w941f18",
+      "wa63293"
     ]
   }
 }

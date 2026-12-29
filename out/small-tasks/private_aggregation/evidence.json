@@ -1,8 +1,8 @@
 {
   "schema": "harmes.small-task.evidence.v1",
-  "generatedAt": "2026-12-29T13:55:11.246Z",
+  "generatedAt": "2026-12-29T14:48:26.489Z",
   "mode": "dryrun",
-  "runID": "dryrun-team_xc40domb",
+  "runID": "dryrun-team_4xr50wvm",
   "driver": "FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)",
   "models": null,
   "task": {
@@ -34,8 +34,8 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798552511230,
-      "syncedAt": 1798552511240,
+      "adoptedAt": 1798555706470,
+      "syncedAt": 1798555706481,
       "syncs": 13
     }
   },
@@ -83,12 +83,12 @@
     ]
   },
   "timing": {
-    "startedAt": 1798552511230,
-    "finishedAt": 1798552511245,
-    "wallMs": 15
+    "startedAt": 1798555706470,
+    "finishedAt": 1798555706488,
+    "wallMs": 18
   },
   "counts": {
-    "events": 16,
+    "events": 23,
     "messages": 2,
     "tasks": 2
   },
@@ -171,29 +171,29 @@
         "id": "sum_exact",
         "title": "sum 等于三条私有整数之和",
         "ok": true,
-        "detail": "sum=2473"
+        "detail": "sum=1874"
       },
       {
         "id": "words_exact",
         "title": "words 恰好是三个私有词且按字典序升序",
         "ok": true,
-        "detail": "words=w7e1add,wb276c2,wdd7306"
+        "detail": "words=w293bac,w941f18,wa63293"
       }
     ],
     "expected": {
-      "sum": 2473,
+      "sum": 1874,
       "words": [
-        "w7e1add",
-        "wb276c2",
-        "wdd7306"
+        "w293bac",
+        "w941f18",
+        "wa63293"
       ]
     },
     "observed": {
-      "sum": 2473,
+      "sum": 1874,
       "words": [
-        "w7e1add",
-        "wb276c2",
-        "wdd7306"
+        "w293bac",
+        "w941f18",
+        "wa63293"
       ]
     }
   },
