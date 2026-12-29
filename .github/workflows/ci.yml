@@ -82,7 +82,7 @@ jobs:
             const j = JSON.parse(fs.readFileSync(p, "utf8"));
             j.dependencies = { ...(j.dependencies || {}), "@opencode/plugin": "workspace:*" };
             j.devDependencies = { ...(j.devDependencies || {}), "@types/bun": "catalog:", "@types/node": "catalog:", "typescript": "catalog:" };
-            j.scripts = { ...(j.scripts || {}), typecheck: "tsc --noEmit" };
+            j.scripts = { ...(j.scripts || {}), typecheck: "tsc --noEmit", "typecheck:list": "tsc --noEmit --listFiles" };
             fs.writeFileSync(p, JSON.stringify(j, null, 2));
           '
 
@@ -93,3 +93,26 @@ jobs:
       - name: typecheck harmes plugin against real @opencode/plugin types
         working-directory: upstream
         run: bun run --cwd packages/harmes-plugin typecheck
+
+      - name: record typecheck scope + negative control
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          bun run --cwd packages/harmes-plugin typecheck:list > /tmp/tsc-files.txt
+          plugin_src=$(grep -c "packages/harmes-plugin/src/" /tmp/tsc-files.txt || true)
+          real_types=$(grep -c "packages/plugin/src/" /tmp/tsc-files.txt || true)
+          echo "tsc input files under packages/harmes-plugin/src: $plugin_src"
+          echo "tsc input files under upstream packages/plugin/src: $real_types"
+          grep -m1 "packages/plugin/src/promise/index.ts" /tmp/tsc-files.txt
+          test "$plugin_src" -ge 7
+          test "$real_types" -ge 1
+
+          printf 'export const neg: number = "not a number";\n' > packages/harmes-plugin/src/__negative_control__.ts
+          if bun run --cwd packages/harmes-plugin typecheck > /tmp/neg.log 2>&1; then
+            echo "negative control unexpectedly passed"
+            exit 1
+          else
+            echo "negative control rejected as expected:"
+            grep -m2 "error TS" /tmp/neg.log || cat /tmp/neg.log
+          fi
+          rm packages/harmes-plugin/src/__negative_control__.ts
