@@ -613,3 +613,29 @@ test("pause/resume and audit: pause interrupts and blocks mutations, resume wake
   const told = await second.host.callRpc("get", { teamID: second.teamID })
   assert.equal(told.events.find((e: any) => e.type === "message" && e.messageID === "m1").data.actor, "cli:bob")
 })
+
+// The real host converts a tool's Standard Schema to JSON Schema when registering it
+// (packages/core/src/tool/runtime.ts: standardJsonSchema). Without ~standard.jsonSchema
+// every team_* tool is skipped with "Schema vendor ... does not support JSON Schema conversion".
+test("every team tool exposes Standard JSON Schema (draft 2020-12) for real host registration", async () => {
+  const { buildToolSpecs } = await import("../src/core/tools.ts")
+  const specs = buildToolSpecs({} as never)
+  assert.equal(specs.length, 14)
+  for (const spec of specs) {
+    const input = spec.input["~standard"].jsonSchema.input({ target: "draft-2020-12" }) as Record<string, unknown>
+    assert.equal(input.type, "object", `${spec.name} input type`)
+    assert.equal(typeof input.properties, "object", `${spec.name} input properties`)
+    assert.ok(Array.isArray(input.required), `${spec.name} input required`)
+    const output = spec.output["~standard"].jsonSchema.output({ target: "draft-2020-12" }) as Record<string, unknown>
+    assert.equal(typeof output, "object", `${spec.name} output schema`)
+  }
+  const observe = specs.find((spec) => spec.name === "observe")!
+  const observeJson = observe.input["~standard"].jsonSchema.input({ target: "draft-2020-12" }) as Record<string, any>
+  assert.deepEqual(observeJson.required, [])
+  assert.equal(observeJson.properties.afterSeq.type, "number")
+  const message = specs.find((spec) => spec.name === "message")!
+  const messageJson = message.input["~standard"].jsonSchema.input({ target: "draft-2020-12" }) as Record<string, any>
+  assert.deepEqual([...messageJson.required].sort(), ["text", "to"])
+  assert.equal(messageJson.properties.refs.type, "array")
+  assert.equal(messageJson.properties.refs.items.type, "string")
+})

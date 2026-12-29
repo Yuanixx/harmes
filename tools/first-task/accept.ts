@@ -112,8 +112,10 @@ function quoteWin(arg: string): string {
 /** Runs a full command line through the platform shell (needed for npm.cmd and .cmd launchers). */
 function runShell(commandLine: string, cwd: string, env: Record<string, string>, timeoutMs = 120_000): ExecResult {
   if (process.platform === "win32") {
-    const comspec = process.env.ComSpec || "cmd.exe"
-    const result = spawnSync(comspec, ["/d", "/s", "/c", `"${commandLine}"`], {
+    // `shell: true` lets Node build the cmd.exe quoting/escaping itself; passing a quoted
+    // command line to `cmd /c` manually makes cmd look for a command literally named `"npm test"`.
+    const result = spawnSync(commandLine, {
+      shell: true,
       cwd,
       env: { ...process.env, ...env },
       encoding: "utf8",
@@ -208,7 +210,13 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
   mkdirSync(sandboxHome, { recursive: true })
   mkdirSync(docsDir, { recursive: true })
   // Isolate any data an implementation would put in the user's home directory.
+  // PATH stays inherited: test launchers such as npm.cmd and node must remain resolvable.
   const sandboxEnv: Record<string, string> = {
+    PATH: process.env.PATH ?? process.env.Path ?? "",
+    PATHEXT: process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD",
+    SystemRoot: process.env.SystemRoot ?? process.env.WINDIR ?? "",
+    WINDIR: process.env.WINDIR ?? process.env.SystemRoot ?? "",
+    COMSPEC: process.env.ComSpec ?? process.env.COMSPEC ?? "",
     HOME: sandboxHome,
     USERPROFILE: sandboxHome,
     XDG_DATA_HOME: sandboxHome,
