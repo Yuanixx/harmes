@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "id": "team_cxu3qnn4",
+  "goal": {
+    "objective": "real-host no-model stub check",
+    "acceptance": [
+      "stub returns OK"
+    ],
+    "constraints": [
+      "no real model"
+    ],
+    "version": 1
+  },
+  "status": "running",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_d3e295d1bffeFfXLimT0hjZnvs",
+      "role": "teammate",
+      "status": "available",
+      "joinedAt": 1798548398842,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130,
+        "samples": 1,
+        "lastSampledAt": 1798548398981
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_d3e295d10ffevzMCA5okrG6JKG",
+      "role": "teammate",
+      "status": "available",
+      "joinedAt": 1798548398842,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130,
+        "samples": 1,
+        "lastSampledAt": 1798548398982
+      }
+    }
+  ],
+  "tasks": [],
+  "messages": [],
+  "events": [
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 1,
+      "at": 1798548398842,
+      "type": "team.created",
+      "data": {
+        "objective": "real-host no-model stub check",
+        "members": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 2,
+      "at": 1798548398853,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 2
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 3,
+      "at": 1798548398878,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e295d1bffeFfXLimT0hjZnvs"
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 4,
+      "at": 1798548398897,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e295d10ffevzMCA5okrG6JKG"
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 5,
+      "at": 1798548398981,
+      "type": "usage.sampled",
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 130,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_d3e295d1bffeFfXLimT0hjZnvs",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 6,
+      "at": 1798548398982,
+      "type": "usage.sampled",
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 260,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "B",
+            "sessionID": "ses_d3e295d10ffevzMCA5okrG6JKG",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 7,
+      "at": 1798548398984,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e295d1bffeFfXLimT0hjZnvs",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "teamID": "team_cxu3qnn4",
+      "seq": 8,
+      "at": 1798548398985,
+      "type": "member.idle",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e295d10ffevzMCA5okrG6JKG",
+        "outcome": "session.execution.succeeded"
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 260,
+    "messageUnits": 0,
+    "maxMessages": 20,
+    "messagesSpent": 0,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798548398842,
+      "syncedAt": 1798548398842,
+      "syncs": 0
+    }
+  },
+  "taskSeq": 0,
+  "messageSeq": 0,
+  "eventSeq": 8,
+  "createdAt": 1798548398842,
+  "updatedAt": 1798548398985
+}

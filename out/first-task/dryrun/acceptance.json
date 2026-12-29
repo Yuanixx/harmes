@@ -2,9 +2,9 @@
   "schema": "harmes.first-task.acceptance.v1",
   "ok": true,
   "dir": "E:\\hermes\\out\\first-task\\dryrun\\deliverable",
-  "at": "2026-12-29T11:36:49.381Z",
-  "durationMs": 3380,
-  "nonce": "d32adbb4f970",
+  "at": "2026-12-29T12:49:59.097Z",
+  "durationMs": 3407,
+  "nonce": "455856d7bb0c",
   "cli": {
     "entry": "kb.mjs",
     "kind": "node"
@@ -41,7 +41,7 @@
       "id": "no_hardcoded_data",
       "title": "无硬编码假数据",
       "ok": true,
-      "detail": "随机 nonce=d32adbb4f970 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce）"
+      "detail": "随机 nonce=455856d7bb0c 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce）"
     },
     {
       "id": "readme",
@@ -52,75 +52,75 @@
   ],
   "commands": [
     {
-      "display": "C:\\Users\\faker\\.workbuddy\\binaries\\node\\versions\\22.23.4-6\\node.exe --test E:\\hermes\\out\\first-task\\dryrun\\deliverable\\test\\kb.test.mjs",
+      "display": "C:\\Users\\faker\\.workbuddy-ai\\binaries\\node\\versions\\22.23.4-6\\node.exe --test E:\\hermes\\out\\first-task\\dryrun\\deliverable\\test\\kb.test.mjs",
       "code": 0,
-      "stdoutTail": "uration_ms: 496.1604\n  type: 'test'\n  ...\n# Subtest: 重复 add 不产生重复项，delete 后不再出现在 list 和 search 中\nok 2 - 重复 add 不产生重复项，delete 后不再出现在 list 和 search 中\n  ---\n  duration_ms: 602.799\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1228.8143",
+      "stdoutTail": "ration_ms: 501.1085\n  type: 'test'\n  ...\n# Subtest: 重复 add 不产生重复项，delete 后不再出现在 list 和 search 中\nok 2 - 重复 add 不产生重复项，delete 后不再出现在 list 和 search 中\n  ---\n  duration_ms: 601.1219\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1231.2979",
       "stderrTail": ""
     },
     {
-      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md",
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md",
       "code": 0,
-      "stdoutTail": "added notes-d32adbb4f970.md (1 documents)",
+      "stdoutTail": "added notes-455856d7bb0c.md (1 documents)",
       "stderrTail": ""
     },
     {
-      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md",
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md",
       "code": 0,
-      "stdoutTail": "added recipes-d32adbb4f970.md (2 documents)",
+      "stdoutTail": "added recipes-455856d7bb0c.md (2 documents)",
       "stderrTail": ""
     },
     {
-      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "code": 0,
-      "stdoutTail": "added quantum-d32adbb4f970.md (3 documents)",
-      "stderrTail": ""
-    },
-    {
-      "display": "kb list",
-      "code": 0,
-      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md\nrecipes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md\nquantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "stdoutTail": "added quantum-455856d7bb0c.md (3 documents)",
       "stderrTail": ""
     },
     {
       "display": "kb list",
       "code": 0,
-      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md\nrecipes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md\nquantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
-      "stderrTail": ""
-    },
-    {
-      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md",
-      "code": 0,
-      "stdoutTail": "added notes-d32adbb4f970.md (3 documents)",
+      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md\nrecipes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md\nquantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb list",
       "code": 0,
-      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md\nrecipes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md\nquantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md\nrecipes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md\nquantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb add C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md",
+      "code": 0,
+      "stdoutTail": "added notes-455856d7bb0c.md (3 documents)",
+      "stderrTail": ""
+    },
+    {
+      "display": "kb list",
+      "code": 0,
+      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md\nrecipes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md\nquantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb search 反向传播",
       "code": 0,
-      "stdoutTail": "notes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md",
+      "stdoutTail": "notes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb search 黄油",
       "code": 0,
-      "stdoutTail": "recipes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md",
+      "stdoutTail": "recipes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb search 量子纠缠",
       "code": 0,
-      "stdoutTail": "quantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "stdoutTail": "quantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
-      "display": "kb search d32adbb4f970",
+      "display": "kb search 455856d7bb0c",
       "code": 0,
-      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md\nrecipes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md\nquantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "stdoutTail": "md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md\nrecipes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md\nquantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
@@ -130,15 +130,15 @@
       "stderrTail": ""
     },
     {
-      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\recipes-d32adbb4f970.md",
+      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\recipes-455856d7bb0c.md",
       "code": 0,
-      "stdoutTail": "deleted recipes-d32adbb4f970.md",
+      "stdoutTail": "deleted recipes-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb list",
       "code": 0,
-      "stdoutTail": "notes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md\nquantum-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "stdoutTail": "notes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md\nquantum-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
@@ -148,15 +148,15 @@
       "stderrTail": ""
     },
     {
-      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\quantum-d32adbb4f970.md",
+      "display": "kb delete C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\quantum-455856d7bb0c.md",
       "code": 0,
-      "stdoutTail": "deleted quantum-d32adbb4f970.md",
+      "stdoutTail": "deleted quantum-455856d7bb0c.md",
       "stderrTail": ""
     },
     {
       "display": "kb list",
       "code": 0,
-      "stdoutTail": "notes-d32adbb4f970.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-EMzAys\\docs\\notes-d32adbb4f970.md",
+      "stdoutTail": "notes-455856d7bb0c.md\tC:\\Users\\faker\\AppData\\Local\\Temp\\harmes-accept-ghAhPW\\docs\\notes-455856d7bb0c.md",
       "stderrTail": ""
     }
   ]

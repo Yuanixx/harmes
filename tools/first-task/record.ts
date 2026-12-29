@@ -8,6 +8,7 @@
  *   state.json        full TeamState (goal, members, tasks, messages, events, budget)
  *   events.jsonl      one team event per line (append-only trace)
  *   messages.jsonl    one team message per line, including per-recipient delivery results
+ *   usage-samples.jsonl  one usage.sampled event per line (per-member observed totals, deltas, ledger)
  *   acceptance.json   the independent acceptance report
  *   evidence.json     compact summary (counts, timing, deliverable manifest, acceptance verdict)
  *   SUMMARY.md        the same summary for people
@@ -126,6 +127,13 @@ export function writeEvidenceBundle(input: WriteEvidenceInput): {
   const verifiedTasks = state.tasks.filter((task) => task.status === "verified").length
   const startedAt = meta.startedAt ?? state.createdAt
   const finishedAt = meta.finishedAt ?? state.updatedAt
+  // Token usage evidence: one line per usage.sampled event (per-member observed cumulative total,
+  // positive delta, team total). Budget semantics: ADR-0006 (delta above per-member baseline).
+  const usageSamples = state.events
+    .filter((event) => event.type === "usage.sampled")
+    .map((event) => ({ seq: event.seq, at: event.at, ...(event.data ?? {}) }))
+  const messageUnits =
+    typeof state.budget.messageUnits === "number" ? state.budget.messageUnits : (state.budget.tokensSpent ?? 0)
 
   const evidence: Record<string, any> = {
     schema: "harmes.first-task.evidence.v1",
@@ -138,7 +146,37 @@ export function writeEvidenceBundle(input: WriteEvidenceInput): {
     reward: state.reward ?? null,
     reason: state.reason ?? null,
     goal: state.goal,
-    budget: state.budget,
+    budget: { ...state.budget, messageUnits },
+    usage: {
+      mode: state.budget.usage ? "delta-v1" : "legacy",
+      tokenBudget: state.budget.tokenBudget,
+      tokensObserved: state.budget.tokensObserved,
+      messageUnits,
+      // Two separate budget notions (ADR-0006): the token safety ceiling below is a token COUNT
+      // (includes cache reads, counted as per-member session growth since baseline), NOT money.
+      // A cost ceiling is not enforced because OpenCode cost was 0 for every aihub session.
+      tokenSemantics: {
+        source: "OpenCode Session.Info.tokens = input + output + reasoning + cache.read + cache.write",
+        includesCacheRead: true,
+        counting: "per-member session-lifetime cumulative growth since baseline; team total = sum of positive member deltas",
+        unit: "tokens (count, not currency)",
+      },
+      costControl: {
+        enforced: false,
+        currency: "USD",
+        reason: "OpenCode cost was 0 for all run-1/run-2 aihub sessions; no reliable monetary figure, so no cost cap is enforced",
+      },
+      ledger: state.budget.usage ?? null,
+      samples: usageSamples.length,
+      members: state.members.map((member) => ({
+        id: member.id,
+        sessionID: member.sessionID,
+        baseline: member.usage?.baseline ?? null,
+        lastObserved: member.usage?.lastObserved ?? null,
+        tokensObserved: member.usage?.tokensObserved ?? 0,
+        lastError: member.usage?.lastError ?? null,
+      })),
+    },
     timing: {
       startedAt,
       finishedAt,
@@ -159,6 +197,14 @@ export function writeEvidenceBundle(input: WriteEvidenceInput): {
       role: member.role,
       status: member.status,
       sessionID: member.sessionID,
+      usage: member.usage
+        ? {
+            baseline: member.usage.baseline,
+            lastObserved: member.usage.lastObserved,
+            tokensObserved: member.usage.tokensObserved,
+            lastError: member.usage.lastError ?? null,
+          }
+        : null,
     })),
     tasks: state.tasks.map((task) => ({
       id: task.id,
@@ -188,7 +234,15 @@ export function writeEvidenceBundle(input: WriteEvidenceInput): {
       durationMs: acceptance.durationMs,
     },
     notes: meta.notes ?? [],
-    evidenceFiles: ["state.json", "events.jsonl", "messages.jsonl", "acceptance.json", "evidence.json", "SUMMARY.md"],
+    evidenceFiles: [
+      "state.json",
+      "events.jsonl",
+      "messages.jsonl",
+      "usage-samples.jsonl",
+      "acceptance.json",
+      "evidence.json",
+      "SUMMARY.md",
+    ],
   }
 
   writeFileSync(join(outDir, "state.json"), JSON.stringify(state, null, 2) + "\n", "utf8")
@@ -200,6 +254,11 @@ export function writeEvidenceBundle(input: WriteEvidenceInput): {
   writeFileSync(
     join(outDir, "messages.jsonl"),
     state.messages.map((message) => JSON.stringify(message)).join("\n") + (state.messages.length > 0 ? "\n" : ""),
+    "utf8",
+  )
+  writeFileSync(
+    join(outDir, "usage-samples.jsonl"),
+    usageSamples.map((sample) => JSON.stringify(sample)).join("\n") + (usageSamples.length > 0 ? "\n" : ""),
     "utf8",
   )
   writeFileSync(join(outDir, "acceptance.json"), JSON.stringify(acceptance, null, 2) + "\n", "utf8")
@@ -218,7 +277,9 @@ function renderSummary(evidence: Record<string, any>): string {
   lines.push(`- 模型：${evidence.models ? JSON.stringify(evidence.models) : "（未记录 / dry-run 未调用模型）"}`)
   lines.push(`- 团队状态：**${evidence.status}** · reward=${evidence.reward}${evidence.reason ? ` · ${evidence.reason}` : ""}`)
   lines.push(`- 耗时：${Math.round(evidence.timing.wallMs / 100) / 10}s`)
-  lines.push(`- 预算：消息 ${evidence.budget.messagesSpent}/${evidence.budget.maxMessages} · tokensObserved ${evidence.budget.tokensObserved}/${evidence.budget.tokenBudget} · tokensSpent(估算) ${evidence.budget.tokensSpent}`)
+  lines.push(
+    `- 预算：消息 ${evidence.budget.messagesSpent}/${evidence.budget.maxMessages} · observed tokens ${evidence.budget.tokensObserved}/${evidence.budget.tokenBudget}（真实会话用量增量，来源 OpenCode Session.Info.tokens；包含 cache.read，不是金额） · messageUnits ${evidence.budget.messageUnits}（消息字符估算 ceil(len/4)，仅审计，不是真实 token）`,
+  )
   lines.push("")
   lines.push("## 目标")
   lines.push("")
@@ -237,6 +298,20 @@ function renderSummary(evidence: Record<string, any>): string {
   lines.push("| id | 名字 | 角色 | 状态 | session |")
   lines.push("|---|---|---|---|---|")
   for (const m of evidence.members) lines.push(`| ${m.id} | ${m.name} | ${m.role} | ${m.status} | ${m.sessionID} |`)
+  const usageMembers: any[] = evidence.usage?.members ?? []
+  if (usageMembers.some((m) => m.baseline !== null || m.tokensObserved > 0 || m.lastError)) {
+    lines.push("")
+    lines.push("## Token 用量账本（ADR-0006）")
+    lines.push("")
+    lines.push(`- 模式：${evidence.usage.mode} · 样本 ${evidence.usage.samples} 条（逐条见 usage-samples.jsonl）`)
+    lines.push(`- 团队 observed tokens：${evidence.usage.tokensObserved}/${evidence.usage.tokenBudget}（每成员相对 baseline 的正增量之和；包含 cache.read，是 token 数量不是金额；费用上限未启用：aihub 的 OpenCode cost 恒为 0，不可作为计费依据）`)
+    lines.push("")
+    lines.push("| id | baseline | lastObserved | tokensObserved | lastError |")
+    lines.push("|---|---|---|---|---|")
+    for (const m of usageMembers) {
+      lines.push(`| ${m.id} | ${m.baseline ?? "-"} | ${m.lastObserved ?? "-"} | ${m.tokensObserved} | ${m.lastError ?? "-"} |`)
+    }
+  }
   lines.push("")
   lines.push("## 任务")
   lines.push("")

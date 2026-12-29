@@ -1,8 +1,8 @@
 {
   "schema": "harmes.first-task.evidence.v1",
-  "generatedAt": "2026-12-29T11:36:49.665Z",
+  "generatedAt": "2026-12-29T12:49:59.383Z",
   "mode": "dryrun",
-  "runID": "dryrun-team_m27ptxu6",
+  "runID": "dryrun-team_z9t37pc8",
   "driver": "FakeOpenCode + scripted member actions (no LLM called; deliverable is a copy of fixture/)",
   "models": null,
   "status": "completed",
@@ -29,18 +29,76 @@
   },
   "budget": {
     "tokenBudget": 200000,
-    "tokensSpent": 53,
     "tokensObserved": 3930,
+    "messageUnits": 53,
     "maxMessages": 60,
-    "messagesSpent": 4
+    "messagesSpent": 4,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798548595672,
+      "syncedAt": 1798548595691,
+      "syncs": 18
+    }
+  },
+  "usage": {
+    "mode": "delta-v1",
+    "tokenBudget": 200000,
+    "tokensObserved": 3930,
+    "messageUnits": 53,
+    "tokenSemantics": {
+      "source": "OpenCode Session.Info.tokens = input + output + reasoning + cache.read + cache.write",
+      "includesCacheRead": true,
+      "counting": "per-member session-lifetime cumulative growth since baseline; team total = sum of positive member deltas",
+      "unit": "tokens (count, not currency)"
+    },
+    "costControl": {
+      "enforced": false,
+      "currency": "USD",
+      "reason": "OpenCode cost was 0 for all run-1/run-2 aihub sessions; no reliable monetary figure, so no cost cap is enforced"
+    },
+    "ledger": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798548595672,
+      "syncedAt": 1798548595691,
+      "syncs": 18
+    },
+    "samples": 1,
+    "members": [
+      {
+        "id": "A",
+        "sessionID": "ses_1",
+        "baseline": 0,
+        "lastObserved": 1450,
+        "tokensObserved": 1450,
+        "lastError": null
+      },
+      {
+        "id": "B",
+        "sessionID": "ses_2",
+        "baseline": 0,
+        "lastObserved": 1370,
+        "tokensObserved": 1370,
+        "lastError": null
+      },
+      {
+        "id": "C",
+        "sessionID": "ses_3",
+        "baseline": 0,
+        "lastObserved": 1110,
+        "tokensObserved": 1110,
+        "lastError": null
+      }
+    ]
   },
   "timing": {
-    "startedAt": 1798544205984,
-    "finishedAt": 1798544206002,
-    "wallMs": 18
+    "startedAt": 1798548595672,
+    "finishedAt": 1798548595691,
+    "wallMs": 19
   },
   "counts": {
-    "events": 19,
+    "events": 20,
     "messages": 4,
     "tasks": 3,
     "tasksByStatus": {
@@ -61,21 +119,39 @@
       "name": "Ada",
       "role": "teammate",
       "status": "idle",
-      "sessionID": "ses_1"
+      "sessionID": "ses_1",
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1450,
+        "tokensObserved": 1450,
+        "lastError": null
+      }
     },
     {
       "id": "B",
       "name": "Bo",
       "role": "teammate",
       "status": "idle",
-      "sessionID": "ses_2"
+      "sessionID": "ses_2",
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1370,
+        "tokensObserved": 1370,
+        "lastError": null
+      }
     },
     {
       "id": "C",
       "name": "Cy",
       "role": "teammate",
       "status": "idle",
-      "sessionID": "ses_3"
+      "sessionID": "ses_3",
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1110,
+        "tokensObserved": 1110,
+        "lastError": null
+      }
     }
   ],
   "tasks": [
@@ -171,7 +247,7 @@
         "id": "no_hardcoded_data",
         "title": "无硬编码假数据",
         "ok": true,
-        "detail": "随机 nonce=d32adbb4f970 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce）"
+        "detail": "随机 nonce=455856d7bb0c 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce）"
       },
       {
         "id": "readme",
@@ -187,8 +263,8 @@
     "testCommands": [
       "node --test (1 files)"
     ],
-    "nonce": "d32adbb4f970",
-    "durationMs": 3380
+    "nonce": "455856d7bb0c",
+    "durationMs": 3407
   },
   "notes": [
     "这是记录链路演练，不是真实模型验收：决策者是脚本，交付物是 fixture 拷贝（不得当作 Live Verified）。",
@@ -199,6 +275,7 @@
     "state.json",
     "events.jsonl",
     "messages.jsonl",
+    "usage-samples.jsonl",
     "acceptance.json",
     "evidence.json",
     "SUMMARY.md"

@@ -150,6 +150,8 @@ const MEMBER_EVENTS = [
   "session.execution.failed",
   "session.execution.interrupted",
   "session.deleted",
+  // v2.7.0 publishes the session's cumulative tokens after every step / auxiliary usage record.
+  "session.usage.updated",
 ] as const
 
 export function createKvStore(storage: HarmesPluginContext["storage"]): StateStore {
@@ -231,13 +233,11 @@ export async function installHarmes(
       }
     },
     async usage(sessionID) {
-      try {
-        // Promise API: ctx.session.get({ sessionID }) resolves to Session.Info (tokens/cost/time/outcome).
-        const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
-        return sumTokens(info?.tokens)
-      } catch {
-        return undefined
-      }
+      // Promise API: ctx.session.get({ sessionID }) resolves to Session.Info (tokens/cost/time/outcome).
+      // Errors are rethrown so the runtime can record WHY a member could not be read (the runtime
+      // treats a failed reading as unknown, never as zero usage).
+      const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
+      return sumTokens(info?.tokens)
     },
   }
 
@@ -251,12 +251,18 @@ export async function installHarmes(
     void (async () => {
       try {
         for await (const event of ctx.event!.subscribe({ types: MEMBER_EVENTS, signal: monitorAbort.signal })) {
-          const sessionID = (event?.data as { sessionID?: unknown } | undefined)?.sessionID
+          const data = (event?.data as { sessionID?: unknown; tokens?: unknown } | undefined) ?? undefined
+          const sessionID = data?.sessionID
           if (typeof sessionID !== "string" || typeof event?.type !== "string") continue
           try {
+            if (event.type === "session.usage.updated") {
+              const total = sumTokens(data?.tokens)
+              if (total !== undefined) await runtime.noteUsage(sessionID, total)
+              continue
+            }
             await runtime.noteSessionEvent(event.type, sessionID)
           } catch {
-            // activity tracking must never break the event loop
+            // activity/usage tracking must never break the event loop
           }
         }
       } catch {

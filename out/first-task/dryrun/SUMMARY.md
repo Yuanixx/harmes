@@ -1,11 +1,11 @@
-# Harmes 首任务证据 · dryrun · dryrun-team_m27ptxu6
+# Harmes 首任务证据 · dryrun · dryrun-team_z9t37pc8
 
-- 生成时间：2026-12-29T11:36:49.665Z
+- 生成时间：2026-12-29T12:49:59.383Z
 - 驱动方式：FakeOpenCode + scripted member actions (no LLM called; deliverable is a copy of fixture/)
 - 模型：（未记录 / dry-run 未调用模型）
 - 团队状态：**completed** · reward=1 · all tasks verified
 - 耗时：0s
-- 预算：消息 4/60 · tokensObserved 3930/200000 · tokensSpent(估算) 53
+- 预算：消息 4/60 · observed tokens 3930/200000（真实会话用量增量，来源 OpenCode Session.Info.tokens；包含 cache.read，不是金额） · messageUnits 53（消息字符估算 ceil(len/4)，仅审计，不是真实 token）
 
 ## 目标
 
@@ -34,6 +34,17 @@
 | B | Bo | teammate | idle | ses_2 |
 | C | Cy | teammate | idle | ses_3 |
 
+## Token 用量账本（ADR-0006）
+
+- 模式：delta-v1 · 样本 1 条（逐条见 usage-samples.jsonl）
+- 团队 observed tokens：3930/200000（每成员相对 baseline 的正增量之和；包含 cache.read，是 token 数量不是金额；费用上限未启用：aihub 的 OpenCode cost 恒为 0，不可作为计费依据）
+
+| id | baseline | lastObserved | tokensObserved | lastError |
+|---|---|---|---|---|
+| A | 0 | 1450 | 1450 | - |
+| B | 0 | 1370 | 1370 | - |
+| C | 0 | 1110 | 1110 | - |
+
 ## 任务
 
 | id | 标题 | 状态 | 负责人 | 验证人 |
@@ -46,7 +57,7 @@
 
 - 消息 4 条：{"broadcast":1,"finding":1,"challenge":1,"message":1}
 - 投递失败 0 次
-- 事件 19 条（完整见 events.jsonl）
+- 事件 20 条（完整见 events.jsonl）
 
 ## 交付与独立验收
 
@@ -61,7 +72,7 @@
 | chinese_search 中文全文搜索 | PASS | 「反向传播」只命中 A=true；「黄油」只命中 B=true；「量子纠缠」只命中 C=true；无命中为空且退出码 0=true |
 | cli_roundtrip CLI 往返 add/list/search/delete | PASS | delete B 后 list 无 B=true，search 不再命中 B=true，delete C 后 list 仅剩 A=true |
 | automated_tests 自带自动化测试 | PASS | node --test (1 files) → exit 0 |
-| no_hardcoded_data 无硬编码假数据 | PASS | 随机 nonce=d32adbb4f970 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce） |
+| no_hardcoded_data 无硬编码假数据 | PASS | 随机 nonce=455856d7bb0c 只出现在本次临时文档中；search(nonce) 命中全部 3 篇（写死数据的实现无法命中随机 nonce） |
 | readme README 用法说明 | PASS | README.md，430 字符，含 add/list/search/delete |
 
 ## 备注

@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 晚（第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-29 深夜（第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL；**未调用模型，run-3 暂缓，未提交/推送**。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -18,7 +18,16 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 真实调 `aihub/deepseek-v4.1-flash` 跑了两轮模式 C 首任务：两轮均 `budget_exhausted`（`reward=0`，`tokensObserved` 211202 / 1247324），
 第二轮产出交付物且独立验收 6/6 ACCEPTED；同一宿主上的普通单 Agent 会话仍正常。团队状态**尚未到达 `completed`**，A/B 对照未跑，未 Fork 上游。**
 
-> 本轮关键发现与修复：真实宿主注册工具时要求 `~standard.jsonSchema`，缺失会使 14 个 `team_*` 工具全部被跳过 → 已在 `plugin/src/core/schema.ts` 补齐（EVIDENCE I1–I2）；`accept.ts` 的 Windows `npm test` 引号问题 → 已修（I6）。
+> 第四轮（本轮）关键发现与修复：核实 `Session.Info.tokens` 是**会话生命周期累计值**（v2.7.0 `SessionProjector.applyUsage`
+> 逐 `session.step.ended` 累加；五字段互不重叠；revert 不回退；重启持久化）。旧实现 `max(tokensObserved, Σ 累计值)`
+> **并未重复计数**——真实根因是预算按含 `cache.read`（run-2 占 90.5%）的累计 token 计量、`tokenBudget` 同时约束
+> 消息估算与真实 token、且只在 `team_observe` 时结算。已改为 per-member 增量账本（baseline / lastObserved / tokensObserved，
+> 回退、部分失败、旧状态兼容、并发与熔断快照），`tokensSpent` 更名 `messageUnits`（仅审计，不再与 `tokenBudget` 比较），
+> 并订阅 `session.usage.updated` 即时结算（ADR-0006、EVIDENCE J1–J10）。插件测试 12 → **24 pass**，首任务 5 pass，Python 26 pass。
+
+> 第五轮（无模型）关键发现与修复：① **费用不可用**：run-1/run-2 全部会话 `session_v2.cost = 0.0`，aihub 无价格表，`usage.record()` 无法区分免费与未计价 → 不启用货币上限，只定义 Token 安全上限（含 cache.read、成员增量之和），证据包写入 `tokenSemantics`/`costControl.enforced=false`（EVIDENCE J11、ADR-0006 决定 6）。② **真实宿主无模型验证**（隔离配置 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 `observe` 即结算（A 130 + B 130 = 260，`source:"host-event"`），熔断触发一次、`member.offline`×2、2.5s 迟到事件零变化；并发现并修复真实宿主 `observe` RPC `500 Expected JSON value at ["output"]`（view 显式 undefined 属性），改为条件展开（EVIDENCE J12、ADR-0007）。③ **闭环最小修复**：任务创建通知其他成员（不计消息预算）、成员寻址支持 id/姓名、中断发 `member.offline`、持有任务提示 `team_complete→team_verify`（ADR-0007、EVIDENCE J13）。插件测试 24 → **30 pass**（plugin 15 + budget 15），首任务 5 pass，Python 26 pass，dryrun OK；**仍未调用真实模型、未提交推送/未过 CI**。
+
+> 第三轮关键发现与修复：真实宿主注册工具时要求 `~standard.jsonSchema`，缺失会使 14 个 `team_*` 工具全部被跳过 → 已在 `plugin/src/core/schema.ts` 补齐（EVIDENCE I1–I2）；`accept.ts` 的 Windows `npm test` 引号问题 → 已修（I6）。
 
 ## 二、基线、仓库与安全
 
@@ -42,8 +51,11 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | 一个成员 = 一个独立根 Session + `metadata.harmes` | Implemented + Unit Tested（假宿主） | `install.createTeam`；`create` 断言 3 个不同 sessionID、无 `parentID`、metadata 正确 |
 | 共享目标简报投递（`synthetic`、`steer`） | Implemented + Unit Tested（假宿主） | `runtime.bootstrap` / `formatTeamBrief`；`create` 断言简报内容与唤醒 |
 | 建会话传 `Location.Ref`（`{directory, workspaceID?}`） | Implemented + Unit Tested（假宿主） | `toLocationRef()`；用例 `host adapter...` 断言 `createInputs[0].location` 深等于 `{directory}` |
-| 统一预算（消息数 + 预算单位）与熔断 | Implemented + Unit Tested（假宿主） | `runtime.ensureBudget/exhaust`；`budget/cancel/goal` 断言第 3 条被拒且不计费、成员被 interrupt |
-| 真实 token 用量读取 | Implemented + Unit Tested（假宿主）+ **真实宿主已读到** | `install.sumTokens` = `input+output+reasoning+cache.read+cache.write`；真实 run-1 `tokensObserved=211202`、run-2 `1247324`（EVIDENCE I4–I5）；**口径问题**：累计上下文字段逐轮相加，使预算被首轮大 system prompt 快速击穿（待设计决策） |
+| 统一预算（消息数 + 预算单位）与熔断 | Implemented + Unit Tested（假宿主） | `runtime.ensureBudget/exhaust`；消息条数上限 + `budget.exhausted` 事件（带 `trigger/observed/budget` 与每成员账本快照）；用例 `budget/cancel/goal`、`budget.test.ts` |
+| 真实 token 用量读取 | Implemented + Unit Tested（假宿主）+ **真实宿主已读到** | `install.sumTokens` = `input+output+reasoning+cache.read+cache.write`；真实 run-1 `tokensObserved=211202`、run-2 `1247324`（EVIDENCE I4–I5）；**语义已核实**：`Session.Info.tokens` 是会话生命周期累计值（EVIDENCE J1–J4、ADR-0006） |
+| 团队 Token 增量账本（baseline / lastObserved / tokensObserved） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `runtime.applyUsageReading/syncObservedUsage/noteUsage/usageLedger`；`delta=max(0,current-lastObserved)`、高水位、显式回退不计负/不冲销（`usage.rollback`）、推送事件旧值按 stale 忽略、部分失败保留账本（`usage.sample_failed/recovered`）、延迟基线（`usage.baseline_established`）、旧状态兼容（`usage.ledger_adopted`）；用例 `plugin/test/budget.test.ts` 15 例；真实宿主 stub 验证见 EVIDENCE J12 |
+| 预算语义分离（messages / messageUnits / tokensObserved） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified** | `tokenBudget` 只约束 `tokensObserved`（含 cache.read、token 数量不是金额）；消息估算更名 `budget.messageUnits`（旧 `tokensSpent` 迁移记 `state.migrated`，仅审计）；费用上限**未启用**（aihub `cost` 恒 0，EVIDENCE J11）；`team_observe` 输出分开显示；用例 `budget.test.ts`（estimate-only 不熔断） |
+| 实时 usage 结算（`session.usage.updated`） | Implemented + Unit Tested（假宿主）+ **Real-host stub verified（无真实模型）** | `install.ts` 订阅 `session.usage.updated` → `runtime.noteUsage`；用例 `budget.test.ts`（无需 observe 即结算/熔断一次、重复/乱序幂等、多成员并发一致）；真实宿主 + 本地 stub 验证见 EVIDENCE J12（真实 DeepSeek 上仍待 run-3） |
 | `ctx.options` 默认预算 | Implemented + Unit Tested（假宿主） | `resolveOptions(ctx.options, options)`；`host adapter...` 断言 budget 1234/7 |
 | 统一取消（级联 interrupt、幂等、取消后拒变更） | Implemented + Unit Tested（假宿主） | `runtime.cancel`；`budget/cancel/goal` |
 | 暂停/恢复（`paused` 状态机 + 通知 + 拒绝变更） | Implemented + Unit Tested（假宿主） | `runtime.pause/resume` + RPC `pause/resume`；用例 `pause/resume and audit...` |
@@ -67,7 +79,7 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | Standard JSON Schema V1（工具注册必需） | Implemented + Unit Tested + **真实宿主验过** | `core/schema.ts` 的 `~standard.jsonSchema.input/output({target:"draft-2020-12"})`；缺它时真实宿主跳过 14 个工具（EVIDENCE I1），补齐后 0 条跳过（I2）；用例 `every team tool exposes Standard JSON Schema...` |
 | 上游类型检查（真实 `@opencode/plugin` 类型） | **CI Passed** | `host-compile`：`tsc --noEmit` 通过 + 负向控制 `error TS2322`（EVIDENCE H4–H5） |
 | 真实 OpenCode 内运行（加载/建队/工具/RPC/KV/事件） | **已加载并真实运行（Integrated）** | `harmes.team` `active`；真实建出 3 个独立根 Session；RPC `list` 200；`pause/resume/cancel` 生效；`/api/agent` 仍为默认 7 个（EVIDENCE I1–I3） |
-| 插件测试 | **12/12 通过**（假宿主，约 0.36s） | `cd plugin && node --test test/*.test.ts` |
+| 插件测试 | **30/30 通过**（假宿主，约 0.6s） | `cd plugin && node --test test/*.test.ts`（`plugin.test.ts` 15 + `budget.test.ts` 15） |
 
 ## 四、首任务工具链（`tools/first-task/`，离线准备）
 
@@ -77,8 +89,8 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | 建队载荷通过 RPC schema | 完成（测试） | `create-c.example.json`；用例 `contract: the create payload...` |
 | 独立验收器 6 项（storage / chinese_search / cli_roundtrip / automated_tests / no_hardcoded_data / readme） | Implemented + Unit Tested + **真实交付物上通过** | `accept.ts`；对 `fixture/` 6/6 ACCEPTED；对真实 run-2 交付物 **6/6 ACCEPTED**（8740 ms，含 `npm test → exit 0`）；每次随机 12 位 hex nonce；Windows 下 `runShell` 已改 `spawnSync(cmdline,{shell:true})`（EVIDENCE I6） |
 | 验收器负向控制 | 完成（测试） | 空目录 → 6 项全 FAIL；「自测过 + README 齐全但 CLI 硬编码」→ 仅 automated_tests/readme PASS，整体 REJECTED（`first-task.test.ts`） |
-| 证据记录器（state/events/messages/acceptance/evidence/SUMMARY） | Implemented + Unit Tested | `record.ts`；`evidence.json` 的 `schema=harmes.first-task.evidence.v1`；支持 CLI 参数 `--state --acceptance --deliverable --out --mode --driver --models --run-id --note` |
-| 假宿主全链路演练 | 完成（**dryrun，决策者是脚本**） | `node tools/first-task/dryrun.ts`：3 成员 → 3 任务（非作者验证）→ `completed/reward=1` → 4 消息/19 事件 → `tokensObserved=3930` → 验收 6/6 → 证据包在 `out/first-task/dryrun/` |
+| 证据记录器（state/events/messages/usage-samples/acceptance/evidence/SUMMARY） | Implemented + Unit Tested | `record.ts`；7 文件证据包，`usage-samples.jsonl` 逐条记录 `usage.sampled`；`evidence.json` 含 `usage` 段；支持 CLI 参数 `--state --acceptance --deliverable --out --mode --driver --models --run-id --note` |
+| 假宿主全链路演练 | 完成（**dryrun，决策者是脚本**） | `node tools/first-task/dryrun.ts`：3 成员 → 3 任务（非作者验证）→ `completed/reward=1` → 4 消息/20 事件 → `tokensObserved=3930`（A1450+B1370+C1110，账本增量）→ 验收 6/6 → 证据包在 `out/first-task/dryrun/` |
 | 工具链测试 | **5/5 通过**（约 8s） | `node --test tools/first-task/*.test.ts` |
 | 真实首跑 RUNBOOK | 已执行（模式 C 两轮；A/B 未执行） | `tools/first-task/RUNBOOK.md` 已记录实际命令、结果与遗留问题 |
 | 真实模型首跑（A/B/C） | **C 已跑两轮（均 `budget_exhausted`）；A 仅普通单 Agent 回归；B 未跑** | C run-1：`tokensObserved=211202`、无交付物、验收 0/6；C run-2：`tokensObserved=1247324`、交付物验收 6/6、`reward=0`；单 Agent 普通会话 7.6s 成功（EVIDENCE I4–I7）；**没有任何一轮到达 `completed`**；A（同目标单 Agent）/B（主 Agent + subagent）对照与 transcript 导出未做 |
@@ -130,25 +142,42 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | M14 | CLI / TUI / 团队面板 / 事件回放 | Planned（真实运行只能经 HTTP RPC/KV 与证据包观察） |
 | M15 | 真实模型 benchmark（A/B/C 及消融） | **部分**：仅 C 模式 2 轮真实 run（均 `budget_exhausted`）；A/B 对照、消融、多模型均未跑 |
 | M16 | 自动复盘 + 改进行为验证 | Planned |
-| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 12 用例 + 工具链 5 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次；故障注入/持续真实集成测试 Planned |
+| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 30 用例（含预算边界/乱序/并发/熔断冻结）+ 工具链 5 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次 + 真实宿主 stub 无模型验证（EVIDENCE J12）；真实模型持续集成测试 Planned |
 | M18 | GitHub Actions 适配与 PR 拆分 | 部分：自建 CI 两任务已跑（含上游基线、构件补齐）；未 Fork、未对上游提 PR |
 
 ## 八、可复核命令
 
 ```bash
-cd E:/hermes/plugin && node --test test/*.test.ts            # tests 12, pass 12
+cd E:/hermes/plugin && node --test test/*.test.ts            # tests 30, pass 30（plugin.test.ts 15 + budget.test.ts 15）
 cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 5, pass 5
-cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · ACCEPTED(6/6) · negative rejected
+cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · tokensObserved=3930 · ACCEPTED(6/6) · negative rejected · 7 文件证据包
 cd E:/hermes && python -m unittest discover -s tests         # Ran 26 tests, OK
 cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
 cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6
 ```
 
 真实运行如何复现（本机）：`opencode serve --hostname 127.0.0.1 --port <p>` 前设置 `OPENCODE_CONFIG_DIR`（内含 `opencode.json` 的 `plugins:["file:///E:/hermes/plugin"]` 与 providers）与 `XDG_*` 隔离目录；再 `POST /api/rpc/harmes.team/create`、`POST /api/session/:id/prompt`、`GET /api/session/:id/message`。会话状态与产物见 `out/first-task/C/`；证据台账见 `docs/EVIDENCE.md` I 段。
+无模型预检（本轮已跑）：隔离配置 `%TEMP%/harmes-stub`（provider 指向本地 127.0.0.1:4199 桩，`agents.build/title.model=stub/stub-model`）+ 真实 `opencode v2.7.0 serve`，用 `POST /api/rpc/harmes.team/{create,get,observe,tell}` 验证；结果与状态存于 `out/first-task/C/preflight-stub/`（EVIDENCE J12）。
 
 ## 九、遗留问题（真实运行暴露）
 
-1. **预算口径**：`tokensObserved` 把每个成员会话每轮的累计用量（含 system prompt + 历史）都计入，3 个成员 + 多轮后迅速超 `tokenBudget`（200k 在 ~38s 内击穿，1M 在 10 条消息后击穿）。需决定：按 `tokensSpent` 增量计、或按上限截断、或把预算只约束消息数。
-2. **团队从未 `completed`**：需要一次预算足够或口径修正后的真实 run 拿到 `reward=1` 闭环。
-3. **A/B 对照未跑**、`SKILL.md` 发现未验证、成员状态 `member.idle` 真实事件未观测到。
-4. **`bun typecheck`/全量上游测试**未在 CI 跑（只跑了 4 个上游插件/工具测试文件作为基线），也未 Fork 上游跑 28 个 workflow。
+1. **预算口径（已修 + 真实宿主无模型验证，待真实模型验证）**：旧实现 `tokensObserved = max(prev, Σ 会话累计值)` 并未重复计数，真实根因是
+   累计值含每步重发的 `cache.read`（run-2 占 90.5%）、`tokenBudget` 混用估算与真实 token、且只在 `observe` 时结算。
+   已改为 per-member 增量账本（ADR-0006，本地 30 用例通过）；真实宿主 + 本地 stub 验证了 `session.usage.updated` 即时结算、
+   熔断一次、`member.offline`、冻结（EVIDENCE J12）。**费用上限未启用**：aihub 的 `session_v2.cost` 恒为 0，不能当计费依据（J11）。
+   **C 组 run-3 暂缓**：需用户明确预算授权与上限，并确认模型/Provider 未变（`aihub/deepseek-v4.1-flash`）。
+   注意：预算仍是「含 cache.read 的累计 token 计数」，不是新内容 token，也不是金额；成员派生 subagent 的用量不在成员 Session 的 `tokens` 内；
+   熔断后 in-flight 步骤仍可能增加宿主累计（stub 实测 130 vs 260；run-2 差 84811），冻结账本以 `budget.exhausted` 快照为准。
+2. **团队从未 `completed`（已做最小修复，待真实模型验证）**：run-2 复核（J9）显示 `t1/t2/t3` 从未被 claim（B/C 只在开局 observe 一次，
+   任务创建不通知成员，之后两人再未 observe），全队 0 次 `team_complete`/`team_verify`，A 的 `t4` claim 后做完验收却未 `team_complete`。
+   已做最小修复（ADR-0007、J13）：任务创建向其他成员发 notice（不计消息预算）、成员寻址支持 id/姓名（重名/未知报错列出有效 id）、
+   中断发 `member.offline`、持有任务时提示 `team_complete → team_verify`。这些只证明机制生效，是否改变真实模型行为需 run-3 验证。
+3. **证据与事件可见性缺口**：`state.events` 仍不记录 `session.execution.*` 与失败工具调用；`accept.ts` 的 `nonce` 断言恒真
+   （文件名本身含 nonce，无法区分正文/文件名命中）与 `.kb/store.json` 污染 manifest 仍未修（属验收器标准/工具改动，需单独决定）；
+   真实工具调用细节仍只在 SQLite `session_part` 里可查。本轮已修：真实宿主 `observe` RPC 因 view 含 `undefined` 属性报 500（J12）。
+4. **A/B 对照未跑**、`SKILL.md` 发现未验证。
+5. **CI 未验证本轮改动**：本地无 tsc/Bun，`plugin/test` 30 通过只是本地结果；`tsc --noEmit`（真实 `@opencode/plugin` 类型）需推送后由 CI `host-compile` 验证。
+   `bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
+6. **架构分层后的已知缺口（`docs/ARCHITECTURE.md`）**：L3 Skills 层只有外部 `SKILL.md`，**没有** Skill 发现/加载/版本记录与 learned policy 接口；
+   L1/L4 没有消息已读/未读与读取记录（只记录投递成功/失败），`session.execution.*` 与失败工具调用不进入可复核轨迹；
+   评估数据层尚未把结果指标与协作指标分表导出，也没有脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。

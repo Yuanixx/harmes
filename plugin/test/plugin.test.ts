@@ -88,7 +88,8 @@ test("create: one independent root session per member, shared goal brief deliver
     assert.ok(brief.text.includes(`Objective: ${GOAL_TEXT}`))
     for (const criterion of ACCEPTANCE) assert.ok(brief.text.includes(criterion), `brief must list: ${criterion}`)
     assert.ok(brief.text.includes("Python standard library only"))
-    assert.ok(brief.text.includes("Team budget: 20000 budget units, at most 60 messages."))
+    assert.ok(brief.text.includes("Team budget: at most 20000 observed tokens"))
+    assert.ok(brief.text.includes("at most 60 messages"))
     assert.ok(brief.text.includes("team_observe"))
     assert.equal(session.status, "running", "the brief wakes the session")
   }
@@ -638,4 +639,100 @@ test("every team tool exposes Standard JSON Schema (draft 2020-12) for real host
   assert.deepEqual([...messageJson.required].sort(), ["text", "to"])
   assert.equal(messageJson.properties.refs.type, "array")
   assert.equal(messageJson.properties.refs.items.type, "string")
+})
+
+test("addressing: member messages accept a canonical id or an exact display name; ambiguous names require ids", async () => {
+  const { host, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+
+  const byName = await host.callTool("team_message", A, { to: "Bo", text: "hello by name" })
+  assert.equal(byName.output.ok, true)
+  assert.deepEqual(byName.output.to, ["B"], "the canonical member id is stored and delivered")
+  assert.ok(host.lastInbox(B)?.text.includes("hello by name"))
+
+  const byLower = await host.callTool("team_message", A, { to: "bo", text: "case-insensitive" })
+  assert.equal(byLower.output.ok, true)
+  assert.deepEqual(byLower.output.to, ["B"])
+
+  const self = await host.callTool("team_message", A, { to: "Ada", text: "to myself" })
+  assert.equal(self.output.error.code, "cannot_message_self")
+
+  const unknown = await host.callTool("team_message", A, { to: "Zed", text: "?" })
+  assert.equal(unknown.output.error.code, "member_not_found")
+  assert.match(unknown.output.error.message, /valid members: A \(Ada\), B \(Bo\), C \(Cy\)/)
+
+  // duplicate display names are ambiguous: the error lists the ids to use instead
+  const host2 = new FakeOpenCode()
+  await host2.install()
+  const created = await host2.callRpc("create", {
+    objective: "ambiguous names",
+    acceptance: ["a"],
+    constraints: [],
+    members: [
+      { id: "A", name: "Ada" },
+      { id: "B", name: "Ada" },
+    ],
+    tokenBudget: 1000,
+    maxMessages: 10,
+  })
+  const sidA = created.members[0].sessionID
+  const ambiguous = await host2.callTool("team_message", sidA, { to: "Ada", text: "which one" })
+  assert.equal(ambiguous.output.error.code, "ambiguous_member")
+  assert.match(ambiguous.output.error.message, /A, B/)
+})
+
+test("tasks: creating a task notifies the other members as a runtime notice, not as a budgeted message", async () => {
+  const { host, teamID, sessionOf } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+  const inboxBefore = host.inbox(A).length
+
+  const created = await host.callTool("team_create_task", A, { title: "Write the CLI entry point" })
+  assert.equal(created.output.ok, true)
+  assert.equal(created.output.taskID, "t1")
+
+  const noticeB = host.lastInbox(B)
+  assert.ok(noticeB, "other members receive a notice")
+  assert.equal((noticeB!.metadata?.harmes as any).kind, "notice")
+  assert.equal((noticeB!.metadata?.harmes as any).taskID, "t1")
+  assert.ok(noticeB!.text.includes("new task t1"))
+  assert.ok(noticeB!.text.includes("Write the CLI entry point"))
+  assert.ok(host.lastInbox(C)?.text.includes("new task t1"))
+  assert.equal(host.inbox(A).length, inboxBefore, "the creator is not notified")
+
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.budget.messagesSpent, 0, "notices are not charged to the message budget")
+  assert.equal(state.messages.length, 0)
+  assert.ok(state.events.some((event: any) => event.type === "task.created"))
+
+  // observing while holding a claimed task reminds the owner how the task can ever close
+  await host.callTool("team_claim", B, { task: "t1" })
+  const view = await host.callTool("team_observe", B)
+  assert.match(view.content, /You currently own t1 \[claimed\]/)
+  assert.match(view.content, /team_complete/)
+  assert.match(view.content, /team_verify/)
+})
+
+test("view: observe output contains no undefined property values (real-host RPC JSON encoding rejects undefined)", async () => {
+  const { host, sessionOf } = await boot()
+  const view = (await host.callTool("team_observe", sessionOf("A"))).output.view
+  const walk = (value: unknown, path: string): void => {
+    if (value === null || typeof value !== "object") {
+      assert.notEqual(value, undefined, `${path} must not be undefined`)
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((entry, index) => walk(entry, `${path}[${index}]`))
+      return
+    }
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) walk(entry, `${path}.${key}`)
+  }
+  walk(view, "view")
+  // JSON round-trip is lossless: the real host encodes the RPC response as JSON
+  assert.deepEqual(JSON.parse(JSON.stringify(view)), view)
+  assert.equal(view.status, "running")
+  assert.equal(view.tasks.length, 0)
+  assert.equal(view.you.id, "A")
 })

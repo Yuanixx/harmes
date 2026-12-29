@@ -1,0 +1,62 @@
+{
+  "teamID": "team_tni6gmal",
+  "status": "budget_exhausted",
+  "reason": "observed token usage reached the team budget",
+  "reward": 0,
+  "goal": {
+    "objective": "real-host no-model stub check",
+    "acceptance": [
+      "stub returns OK"
+    ],
+    "constraints": [
+      "no real model"
+    ],
+    "version": 1
+  },
+  "you": {
+    "id": "A",
+    "name": "Ada",
+    "role": "teammate",
+    "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me"
+  },
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "role": "teammate",
+      "status": "offline",
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "role": "teammate",
+      "status": "offline",
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 0,
+        "tokensObserved": 0
+      }
+    }
+  ],
+  "tasks": [],
+  "budget": {
+    "tokenBudget": 100,
+    "tokensObserved": 130,
+    "messageUnits": 0,
+    "maxMessages": 20,
+    "messagesSpent": 0,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798548400735,
+      "syncedAt": 1798548400735,
+      "syncs": 0
+    }
+  },
+  "recentMessages": []
+}
