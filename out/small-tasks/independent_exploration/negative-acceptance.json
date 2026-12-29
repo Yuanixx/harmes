@@ -1,0 +1,47 @@
+{
+  "schema": "harmes.small-task.acceptance.v1",
+  "taskID": "independent_exploration",
+  "ok": false,
+  "workspace": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-small-neg-s4ypfi",
+  "at": "2026-12-29T13:01:23.838Z",
+  "checks": [
+    {
+      "id": "answer_file",
+      "title": "answer.json 存在且结构合法",
+      "ok": true,
+      "detail": "合法 JSON，flagged 数组 2 项"
+    },
+    {
+      "id": "flagged_exact",
+      "title": "三个 flag=1 记录全部命中且无多余",
+      "ok": false,
+      "detail": "缺少 1 条、多余 0 条（observed 2 条）"
+    }
+  ],
+  "expected": {
+    "flagged": [
+      {
+        "file": "part-a.txt",
+        "code": "4cbed4a5"
+      },
+      {
+        "file": "part-b.txt",
+        "code": "fa7523f4"
+      },
+      {
+        "file": "part-c.txt",
+        "code": "be3a4222"
+      }
+    ]
+  },
+  "observed": [
+    {
+      "file": "part-a.txt",
+      "code": "4cbed4a5"
+    },
+    {
+      "file": "part-b.txt",
+      "code": "fa7523f4"
+    }
+  ]
+}

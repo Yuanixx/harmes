@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 深夜（第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL；**未调用模型，run-3 暂缓，未提交/推送**。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-29 深夜（第七轮：CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717`）run `52524993274` 的 `repo` 与 `host-compile` 两 job 全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -38,7 +38,7 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | Promise Plugin API 签名再核实 | 完成（只读源码） | `docs/M2-promise-api-verified.md`（P1–P16 + 4 处修正） |
 | GitHub Actions 审查 | CI 已运行（自建） | 自建 `.github/workflows/ci.yml` 的 `repo` + `host-compile` 全绿（EVIDENCE H3–H5）；上游 28 个 workflow 的启用/禁用清单见 `docs/M2-repo-prep.md`，**未在 Fork 上执行** |
 | 目标仓库 / 默认分支 | 已建库 | `Yuanixx/harmes`（public，`main`），首提交 `ad0f43e`（EVIDENCE H1） |
-| 本地 OpenCode 副本 / 构建基线 | **部分（云端）** | 未建本地副本、未装 Bun；真实类型检查由 CI 的 `host-compile` 按 commit `0bca64a` 克隆上游完成；**上游原版基线测试已加入 CI 并跑绿**（暂存插件前在 pristine 上游跑 4 个插件/工具测试文件：`66 pass · 0 fail`，且断言暂存后上游 tracked 源码零改动；run `52517322743`）；上游全量 `bun typecheck`/全量测试**仍未跑** |
+| 本地 OpenCode 副本 / 构建基线 | **部分（云端）** | 未建本地副本、未装 Bun；真实类型检查由 CI 的 `host-compile` 按 commit `0bca64a` 克隆上游完成；**上游原版基线测试已加入 CI 并跑绿**（暂存插件前在 pristine 上游跑 4 个插件/工具测试文件：`66 pass · 0 fail`，且断言暂存后上游 tracked 源码零改动；run `52517322743`）；**第七轮改动已由 run `52524993274` 复验**（PR #1：`tsc --noEmit` 通过 + 负向控制）；上游全量 `bun typecheck`/全量测试**仍未跑** |
 | 真实 OpenCode 运行时 | **已加载（Integrated 级）** | 本机 `opencode` v2.7.0 `serve` + 隔离配置 `plugins:["file:///E:/hermes/plugin"]`；`GET /api/plugin` 中 `harmes.team` 为 `active`（EVIDENCE I1–I3） |
 | 真实模型调用 | **已发生（用户授权 DeepSeek）** | `aihub/deepseek-v4.1-flash`；两轮模式 C 首任务均 `budget_exhausted`、`reward=0`，run-2 交付物独立验收 6/6；普通单 Agent 会话成功（EVIDENCE I4–I7） |
 | 不把凭据写入仓库 | 保持 | 提交前凭据 Grep 扫描无命中；`.gitignore` 排除 `.env*`、`*.pem`、`*.key`、`credentials.json` 等；插件不读取任何环境变量/密钥（EVIDENCE H2） |
@@ -87,13 +87,23 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 |---|---|---|
 | 冻结契约（目标 / 6 条验收 / 约束 / 3 成员 / 预算） | 完成（ADR-0005） | `contract.ts`、`docs/decisions/ADR-0005-first-task-acceptance-contract.md` |
 | 建队载荷通过 RPC schema | 完成（测试） | `create-c.example.json`；用例 `contract: the create payload...` |
-| 独立验收器 6 项（storage / chinese_search / cli_roundtrip / automated_tests / no_hardcoded_data / readme） | Implemented + Unit Tested + **真实交付物上通过** | `accept.ts`；对 `fixture/` 6/6 ACCEPTED；对真实 run-2 交付物 **6/6 ACCEPTED**（8740 ms，含 `npm test → exit 0`）；每次随机 12 位 hex nonce；Windows 下 `runShell` 已改 `spawnSync(cmdline,{shell:true})`（EVIDENCE I6） |
-| 验收器负向控制 | 完成（测试） | 空目录 → 6 项全 FAIL；「自测过 + README 齐全但 CLI 硬编码」→ 仅 automated_tests/readme PASS，整体 REJECTED（`first-task.test.ts`） |
+| 独立验收器 6 项（storage / chinese_search / cli_roundtrip / automated_tests / no_hardcoded_data / readme） | Implemented + Unit Tested + **真实交付物上通过** | `accept.ts`；对 `fixture/` 6/6 ACCEPTED；对真实 run-2 交付物 **6/6 ACCEPTED**（新验收器复跑 8633 ms，含 `npm test → exit 0`）；**检查在临时副本内运行**（`isolated:true`，不写原交付目录，`.kb` 不随副本复制）；随机 12 位 hex nonce **只写正文**，文件名用独立 `fileTag`（ADR-0008、EVIDENCE J16）；Windows 下 `runShell` 已改 `spawnSync(cmdline,{shell:true})`（EVIDENCE I6） |
+| 验收器负向控制 | 完成（测试） | 空目录 → 6 项全 FAIL；「自测过 + README 齐全但 CLI 硬编码」→ 仅 automated_tests/readme PASS，整体 REJECTED；**「只按文件名搜索」→ `chinese_search` 与 `no_hardcoded_data` FAIL、`storage` 仍 PASS，且原交付目录无 `.kb`**（`first-task.test.ts`） |
 | 证据记录器（state/events/messages/usage-samples/acceptance/evidence/SUMMARY） | Implemented + Unit Tested | `record.ts`；7 文件证据包，`usage-samples.jsonl` 逐条记录 `usage.sampled`；`evidence.json` 含 `usage` 段；支持 CLI 参数 `--state --acceptance --deliverable --out --mode --driver --models --run-id --note` |
-| 假宿主全链路演练 | 完成（**dryrun，决策者是脚本**） | `node tools/first-task/dryrun.ts`：3 成员 → 3 任务（非作者验证）→ `completed/reward=1` → 4 消息/20 事件 → `tokensObserved=3930`（A1450+B1370+C1110，账本增量）→ 验收 6/6 → 证据包在 `out/first-task/dryrun/` |
-| 工具链测试 | **5/5 通过**（约 8s） | `node --test tools/first-task/*.test.ts` |
+| 假宿主全链路演练 | 完成（**dryrun，决策者是脚本**） | `node tools/first-task/dryrun.ts`：3 成员 → 3 任务（非作者验证）→ `completed/reward=1` → 4 消息/20 事件 → `tokensObserved=3930`（A1450+B1370+C1110，账本增量）→ 验收 6/6 → 证据包在 `out/first-task/dryrun/`；交付目录仅 3 个 fixture 文件（无 `.kb` 污染） |
+| 工具链测试 | **6/6 通过**（约 9s） | `node --test tools/first-task/*.test.ts` |
 | 真实首跑 RUNBOOK | 已执行（模式 C 两轮；A/B 未执行） | `tools/first-task/RUNBOOK.md` 已记录实际命令、结果与遗留问题 |
 | 真实模型首跑（A/B/C） | **C 已跑两轮（均 `budget_exhausted`）；A 仅普通单 Agent 回归；B 未跑** | C run-1：`tokensObserved=211202`、无交付物、验收 0/6；C run-2：`tokensObserved=1247324`、交付物验收 6/6、`reward=0`；单 Agent 普通会话 7.6s 成功（EVIDENCE I4–I7）；**没有任何一轮到达 `completed`**；A（同目标单 Agent）/B（主 Agent + subagent）对照与 transcript 导出未做 |
+
+## 四之二、小型协作任务实验环境（`tools/small-tasks/`，P2）
+
+| 能力 | 状态 | 证据 / 位置 |
+|---|---|---|
+| 两个冻结任务契约（独立探索 / 私有信息汇总） | Implemented + Unit Tested | `contracts.ts`；`independent_exploration`（3 文件各 1 条 `flag=1` 随机 code）与 `private_aggregation`（3 条私有随机整数 + 词，单条/两条均不足）；3 成员 / 50k tokens / 40 消息；两 payload 通过 `createTeamSchema`（ADR-0008） |
+| 独立验收器 | Implemented + Unit Tested | `accept.ts`：只读 `answer.json` 对照本轮 ground truth；独立探索 2 项、私有汇总 3 项；负向控制（缺项/多余/错码/单成员/两条线索/未排序）全部 REJECTED |
+| 证据记录器（结果与协作分表） | Implemented + Unit Tested | `record.ts`：`state/events/messages/usage-samples/acceptance/evidence/SUMMARY` 7 文件 + `negative-acceptance.json` + `workspace/`；`evidence.json` 的 `result` 与 `collaboration` 分段记录；预算语义沿用 ADR-0006（费用上限未启用） |
+| 无模型全链路 dry-run（FakeOpenCode） | 完成（**dryrun，脚本成员**） | `run.ts`：独立探索 4/4 verified、3 条 finding、ACCEPTED 2/2、负向拒绝；私有汇总 2/2 verified、2 条线索消息、ACCEPTED 3/3、负向拒绝；均 `completed/reward=1`、`tokensObserved=3660/50000`（模拟）、活跃成员 3/3、非作者验证全数；输出 `out/small-tasks/<task>/`（EVIDENCE J17） |
+| 测试 | **4/4 通过**（约 0.4s） | `node --test tools/small-tasks/*.test.ts` |
 
 ## 五、任务书 P0 清单对照
 
@@ -138,23 +148,27 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | M10 | 多模型混合编队（真实 Provider/模型系统） | Planned（会话创建已预留 `model` 透传） |
 | M11 | 四层记忆、压缩后恢复、长期记忆失效条件 | Planned（v0.2 仅模拟策略记忆） |
 | M12 | 故障注入、重试、崩溃恢复、停摆检测（真实异步版） | Planned |
-| M13 | 独立验收器接入 OpenCode 侧、`PARTIAL_SUCCESS` 等结果分级 | 部分：独立验收器 6 项 + nonce + 负向控制已完成，且在真实 run-2 交付物上 6/6；尚未接进 OpenCode 侧、无结果分级 |
+| M13 | 独立验收器接入 OpenCode 侧、`PARTIAL_SUCCESS` 等结果分级 | 部分：独立验收器 6 项 + 沙箱副本 + 正文 nonce + 负向控制已完成，run-2 交付物 6/6；小型任务独立验收器另见 `tools/small-tasks/`；尚未接进 OpenCode 侧、无结果分级 |
 | M14 | CLI / TUI / 团队面板 / 事件回放 | Planned（真实运行只能经 HTTP RPC/KV 与证据包观察） |
 | M15 | 真实模型 benchmark（A/B/C 及消融） | **部分**：仅 C 模式 2 轮真实 run（均 `budget_exhausted`）；A/B 对照、消融、多模型均未跑 |
 | M16 | 自动复盘 + 改进行为验证 | Planned |
-| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 30 用例（含预算边界/乱序/并发/熔断冻结）+ 工具链 5 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次 + 真实宿主 stub 无模型验证（EVIDENCE J12）；真实模型持续集成测试 Planned |
+| M17 | 测试分层（并发/故障注入/回归） | 部分：插件 30 用例（含预算边界/乱序/并发/熔断冻结）+ 工具链 6 用例 + 小型任务 4 用例 + v0.2 26 测试 + CI 上游基线（pristine 4 个上游测试文件）+ 真实单 Agent 回归 1 次 + 真实宿主 stub 无模型验证（EVIDENCE J12）；真实模型持续集成测试 Planned |
 | M18 | GitHub Actions 适配与 PR 拆分 | 部分：自建 CI 两任务已跑（含上游基线、构件补齐）；未 Fork、未对上游提 PR |
 
 ## 八、可复核命令
 
 ```bash
 cd E:/hermes/plugin && node --test test/*.test.ts            # tests 30, pass 30（plugin.test.ts 15 + budget.test.ts 15）
-cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 5, pass 5
+cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 6, pass 6
 cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · tokensObserved=3930 · ACCEPTED(6/6) · negative rejected · 7 文件证据包
+cd E:/hermes && node --test tools/small-tasks/*.test.ts      # tests 4, pass 4
+cd E:/hermes && node tools/small-tasks/run.ts                # 两任务 dryrun · completed/reward=1 · ACCEPTED · 证据在 out/small-tasks/
 cd E:/hermes && python -m unittest discover -s tests         # Ran 26 tests, OK
 cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
-cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6
+cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6（副本内运行，不写原目录）
 ```
+
+CI：PR #1（`fix/budget-closure`）run `52524993274` 两个 job 均 pass（`repo`：Python 26 + 插件 30 + first-task 5 + dryrun；`host-compile`：真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）。第二批改动（验收器修复 + 小型任务 + CI 新步骤）待推送后由同一 PR 复验。
 
 真实运行如何复现（本机）：`opencode serve --hostname 127.0.0.1 --port <p>` 前设置 `OPENCODE_CONFIG_DIR`（内含 `opencode.json` 的 `plugins:["file:///E:/hermes/plugin"]` 与 providers）与 `XDG_*` 隔离目录；再 `POST /api/rpc/harmes.team/create`、`POST /api/session/:id/prompt`、`GET /api/session/:id/message`。会话状态与产物见 `out/first-task/C/`；证据台账见 `docs/EVIDENCE.md` I 段。
 无模型预检（本轮已跑）：隔离配置 `%TEMP%/harmes-stub`（provider 指向本地 127.0.0.1:4199 桩，`agents.build/title.model=stub/stub-model`）+ 真实 `opencode v2.7.0 serve`，用 `POST /api/rpc/harmes.team/{create,get,observe,tell}` 验证；结果与状态存于 `out/first-task/C/preflight-stub/`（EVIDENCE J12）。
@@ -172,12 +186,12 @@ cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out
    任务创建不通知成员，之后两人再未 observe），全队 0 次 `team_complete`/`team_verify`，A 的 `t4` claim 后做完验收却未 `team_complete`。
    已做最小修复（ADR-0007、J13）：任务创建向其他成员发 notice（不计消息预算）、成员寻址支持 id/姓名（重名/未知报错列出有效 id）、
    中断发 `member.offline`、持有任务时提示 `team_complete → team_verify`。这些只证明机制生效，是否改变真实模型行为需 run-3 验证。
-3. **证据与事件可见性缺口**：`state.events` 仍不记录 `session.execution.*` 与失败工具调用；`accept.ts` 的 `nonce` 断言恒真
-   （文件名本身含 nonce，无法区分正文/文件名命中）与 `.kb/store.json` 污染 manifest 仍未修（属验收器标准/工具改动，需单独决定）；
-   真实工具调用细节仍只在 SQLite `session_part` 里可查。本轮已修：真实宿主 `observe` RPC 因 view 含 `undefined` 属性报 500（J12）。
+3. **证据与事件可见性缺口**：`state.events` 仍不记录 `session.execution.*` 与失败工具调用；真实工具调用细节仍只在 SQLite `session_part` 里可查。
+   已修（第七轮）：`accept.ts` 改为临时副本内运行（不再污染交付目录/`.kb`）、nonce 只写正文并新增「只按文件名搜索」负向用例（ADR-0008、J16）；
+   真实宿主 `observe` RPC 因 view 含 `undefined` 属性报 500（J12）。
 4. **A/B 对照未跑**、`SKILL.md` 发现未验证。
-5. **CI 未验证本轮改动**：本地无 tsc/Bun，`plugin/test` 30 通过只是本地结果；`tsc --noEmit`（真实 `@opencode/plugin` 类型）需推送后由 CI `host-compile` 验证。
-   `bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
+5. **CI 状态**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）已推送分支 `fix/budget-closure` 并开 PR #1；run `52524993274` 的 `repo` 与 `host-compile` 均 pass（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制；EVIDENCE J15）。**PR 未合并、`main` 未改动**；第二批改动（验收器修复 + 小型任务 + CI 新步骤）待推送后由同一 PR 复验。`bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
 6. **架构分层后的已知缺口（`docs/ARCHITECTURE.md`）**：L3 Skills 层只有外部 `SKILL.md`，**没有** Skill 发现/加载/版本记录与 learned policy 接口；
    L1/L4 没有消息已读/未读与读取记录（只记录投递成功/失败），`session.execution.*` 与失败工具调用不进入可复核轨迹；
-   评估数据层尚未把结果指标与协作指标分表导出，也没有脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。
+   小型任务证据包已把结果指标与协作指标分表（`result` / `collaboration`），但尚无脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。
+   P2 小型协作任务（独立探索 / 私有信息汇总）契约、独立验收与无模型 dry-run 已完成（EVIDENCE J17），但 `private_aggregation` 的私有文件隔离目前只是任务约束、运行时未强制按成员隔离读取；真实模型实验未跑。

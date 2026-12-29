@@ -1,0 +1,23 @@
+{"teamID":"team_emh9ty87","seq":1,"at":1798549283810,"type":"team.created","data":{"objective":"工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。","members":["A","B","C"]}}
+{"teamID":"team_emh9ty87","seq":2,"at":1798549283812,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_emh9ty87","seq":3,"at":1798549283815,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"检查 data/part-a.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_emh9ty87","seq":4,"at":1798549283815,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"检查 data/part-b.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_emh9ty87","seq":5,"at":1798549283816,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"检查 data/part-c.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_emh9ty87","seq":6,"at":1798549283817,"type":"task.created","memberID":"A","taskID":"t4","data":{"title":"合并三条发现，写入 answer.json 并验证","deps":["t1","t2","t3"]}}
+{"teamID":"team_emh9ty87","seq":7,"at":1798549283819,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
+{"teamID":"team_emh9ty87","seq":8,"at":1798549283820,"type":"message","memberID":"B","messageID":"m1","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_emh9ty87","seq":9,"at":1798549283821,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"data/part-a.txt: id=part-a-r1 flag=1 code=4cbed4a5"}}
+{"teamID":"team_emh9ty87","seq":10,"at":1798549283822,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 data/part-a.txt 与 finding 消息，code=4cbed4a5"}}
+{"teamID":"team_emh9ty87","seq":11,"at":1798549283823,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
+{"teamID":"team_emh9ty87","seq":12,"at":1798549283824,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["A","B"],"performative":"finding","refs":[]}}
+{"teamID":"team_emh9ty87","seq":13,"at":1798549283825,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"data/part-b.txt: id=part-b-r5 flag=1 code=fa7523f4"}}
+{"teamID":"team_emh9ty87","seq":14,"at":1798549283825,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"复核 data/part-b.txt 与 finding 消息，code=fa7523f4"}}
+{"teamID":"team_emh9ty87","seq":15,"at":1798549283826,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
+{"teamID":"team_emh9ty87","seq":16,"at":1798549283827,"type":"message","memberID":"A","messageID":"m3","data":{"from":"A","to":["B","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_emh9ty87","seq":17,"at":1798549283827,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"data/part-c.txt: id=part-c-r4 flag=1 code=be3a4222"}}
+{"teamID":"team_emh9ty87","seq":18,"at":1798549283829,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 data/part-c.txt 与 finding 消息，code=be3a4222"}}
+{"teamID":"team_emh9ty87","seq":19,"at":1798549283829,"type":"task.claimed","memberID":"A","taskID":"t4","data":{"owner":"A"}}
+{"teamID":"team_emh9ty87","seq":20,"at":1798549283831,"type":"task.completed","memberID":"A","taskID":"t4","data":{"evidence":"answer.json + 三条 finding 消息（m1/m2/m3）"}}
+{"teamID":"team_emh9ty87","seq":21,"at":1798549283831,"type":"task.verified","memberID":"C","taskID":"t4","data":{"note":"","evidence":"核对 answer.json 与 data/part-*.txt 三条 flag=1 记录"}}
+{"teamID":"team_emh9ty87","seq":22,"at":1798549283831,"type":"team.completed","data":{"reward":1,"tasks":4}}
+{"teamID":"team_emh9ty87","seq":23,"at":1798549283832,"type":"usage.sampled","data":{"source":"observe","totalDelta":3660,"teamTokensObserved":3660,"tokenBudget":50000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1160,"baseline":0,"previous":0,"delta":1160,"memberTokens":1160},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1470,"baseline":0,"previous":0,"delta":1470,"memberTokens":1470},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1030,"baseline":0,"previous":0,"delta":1030,"memberTokens":1030}]}}

@@ -10,9 +10,9 @@
 |---|---|---|
 | v0.2 | Python 协作模拟器 | **已完成（Simulated）**：26 测试；2 场景 × 4 模式 benchmark；回放 |
 | v0.3 | OpenCode 真实多会话 + 插件团队运行时 | **进行中**：插件 14 工具 + 9 RPC + KV + SSE；本地 30 用例通过；真实宿主加载 `active`；真实 DeepSeek 模式 C 两轮均 `budget_exhausted`（run-2 交付物独立验收 6/6，`reward=0`）；**从未到达 `completed`** |
-| v0.4 | 团队运行时可靠性与闭环 | **部分**：预算增量账本（ADR-0006）、熔断冻结/离线事件、任务创建通知、id/姓名寻址、view JSON 安全（ADR-0007）；真实宿主 + 本地 stub provider 无模型验证通过（EVIDENCE J12/J13） |
+| v0.4 | 团队运行时可靠性与闭环 | **部分**：预算增量账本（ADR-0006）、熔断冻结/离线事件、任务创建通知、id/姓名寻址、view JSON 安全（ADR-0007）；真实宿主 + 本地 stub provider 无模型验证通过（EVIDENCE J12/J13）；**CI 首次验证通过**（PR #1 / run `52524993274`，`repo` + `host-compile` 均绿，EVIDENCE J15） |
 | v0.5 | Skills 与策略资源 | **Planned/部分**：外部 `SKILL.md` 存在；Skill 发现/加载/版本记录与 learned policy 接口未实现 |
-| v0.6 | 评估器与数据导出 | **部分**：accept.ts（6 项 + 随机 nonce + 负向控制）+ record.ts（7 文件证据包）；结果/协作指标尚未分表导出；无消息已读/未读记录、无 Skill 加载事件、无脱敏训练轨迹 |
+| v0.6 | 评估器与数据导出 | **部分**：accept.ts（6 项 + 随机 nonce 只写正文 + 临时副本隔离 + 负向控制，ADR-0008）+ record.ts（7 文件证据包）；小型任务证据包已把结果/协作指标分表（`result` / `collaboration`）；仍无消息已读/未读记录、无 Skill 加载事件、无脱敏训练轨迹 |
 | v0.7 | 可交互产品（CLI/TUI/回放） | Planned |
 | v0.8 | 多模型与长期记忆 | Planned |
 | v0.9 | 完整评估（A/B/C/D 匹配预算） | **Blocked**：需真实模型预算授权、有效费用数据（aihub `cost` 恒 0）与 Git/CI 授权 |
@@ -26,21 +26,23 @@
 | L1 团队运行时 | 目标/验收、Session 生命周期、收件箱与唤醒、任务图、预算、取消/暂停/恢复、事件证据 | Implemented / Unit Tested（30 例）/ Real-host stub-verified；真实模型闭环未验证 |
 | L2 协作工具 | 14 个 `team_*` 工具 | Implemented / Unit Tested；真实宿主 14/14 注册 |
 | L3 Skills/策略 | 可发现/加载/版本化的 Skill 资源；未来 learned policy 接口 | **部分**：仅外部 SKILL.md；运行时记录与接口未实现 |
-| L4 评估/数据 | 独立验收、结果/协作指标、轨迹导出、脱敏 | **部分**：accept.ts + record.ts；指标未分表、轨迹不完整 |
+| L4 评估/数据 | 独立验收、结果/协作指标、轨迹导出、脱敏 | **部分**：accept.ts（沙箱副本 + 正文 nonce）+ record.ts；小型任务 `evidence.json` 已分 `result` / `collaboration`；仍无消息已读/未读、无 Skill 加载事件、工具/文件事件只在 SQLite |
 
 ## 三、下一阶段（与 `docs/ARCHITECTURE.md` §7 对齐）
 
 1. **P0 冻结架构边界**：`docs/ARCHITECTURE.md` 已写；明确运行时 / Skills / 评估数据三层职责，OpenCode 核心只做必要适配。
 2. **P1 闭环与状态同步**：
-   - 已完成：任务创建通知（不计消息预算）、id/姓名寻址与重名/未知错误、`member.offline`、持有任务提示、view 无 undefined（真实宿主 observe RPC 500 修复）、预算账本/熔断时序（ADR-0006/0007）。
-   - 未做（待排优先级）：消息已读/未读与读取记录（当前只记录投递成功/失败，不记录谁读了）；`session.execution.*` 与失败工具调用进入可复核轨迹；Skill 发现/加载/版本记录；`accept.ts` nonce 断言恒真与 `.kb/store.json` 污染。
+   - 已完成：任务创建通知（不计消息预算）、id/姓名寻址与重名/未知错误、`member.offline`、持有任务提示、view 无 undefined（真实宿主 observe RPC 500 修复）、预算账本/熔断时序（ADR-0006/0007）；验收器临时副本隔离 + 正文 nonce（ADR-0008、J16）。
+   - 未做（待排优先级）：消息已读/未读与读取记录（当前只记录投递成功/失败，不记录谁读了）；`session.execution.*` 与失败工具调用进入可复核轨迹；Skill 发现/加载/版本记录。
 3. **P2 可重复低成本实验环境**：用小型任务验证「独立探索」与「必须汇总私有信息」两种协作需求，自动验收并保存完整事件轨迹；先用 fake/stub 宿主跑通（不花模型费用），再决定真实模型实验。
+   - **已完成（fake 宿主 dryrun）**：`tools/small-tasks/` 两任务契约 + 独立验收 + 结果/协作分表证据 + 脚本全链路（EVIDENCE J17，测试 4/4）；限制：脚本成员、无模型调用、私有文件隔离只是任务约束。
+   - **下一步（Blocked）**：真实模型 A/B/C 复用同一 contracts/accept，需预算授权与费用口径。
 4. **P3 GitHub Skills 作为候选任务与示范来源**：逐个确认许可证、测试可执行性、任务难度与数据隔离。
 5. **P4 匹配预算的基线实验**：A 单 Agent / B 多 Agent 无通信 / C 多 Agent 可通信未训练 / D 共享团队奖励训练；先 A/B/C，再决定是否投入 SFT/RL。需真实模型预算授权与可靠费用数据。
 
 ## 四、闸门与当前阻塞
 
-- **闸门 A（Git/CI）**：本轮改动（预算账本 + 闭环修复 + 文档）**未提交、未推送、未过 CI**；本地无 tsc/Bun，真实 `@opencode/plugin` 类型检查需推送后由 `.github/workflows/ci.yml` 的 `host-compile` 验证。需用户明确授权 commit/push（及目标分支）。
+- **闸门 A（Git/CI）**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）已推送到 `fix/budget-closure` 并开 PR #1；CI run `52524993274` 的 `repo` 与 `host-compile` 均 **pass**（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）。**PR 未合并，`main` 未改动（仍 `02df93a`）**。第二批改动（验收器修复 + 小型任务 + CI 新步骤）待推送后由同一 PR 复验。
 - **闸门 B（真实模型费用）**：run-3 暂缓；需用户给出修正语义下的 `tokenBudget`（含 cache.read 的成员增量上限）与 `maxMessages`，并确认 Provider/模型仍为 `aihub/deepseek-v4.1-flash`。
 - **费用数据缺口**：run-1/run-2 全部会话 `session_v2.cost = 0.0`，无法区分免费与未计价 → 金额上限未启用；如要按金额控制，需先提供可靠价格/计费数据。
 
@@ -48,9 +50,9 @@
 
 - 消息已读/未读与读取记录（L1/L2 通信可用性；对齐「接收方能看未读并选择读取」）。
 - Skill 资源登记与加载记录（L3 最小实现：版本固定 + `skill.loaded` 事件 + 对照「用/不用 Skill」）。
-- 评估数据层：结果指标与协作指标分开导出；把 `session.execution.*` / 工具调用纳入可复核轨迹（或明确从宿主 SQLite 导出）。
-- 验收器修复：nonce 断言只检查正文命中；验收沙箱设置隔离数据目录避免 `.kb/store.json` 污染。
-- 小型合成协作任务与 stub/fake 实验脚本（P2）。
+- 评估数据层：把 `session.execution.*` / 工具调用纳入可复核轨迹（或明确从宿主 SQLite 导出）；脱敏训练轨迹导出。
+- 小型合成协作任务的真实模型 A/B/C 实验脚本（P2 契约与验收已就绪；私有文件隔离需先明确是任务约束还是运行时强制）。
+- 验收器后续：把小型任务验收接入统一报告格式、结果分级（`PARTIAL_SUCCESS` 等）。
 
 ## 六、明确不做
 

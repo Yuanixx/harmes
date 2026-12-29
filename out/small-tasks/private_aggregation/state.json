@@ -1,0 +1,365 @@
+{
+  "schemaVersion": 1,
+  "id": "team_pics07q9",
+  "goal": {
+    "objective": "三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。",
+    "acceptance": [
+      "answer.json 存在于工作目录根部且是合法 JSON，包含 sum 与 words。",
+      "sum 等于三条私有线索中的整数之和。",
+      "words 恰好是三条私有线索中的三个词，且按字典序升序排列。",
+      "每轮整数与词随机生成；单条线索或两条线索都不足以通过验收。"
+    ],
+    "constraints": [
+      "每个成员只读取自己的私有文件 private/<自己的 id>.txt，不得读取其他成员的私有文件。",
+      "只能通过 team_message / team_broadcast 交换线索内容；最终由一个成员写 answer.json，另一个成员独立复核。",
+      "完成任务后由另一名成员验证，不得自己验证自己的任务。"
+    ],
+    "version": 1
+  },
+  "status": "completed",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_1",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798549284165,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1160,
+        "tokensObserved": 1160,
+        "samples": 12,
+        "lastSampledAt": 1798549284174
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_2",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798549284165,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1470,
+        "tokensObserved": 1470,
+        "samples": 12,
+        "lastSampledAt": 1798549284174
+      }
+    },
+    {
+      "id": "C",
+      "name": "Cy",
+      "sessionID": "ses_3",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798549284165,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1030,
+        "tokensObserved": 1030,
+        "samples": 12,
+        "lastSampledAt": 1798549284174
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "收集三条私有线索，计算并写入 answer.json",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798549284166,
+      "updatedAt": 1798549284171,
+      "owner": "B",
+      "summary": "合并 A/B/C 三条线索：sum=1068，words=w01717e,wb5da85,wf478f3",
+      "evidence": "private/B.txt + 收到的 A/C 私有线索消息",
+      "verifiedBy": "A",
+      "verifyEvidence": "核对 private/A.txt、消息 m1/m2 与 answer.json 的 sum/words"
+    },
+    {
+      "id": "t2",
+      "title": "独立复核 answer.json 与三条私有线索",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [
+        "t1"
+      ],
+      "createdAt": 1798549284166,
+      "updatedAt": 1798549284173,
+      "owner": "C",
+      "summary": "answer.json 与三条私有线索一致，words 已按字典序升序",
+      "evidence": "answer.json + private/A.txt + private/B.txt + private/C.txt",
+      "verifiedBy": "B",
+      "verifyEvidence": "复核 answer.json 的 sum 与排序后的 words，与三条线索一致"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "seq": 1,
+      "at": 1798549284168,
+      "from": "A",
+      "to": [
+        "B"
+      ],
+      "performative": "message",
+      "text": "我的私有线索：number=255 word=w01717e",
+      "refs": [],
+      "cost": 8,
+      "deliveries": [
+        {
+          "memberID": "B",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "seq": 2,
+      "at": 1798549284169,
+      "from": "C",
+      "to": [
+        "B"
+      ],
+      "performative": "message",
+      "text": "我的私有线索：number=294 word=wb5da85",
+      "refs": [],
+      "cost": 8,
+      "deliveries": [
+        {
+          "memberID": "B",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "teamID": "team_pics07q9",
+      "seq": 1,
+      "at": 1798549284165,
+      "type": "team.created",
+      "data": {
+        "objective": "三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。",
+        "members": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 2,
+      "at": 1798549284165,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 3
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 3,
+      "at": 1798549284166,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "title": "收集三条私有线索，计算并写入 answer.json",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 4,
+      "at": 1798549284166,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t2",
+      "data": {
+        "title": "独立复核 answer.json 与三条私有线索",
+        "deps": [
+          "t1"
+        ]
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 5,
+      "at": 1798549284168,
+      "type": "message",
+      "memberID": "A",
+      "messageID": "m1",
+      "data": {
+        "from": "A",
+        "to": [
+          "B"
+        ],
+        "performative": "message",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 6,
+      "at": 1798549284169,
+      "type": "message",
+      "memberID": "C",
+      "messageID": "m2",
+      "data": {
+        "from": "C",
+        "to": [
+          "B"
+        ],
+        "performative": "message",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 7,
+      "at": 1798549284169,
+      "type": "task.claimed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "owner": "B"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 8,
+      "at": 1798549284171,
+      "type": "task.completed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "evidence": "private/B.txt + 收到的 A/C 私有线索消息"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 9,
+      "at": 1798549284171,
+      "type": "task.verified",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "note": "",
+        "evidence": "核对 private/A.txt、消息 m1/m2 与 answer.json 的 sum/words"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 10,
+      "at": 1798549284172,
+      "type": "task.claimed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "owner": "C"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 11,
+      "at": 1798549284173,
+      "type": "task.completed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "evidence": "answer.json + private/A.txt + private/B.txt + private/C.txt"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 12,
+      "at": 1798549284173,
+      "type": "task.verified",
+      "memberID": "B",
+      "taskID": "t2",
+      "data": {
+        "note": "",
+        "evidence": "复核 answer.json 的 sum 与排序后的 words，与三条线索一致"
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 13,
+      "at": 1798549284173,
+      "type": "team.completed",
+      "data": {
+        "reward": 1,
+        "tasks": 2
+      }
+    },
+    {
+      "teamID": "team_pics07q9",
+      "seq": 14,
+      "at": 1798549284174,
+      "type": "usage.sampled",
+      "data": {
+        "source": "observe",
+        "totalDelta": 3660,
+        "teamTokensObserved": 3660,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_1",
+            "ok": true,
+            "observed": 1160,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1160,
+            "memberTokens": 1160
+          },
+          {
+            "memberID": "B",
+            "sessionID": "ses_2",
+            "ok": true,
+            "observed": 1470,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1470,
+            "memberTokens": 1470
+          },
+          {
+            "memberID": "C",
+            "sessionID": "ses_3",
+            "ok": true,
+            "observed": 1030,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1030,
+            "memberTokens": 1030
+          }
+        ]
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "messageUnits": 16,
+    "maxMessages": 40,
+    "messagesSpent": 2,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798549284165,
+      "syncedAt": 1798549284174,
+      "syncs": 12
+    }
+  },
+  "taskSeq": 2,
+  "messageSeq": 2,
+  "eventSeq": 14,
+  "createdAt": 1798549284165,
+  "updatedAt": 1798549284174,
+  "reason": "all tasks verified",
+  "reward": 1
+}

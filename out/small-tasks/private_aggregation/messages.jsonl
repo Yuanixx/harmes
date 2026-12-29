@@ -1,0 +1,2 @@
+{"id":"m1","seq":1,"at":1798549284168,"from":"A","to":["B"],"performative":"message","text":"我的私有线索：number=255 word=w01717e","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}]}
+{"id":"m2","seq":2,"at":1798549284169,"from":"C","to":["B"],"performative":"message","text":"我的私有线索：number=294 word=wb5da85","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}]}

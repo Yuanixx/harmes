@@ -1,0 +1,233 @@
+{
+  "schema": "harmes.small-task.evidence.v1",
+  "generatedAt": "2026-12-29T13:01:24.181Z",
+  "mode": "dryrun",
+  "runID": "dryrun-team_pics07q9",
+  "driver": "FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)",
+  "models": null,
+  "task": {
+    "id": "private_aggregation",
+    "title": "私有信息汇总：三条线索缺一不可",
+    "objective": "三名成员各自持有一条私有线索，分别位于工作目录的 private/A.txt、private/B.txt、private/C.txt。每条线索包含一个整数 number 和一个词 word；任何单条线索都不足以得到答案。请通过团队通信汇总三条线索，并在工作目录根部写入 answer.json：`{\"sum\":<三个整数之和>,\"words\":[\"<三个词，按字典序升序>\"]}`。",
+    "acceptance": [
+      "answer.json 存在于工作目录根部且是合法 JSON，包含 sum 与 words。",
+      "sum 等于三条私有线索中的整数之和。",
+      "words 恰好是三条私有线索中的三个词，且按字典序升序排列。",
+      "每轮整数与词随机生成；单条线索或两条线索都不足以通过验收。"
+    ],
+    "constraints": [
+      "每个成员只读取自己的私有文件 private/<自己的 id>.txt，不得读取其他成员的私有文件。",
+      "只能通过 team_message / team_broadcast 交换线索内容；最终由一个成员写 answer.json，另一个成员独立复核。",
+      "完成任务后由另一名成员验证，不得自己验证自己的任务。"
+    ],
+    "deliverable": "answer.json"
+  },
+  "status": "completed",
+  "reward": 1,
+  "reason": "all tasks verified",
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "messageUnits": 16,
+    "maxMessages": 40,
+    "messagesSpent": 2,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798549284165,
+      "syncedAt": 1798549284174,
+      "syncs": 12
+    }
+  },
+  "usage": {
+    "mode": "delta-v1",
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "tokenSemantics": {
+      "source": "OpenCode Session.Info.tokens = input + output + reasoning + cache.read + cache.write",
+      "includesCacheRead": true,
+      "counting": "per-member session-lifetime cumulative growth since baseline; team total = sum of positive member deltas",
+      "unit": "tokens (count, not currency)"
+    },
+    "costControl": {
+      "enforced": false,
+      "currency": "USD",
+      "reason": "no reliable monetary cost figure (aihub cost is 0); token counts are not converted to money"
+    },
+    "samples": 1,
+    "members": [
+      {
+        "id": "A",
+        "sessionID": "ses_1",
+        "baseline": 0,
+        "lastObserved": 1160,
+        "tokensObserved": 1160,
+        "lastError": null
+      },
+      {
+        "id": "B",
+        "sessionID": "ses_2",
+        "baseline": 0,
+        "lastObserved": 1470,
+        "tokensObserved": 1470,
+        "lastError": null
+      },
+      {
+        "id": "C",
+        "sessionID": "ses_3",
+        "baseline": 0,
+        "lastObserved": 1030,
+        "tokensObserved": 1030,
+        "lastError": null
+      }
+    ]
+  },
+  "timing": {
+    "startedAt": 1798549284164,
+    "finishedAt": 1798549284180,
+    "wallMs": 16
+  },
+  "counts": {
+    "events": 14,
+    "messages": 2,
+    "tasks": 2
+  },
+  "result": {
+    "teamStatus": "completed",
+    "reward": 1,
+    "acceptanceOk": true,
+    "acceptanceChecks": [
+      {
+        "id": "answer_file",
+        "ok": true
+      },
+      {
+        "id": "sum_exact",
+        "ok": true
+      },
+      {
+        "id": "words_exact",
+        "ok": true
+      }
+    ],
+    "tasks": 2,
+    "verifiedTasks": 2,
+    "tokensObserved": 3660,
+    "tokenBudget": 50000,
+    "messagesSpent": 2,
+    "maxMessages": 40
+  },
+  "collaboration": {
+    "members": 3,
+    "distinctActiveMembers": 3,
+    "tasksByStatus": {
+      "verified": 2
+    },
+    "taskOwners": [
+      {
+        "id": "t1",
+        "title": "收集三条私有线索，计算并写入 answer.json",
+        "status": "verified",
+        "owner": "B",
+        "verifiedBy": "A"
+      },
+      {
+        "id": "t2",
+        "title": "独立复核 answer.json 与三条私有线索",
+        "status": "verified",
+        "owner": "C",
+        "verifiedBy": "B"
+      }
+    ],
+    "nonAuthorVerifications": 2,
+    "messages": 2,
+    "messagesByPerformative": {
+      "message": 2
+    },
+    "messagesBySender": {
+      "A": 1,
+      "C": 1
+    },
+    "deliveryFailures": 0,
+    "handoffs": 0,
+    "helpMessages": 0
+  },
+  "acceptance": {
+    "ok": true,
+    "checks": [
+      {
+        "id": "answer_file",
+        "title": "answer.json 存在且结构合法",
+        "ok": true,
+        "detail": "合法 JSON 对象"
+      },
+      {
+        "id": "sum_exact",
+        "title": "sum 等于三条私有整数之和",
+        "ok": true,
+        "detail": "sum=1068"
+      },
+      {
+        "id": "words_exact",
+        "title": "words 恰好是三个私有词且按字典序升序",
+        "ok": true,
+        "detail": "words=w01717e,wb5da85,wf478f3"
+      }
+    ],
+    "expected": {
+      "sum": 1068,
+      "words": [
+        "w01717e",
+        "wb5da85",
+        "wf478f3"
+      ]
+    },
+    "observed": {
+      "sum": 1068,
+      "words": [
+        "w01717e",
+        "wb5da85",
+        "wf478f3"
+      ]
+    }
+  },
+  "workspace": {
+    "dir": "E:\\hermes\\out\\small-tasks\\private_aggregation\\workspace",
+    "files": 4,
+    "bytes": 179,
+    "truncated": false,
+    "manifest": [
+      {
+        "path": "answer.json",
+        "size": 80
+      },
+      {
+        "path": "private/A.txt",
+        "size": 33
+      },
+      {
+        "path": "private/B.txt",
+        "size": 33
+      },
+      {
+        "path": "private/C.txt",
+        "size": 33
+      }
+    ]
+  },
+  "notes": [
+    "这是任务契约、验收器与轨迹记录的演练，不是真实模型实验：决策者是脚本，不得当作 Live Verified 或协作收益证据。",
+    "负向对照：不完整答案被独立验收拒绝 = true（见 negative-acceptance.json）。",
+    "真实模型实验复用同一份 contracts.ts / accept.ts；只需把脚本成员替换为真实 Session 与模型。",
+    "私有信息隔离目前是任务约束（只读自己的 private/<id>.txt），运行时尚未强制按成员隔离文件读取。"
+  ],
+  "evidenceFiles": [
+    "state.json",
+    "events.jsonl",
+    "messages.jsonl",
+    "usage-samples.jsonl",
+    "acceptance.json",
+    "evidence.json",
+    "SUMMARY.md"
+  ]
+}

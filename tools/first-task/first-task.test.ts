@@ -53,6 +53,8 @@ test("acceptance: the fixture deliverable passes all six checks and is detected 
     assert.deepEqual(report.cli, { entry: "kb.mjs", kind: "node" })
     assert.ok(report.testCommands.length >= 1)
     assert.match(report.nonce, /^[0-9a-f]{12}$/)
+    assert.equal(report.isolated, true)
+    assert.equal(existsSync(join(deliverable, ".kb")), false, "acceptance must not write into the deliverable directory")
   })
 })
 
@@ -105,6 +107,28 @@ test("acceptance: a hard-coded fake CLI with passing tests and README is still r
     assert.equal(byId.no_hardcoded_data.ok, false)
     assert.equal(byId.automated_tests.ok, true, "its own test does pass; that alone must not be enough")
     assert.equal(byId.readme.ok, true)
+  })
+})
+
+test("acceptance: a CLI that searches file names only fails chinese_search and no_hardcoded_data", () => {
+  withTempDir((dir) => {
+    const deliverable = join(dir, "filename-only")
+    cpSync(fixtureDir, deliverable, { recursive: true })
+    const kbPath = join(deliverable, "kb.mjs")
+    const original = readFileSync(kbPath, "utf8")
+    const patched = original.replace(
+      "if (norm(doc.text).includes(query) || norm(doc.name).includes(query))",
+      "if (norm(doc.name).includes(query))",
+    )
+    assert.notEqual(patched, original, "fixture search branch must be patched")
+    writeFileSync(kbPath, patched, "utf8")
+    const report = runAcceptance(deliverable)
+    assert.equal(report.ok, false)
+    const byId = Object.fromEntries(report.checks.map((check) => [check.id, check]))
+    assert.equal(byId.chinese_search.ok, false, "Chinese queries only exist in document bodies")
+    assert.equal(byId.no_hardcoded_data.ok, false, "the content nonce is never in file names")
+    assert.equal(byId.storage.ok, true, "add/list still work; the failure is specifically about content search")
+    assert.equal(existsSync(join(deliverable, ".kb")), false, "acceptance sandbox leaves the deliverable untouched")
   })
 })
 

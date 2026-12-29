@@ -1,0 +1,3 @@
+member=A
+number=255
+word=w01717e

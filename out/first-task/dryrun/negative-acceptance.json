@@ -2,9 +2,10 @@
   "schema": "harmes.first-task.acceptance.v1",
   "ok": false,
   "dir": "E:\\hermes\\out\\first-task\\dryrun\\negative-empty",
-  "at": "2026-12-29T12:49:59.112Z",
-  "durationMs": 4,
-  "nonce": "75b02ffab5bd",
+  "isolated": true,
+  "at": "2026-12-29T13:01:22.915Z",
+  "durationMs": 9,
+  "nonce": "1befe6c44bbe",
   "cli": null,
   "testCommands": [],
   "checks": [
