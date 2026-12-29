@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_n12r8zt2",
+  "id": "team_8u1n5h7j",
   "goal": {
     "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
     "acceptance": [
@@ -28,13 +28,13 @@
       "sessionID": "ses_1",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555701694,
+      "joinedAt": 1798558585320,
       "usage": {
         "baseline": 0,
         "lastObserved": 1450,
         "tokensObserved": 1450,
         "samples": 18,
-        "lastSampledAt": 1798555701716
+        "lastSampledAt": 1798558585342
       }
     },
     {
@@ -43,13 +43,13 @@
       "sessionID": "ses_2",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555701694,
+      "joinedAt": 1798558585320,
       "usage": {
         "baseline": 0,
         "lastObserved": 1370,
         "tokensObserved": 1370,
         "samples": 18,
-        "lastSampledAt": 1798555701716
+        "lastSampledAt": 1798558585343
       }
     },
     {
@@ -58,13 +58,13 @@
       "sessionID": "ses_3",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555701694,
+      "joinedAt": 1798558585320,
       "usage": {
         "baseline": 0,
         "lastObserved": 1110,
         "tokensObserved": 1110,
         "samples": 18,
-        "lastSampledAt": 1798555701716
+        "lastSampledAt": 1798558585343
       }
     }
   ],
@@ -75,8 +75,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555701700,
-      "updatedAt": 1798555701709,
+      "createdAt": 1798558585326,
+      "updatedAt": 1798558585335,
       "owner": "B",
       "summary": "kb.mjs 用本地 JSON 文件持久化文档，实现 add/list，重复 add 同一路径视为更新。",
       "evidence": "fixture/kb.mjs + fixture/test/kb.test.mjs",
@@ -89,8 +89,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555701701,
-      "updatedAt": 1798555701712,
+      "createdAt": 1798558585327,
+      "updatedAt": 1798558585338,
       "owner": "C",
       "summary": "search 按子串匹配正文与文件名，中文可用；无命中输出为空且退出码 0。",
       "evidence": "fixture/kb.mjs search 分支（toLowerCase + includes）",
@@ -103,8 +103,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555701701,
-      "updatedAt": 1798555701715,
+      "createdAt": 1798558585328,
+      "updatedAt": 1798558585341,
       "owner": "A",
       "summary": "delete 按 add 的同一路径删除；README 写明四个子命令；自带 node --test 自动化测试。",
       "evidence": "fixture/README.md + fixture/test/kb.test.mjs",
@@ -116,7 +116,7 @@
     {
       "id": "m1",
       "seq": 1,
-      "at": 1798555701703,
+      "at": 1798558585329,
       "from": "A",
       "to": [
         "B",
@@ -140,7 +140,7 @@
     {
       "id": "m2",
       "seq": 2,
-      "at": 1798555701704,
+      "at": 1798558585330,
       "from": "B",
       "to": [
         "A",
@@ -165,7 +165,7 @@
     {
       "id": "m3",
       "seq": 3,
-      "at": 1798555701705,
+      "at": 1798558585331,
       "from": "C",
       "to": [
         "A",
@@ -192,7 +192,7 @@
     {
       "id": "m4",
       "seq": 4,
-      "at": 1798555701706,
+      "at": 1798558585332,
       "from": "A",
       "to": [
         "C"
@@ -211,9 +211,9 @@
   ],
   "events": [
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 1,
-      "at": 1798555701694,
+      "at": 1798558585320,
       "type": "team.created",
       "data": {
         "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
@@ -225,18 +225,18 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 2,
-      "at": 1798555701697,
+      "at": 1798558585322,
       "type": "team.bootstrapped",
       "data": {
         "members": 3
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 3,
-      "at": 1798555701700,
+      "at": 1798558585326,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t1",
@@ -246,9 +246,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 4,
-      "at": 1798555701701,
+      "at": 1798558585327,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t2",
@@ -258,9 +258,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 5,
-      "at": 1798555701701,
+      "at": 1798558585328,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t3",
@@ -270,9 +270,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 6,
-      "at": 1798555701703,
+      "at": 1798558585329,
       "type": "message",
       "memberID": "A",
       "messageID": "m1",
@@ -287,9 +287,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 7,
-      "at": 1798555701704,
+      "at": 1798558585330,
       "type": "message",
       "memberID": "B",
       "messageID": "m2",
@@ -304,9 +304,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 8,
-      "at": 1798555701705,
+      "at": 1798558585331,
       "type": "message",
       "memberID": "C",
       "messageID": "m3",
@@ -323,9 +323,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 9,
-      "at": 1798555701706,
+      "at": 1798558585332,
       "type": "message",
       "memberID": "A",
       "messageID": "m4",
@@ -339,9 +339,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 10,
-      "at": 1798555701707,
+      "at": 1798558585333,
       "type": "task.claimed",
       "memberID": "B",
       "taskID": "t1",
@@ -350,9 +350,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 11,
-      "at": 1798555701707,
+      "at": 1798558585333,
       "type": "member.busy",
       "memberID": "B",
       "data": {
@@ -363,9 +363,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 12,
-      "at": 1798555701708,
+      "at": 1798558585334,
       "type": "task.completed",
       "memberID": "B",
       "taskID": "t1",
@@ -374,9 +374,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 13,
-      "at": 1798555701708,
+      "at": 1798558585334,
       "type": "member.idle",
       "memberID": "B",
       "data": {
@@ -387,9 +387,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 14,
-      "at": 1798555701709,
+      "at": 1798558585335,
       "type": "task.verified",
       "memberID": "A",
       "taskID": "t1",
@@ -399,9 +399,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 15,
-      "at": 1798555701710,
+      "at": 1798558585336,
       "type": "task.claimed",
       "memberID": "C",
       "taskID": "t2",
@@ -410,9 +410,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 16,
-      "at": 1798555701710,
+      "at": 1798558585336,
       "type": "member.busy",
       "memberID": "C",
       "data": {
@@ -423,9 +423,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 17,
-      "at": 1798555701711,
+      "at": 1798558585337,
       "type": "task.completed",
       "memberID": "C",
       "taskID": "t2",
@@ -434,9 +434,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 18,
-      "at": 1798555701711,
+      "at": 1798558585337,
       "type": "member.idle",
       "memberID": "C",
       "data": {
@@ -447,9 +447,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 19,
-      "at": 1798555701712,
+      "at": 1798558585338,
       "type": "task.verified",
       "memberID": "B",
       "taskID": "t2",
@@ -459,9 +459,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 20,
-      "at": 1798555701713,
+      "at": 1798558585339,
       "type": "task.claimed",
       "memberID": "A",
       "taskID": "t3",
@@ -470,9 +470,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 21,
-      "at": 1798555701713,
+      "at": 1798558585339,
       "type": "member.busy",
       "memberID": "A",
       "data": {
@@ -483,9 +483,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 22,
-      "at": 1798555701714,
+      "at": 1798558585340,
       "type": "task.completed",
       "memberID": "A",
       "taskID": "t3",
@@ -494,9 +494,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 23,
-      "at": 1798555701714,
+      "at": 1798558585340,
       "type": "member.idle",
       "memberID": "A",
       "data": {
@@ -507,9 +507,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 24,
-      "at": 1798555701715,
+      "at": 1798558585341,
       "type": "task.verified",
       "memberID": "C",
       "taskID": "t3",
@@ -519,9 +519,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 25,
-      "at": 1798555701715,
+      "at": 1798558585341,
       "type": "team.completed",
       "data": {
         "reward": 1,
@@ -529,9 +529,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 26,
-      "at": 1798555701715,
+      "at": 1798558585341,
       "type": "member.idle",
       "memberID": "A",
       "data": {
@@ -541,9 +541,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 27,
-      "at": 1798555701715,
+      "at": 1798558585341,
       "type": "member.idle",
       "memberID": "B",
       "data": {
@@ -553,9 +553,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 28,
-      "at": 1798555701715,
+      "at": 1798558585341,
       "type": "member.idle",
       "memberID": "C",
       "data": {
@@ -565,9 +565,9 @@
       }
     },
     {
-      "teamID": "team_n12r8zt2",
+      "teamID": "team_8u1n5h7j",
       "seq": 29,
-      "at": 1798555701716,
+      "at": 1798558585343,
       "type": "usage.sampled",
       "data": {
         "source": "observe",
@@ -618,16 +618,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798555701694,
-      "syncedAt": 1798555701716,
+      "adoptedAt": 1798558585320,
+      "syncedAt": 1798558585343,
       "syncs": 18
     }
   },
   "taskSeq": 3,
   "messageSeq": 4,
   "eventSeq": 29,
-  "createdAt": 1798555701694,
-  "updatedAt": 1798555701716,
+  "createdAt": 1798558585320,
+  "updatedAt": 1798558585343,
   "reason": "all tasks verified",
   "reward": 1
 }

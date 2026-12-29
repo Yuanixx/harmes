@@ -1,24 +1,24 @@
 {
   "base": "http://127.0.0.1:4198",
-  "at": "2026-12-29T14:48:36.105Z",
+  "at": "2026-12-29T15:35:23.832Z",
   "ok": true,
-  "closureTeamID": "team_titzss4g",
-  "lifecycleTeamID": "team_2yhd3u9t",
+  "closureTeamID": "team_si18dr2k",
+  "lifecycleTeamID": "team_mlyuwwtb",
   "syntheticCounts": {
-    "A": 3,
-    "B": 4,
+    "A": 6,
+    "B": 5,
     "C": 4
   },
   "checks": [
     {
       "name": "closure team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_titzss4g status=completed events=86"
+      "detail": "team=team_si18dr2k status=completed events=104"
     },
     {
       "name": "lifecycle team state survived host restart unchanged",
       "ok": true,
-      "detail": "team=team_2yhd3u9t status=cancelled events=21"
+      "detail": "team=team_mlyuwwtb status=cancelled events=26"
     },
     {
       "name": "restored closure team is completed with reward=1 and 2 verified tasks",
@@ -31,9 +31,19 @@
       "detail": "status=cancelled reward=0"
     },
     {
+      "name": "managed team state survived host restart unchanged (manager and result delivery recorded)",
+      "ok": true,
+      "detail": "team=team_wj4rr33b status=completed manager=ses_d3d8eee96ffecx0QzMGIg3KuSl"
+    },
+    {
+      "name": "final result delivery persisted in the manager session after restart",
+      "ok": true,
+      "detail": "result notices=1"
+    },
+    {
       "name": "synthetic deliveries persisted for all closure members",
       "ok": true,
-      "detail": "{\"A\":3,\"B\":4,\"C\":4}"
+      "detail": "{\"A\":6,\"B\":5,\"C\":4}"
     }
   ]
 }

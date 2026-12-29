@@ -1,40 +1,40 @@
-{"teamID":"team_61muswp4","seq":1,"at":1798555706110,"type":"team.created","data":{"objective":"工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。","members":["A","B","C"]}}
-{"teamID":"team_61muswp4","seq":2,"at":1798555706112,"type":"team.bootstrapped","data":{"members":3}}
-{"teamID":"team_61muswp4","seq":3,"at":1798555706115,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"检查 data/part-a.txt 并报告 flag=1 的记录","deps":[]}}
-{"teamID":"team_61muswp4","seq":4,"at":1798555706116,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"检查 data/part-b.txt 并报告 flag=1 的记录","deps":[]}}
-{"teamID":"team_61muswp4","seq":5,"at":1798555706117,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"检查 data/part-c.txt 并报告 flag=1 的记录","deps":[]}}
-{"teamID":"team_61muswp4","seq":6,"at":1798555706118,"type":"task.created","memberID":"A","taskID":"t4","data":{"title":"合并三条发现，写入 answer.json 并验证","deps":["t1","t2","t3"]}}
-{"teamID":"team_61muswp4","seq":7,"at":1798555706121,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
-{"teamID":"team_61muswp4","seq":8,"at":1798555706121,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_2","status":"working","reason":"task_claimed","taskID":"t1"}}
-{"teamID":"team_61muswp4","seq":9,"at":1798555706122,"type":"message","memberID":"B","messageID":"m1","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
-{"teamID":"team_61muswp4","seq":10,"at":1798555706123,"type":"message.read","memberID":"A","messageID":"m1","data":{"via":"observe","seq":1,"from":"B"}}
-{"teamID":"team_61muswp4","seq":11,"at":1798555706124,"type":"message.read","memberID":"C","messageID":"m1","data":{"via":"observe","seq":1,"from":"B"}}
-{"teamID":"team_61muswp4","seq":12,"at":1798555706125,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"data/part-a.txt: id=part-a-r3 flag=1 code=ab99b7ba"}}
-{"teamID":"team_61muswp4","seq":13,"at":1798555706125,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"available","reason":"task_completed","taskID":"t1"}}
-{"teamID":"team_61muswp4","seq":14,"at":1798555706126,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 data/part-a.txt 与 finding 消息，code=ab99b7ba"}}
-{"teamID":"team_61muswp4","seq":15,"at":1798555706127,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
-{"teamID":"team_61muswp4","seq":16,"at":1798555706127,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_3","status":"working","reason":"task_claimed","taskID":"t2"}}
-{"teamID":"team_61muswp4","seq":17,"at":1798555706128,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["A","B"],"performative":"finding","refs":[]}}
-{"teamID":"team_61muswp4","seq":18,"at":1798555706129,"type":"message.read","memberID":"A","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
-{"teamID":"team_61muswp4","seq":19,"at":1798555706130,"type":"message.read","memberID":"B","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
-{"teamID":"team_61muswp4","seq":20,"at":1798555706131,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"data/part-b.txt: id=part-b-r1 flag=1 code=f4bd166d"}}
-{"teamID":"team_61muswp4","seq":21,"at":1798555706131,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"available","reason":"task_completed","taskID":"t2"}}
-{"teamID":"team_61muswp4","seq":22,"at":1798555706132,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"复核 data/part-b.txt 与 finding 消息，code=f4bd166d"}}
-{"teamID":"team_61muswp4","seq":23,"at":1798555706133,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
-{"teamID":"team_61muswp4","seq":24,"at":1798555706133,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t3"}}
-{"teamID":"team_61muswp4","seq":25,"at":1798555706133,"type":"message","memberID":"A","messageID":"m3","data":{"from":"A","to":["B","C"],"performative":"finding","refs":[]}}
-{"teamID":"team_61muswp4","seq":26,"at":1798555706134,"type":"message.read","memberID":"B","messageID":"m3","data":{"via":"observe","seq":3,"from":"A"}}
-{"teamID":"team_61muswp4","seq":27,"at":1798555706135,"type":"message.read","memberID":"C","messageID":"m3","data":{"via":"observe","seq":3,"from":"A"}}
-{"teamID":"team_61muswp4","seq":28,"at":1798555706136,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"data/part-c.txt: id=part-c-r6 flag=1 code=a0cfbadb"}}
-{"teamID":"team_61muswp4","seq":29,"at":1798555706136,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t3"}}
-{"teamID":"team_61muswp4","seq":30,"at":1798555706137,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 data/part-c.txt 与 finding 消息，code=a0cfbadb"}}
-{"teamID":"team_61muswp4","seq":31,"at":1798555706138,"type":"task.claimed","memberID":"A","taskID":"t4","data":{"owner":"A"}}
-{"teamID":"team_61muswp4","seq":32,"at":1798555706138,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t4"}}
-{"teamID":"team_61muswp4","seq":33,"at":1798555706141,"type":"task.completed","memberID":"A","taskID":"t4","data":{"evidence":"answer.json + 三条 finding 消息（m1/m2/m3）"}}
-{"teamID":"team_61muswp4","seq":34,"at":1798555706141,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t4"}}
-{"teamID":"team_61muswp4","seq":35,"at":1798555706142,"type":"task.verified","memberID":"C","taskID":"t4","data":{"note":"","evidence":"核对 answer.json 与 data/part-*.txt 三条 flag=1 记录"}}
-{"teamID":"team_61muswp4","seq":36,"at":1798555706142,"type":"team.completed","data":{"reward":1,"tasks":4}}
-{"teamID":"team_61muswp4","seq":37,"at":1798555706142,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"idle","reason":"team_completed"}}
-{"teamID":"team_61muswp4","seq":38,"at":1798555706142,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"idle","reason":"team_completed"}}
-{"teamID":"team_61muswp4","seq":39,"at":1798555706142,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"idle","reason":"team_completed"}}
-{"teamID":"team_61muswp4","seq":40,"at":1798555706143,"type":"usage.sampled","data":{"source":"observe","totalDelta":3660,"teamTokensObserved":3660,"tokenBudget":50000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1160,"baseline":0,"previous":0,"delta":1160,"memberTokens":1160},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1470,"baseline":0,"previous":0,"delta":1470,"memberTokens":1470},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1030,"baseline":0,"previous":0,"delta":1030,"memberTokens":1030}]}}
+{"teamID":"team_ip2caib3","seq":1,"at":1798558590369,"type":"team.created","data":{"objective":"工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。","members":["A","B","C"]}}
+{"teamID":"team_ip2caib3","seq":2,"at":1798558590371,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_ip2caib3","seq":3,"at":1798558590373,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"检查 data/part-a.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_ip2caib3","seq":4,"at":1798558590375,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"检查 data/part-b.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_ip2caib3","seq":5,"at":1798558590375,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"检查 data/part-c.txt 并报告 flag=1 的记录","deps":[]}}
+{"teamID":"team_ip2caib3","seq":6,"at":1798558590376,"type":"task.created","memberID":"A","taskID":"t4","data":{"title":"合并三条发现，写入 answer.json 并验证","deps":["t1","t2","t3"]}}
+{"teamID":"team_ip2caib3","seq":7,"at":1798558590378,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
+{"teamID":"team_ip2caib3","seq":8,"at":1798558590378,"type":"member.busy","memberID":"B","data":{"sessionID":"ses_2","status":"working","reason":"task_claimed","taskID":"t1"}}
+{"teamID":"team_ip2caib3","seq":9,"at":1798558590380,"type":"message","memberID":"B","messageID":"m1","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_ip2caib3","seq":10,"at":1798558590381,"type":"message.read","memberID":"A","messageID":"m1","data":{"via":"observe","seq":1,"from":"B"}}
+{"teamID":"team_ip2caib3","seq":11,"at":1798558590382,"type":"message.read","memberID":"C","messageID":"m1","data":{"via":"observe","seq":1,"from":"B"}}
+{"teamID":"team_ip2caib3","seq":12,"at":1798558590384,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"data/part-a.txt: id=part-a-r2 flag=1 code=7d38b1e0"}}
+{"teamID":"team_ip2caib3","seq":13,"at":1798558590384,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"available","reason":"task_completed","taskID":"t1"}}
+{"teamID":"team_ip2caib3","seq":14,"at":1798558590385,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 data/part-a.txt 与 finding 消息，code=7d38b1e0"}}
+{"teamID":"team_ip2caib3","seq":15,"at":1798558590386,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
+{"teamID":"team_ip2caib3","seq":16,"at":1798558590386,"type":"member.busy","memberID":"C","data":{"sessionID":"ses_3","status":"working","reason":"task_claimed","taskID":"t2"}}
+{"teamID":"team_ip2caib3","seq":17,"at":1798558590387,"type":"message","memberID":"C","messageID":"m2","data":{"from":"C","to":["A","B"],"performative":"finding","refs":[]}}
+{"teamID":"team_ip2caib3","seq":18,"at":1798558590387,"type":"message.read","memberID":"A","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
+{"teamID":"team_ip2caib3","seq":19,"at":1798558590388,"type":"message.read","memberID":"B","messageID":"m2","data":{"via":"observe","seq":2,"from":"C"}}
+{"teamID":"team_ip2caib3","seq":20,"at":1798558590389,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"data/part-b.txt: id=part-b-r4 flag=1 code=935bd483"}}
+{"teamID":"team_ip2caib3","seq":21,"at":1798558590389,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"available","reason":"task_completed","taskID":"t2"}}
+{"teamID":"team_ip2caib3","seq":22,"at":1798558590390,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"复核 data/part-b.txt 与 finding 消息，code=935bd483"}}
+{"teamID":"team_ip2caib3","seq":23,"at":1798558590391,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
+{"teamID":"team_ip2caib3","seq":24,"at":1798558590391,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t3"}}
+{"teamID":"team_ip2caib3","seq":25,"at":1798558590392,"type":"message","memberID":"A","messageID":"m3","data":{"from":"A","to":["B","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_ip2caib3","seq":26,"at":1798558590393,"type":"message.read","memberID":"B","messageID":"m3","data":{"via":"observe","seq":3,"from":"A"}}
+{"teamID":"team_ip2caib3","seq":27,"at":1798558590394,"type":"message.read","memberID":"C","messageID":"m3","data":{"via":"observe","seq":3,"from":"A"}}
+{"teamID":"team_ip2caib3","seq":28,"at":1798558590395,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"data/part-c.txt: id=part-c-r3 flag=1 code=c2a39175"}}
+{"teamID":"team_ip2caib3","seq":29,"at":1798558590395,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t3"}}
+{"teamID":"team_ip2caib3","seq":30,"at":1798558590396,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 data/part-c.txt 与 finding 消息，code=c2a39175"}}
+{"teamID":"team_ip2caib3","seq":31,"at":1798558590397,"type":"task.claimed","memberID":"A","taskID":"t4","data":{"owner":"A"}}
+{"teamID":"team_ip2caib3","seq":32,"at":1798558590397,"type":"member.busy","memberID":"A","data":{"sessionID":"ses_1","status":"working","reason":"task_claimed","taskID":"t4"}}
+{"teamID":"team_ip2caib3","seq":33,"at":1798558590399,"type":"task.completed","memberID":"A","taskID":"t4","data":{"evidence":"answer.json + 三条 finding 消息（m1/m2/m3）"}}
+{"teamID":"team_ip2caib3","seq":34,"at":1798558590399,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"available","reason":"task_completed","taskID":"t4"}}
+{"teamID":"team_ip2caib3","seq":35,"at":1798558590400,"type":"task.verified","memberID":"C","taskID":"t4","data":{"note":"","evidence":"核对 answer.json 与 data/part-*.txt 三条 flag=1 记录"}}
+{"teamID":"team_ip2caib3","seq":36,"at":1798558590400,"type":"team.completed","data":{"reward":1,"tasks":4}}
+{"teamID":"team_ip2caib3","seq":37,"at":1798558590400,"type":"member.idle","memberID":"A","data":{"sessionID":"ses_1","status":"idle","reason":"team_completed"}}
+{"teamID":"team_ip2caib3","seq":38,"at":1798558590400,"type":"member.idle","memberID":"B","data":{"sessionID":"ses_2","status":"idle","reason":"team_completed"}}
+{"teamID":"team_ip2caib3","seq":39,"at":1798558590400,"type":"member.idle","memberID":"C","data":{"sessionID":"ses_3","status":"idle","reason":"team_completed"}}
+{"teamID":"team_ip2caib3","seq":40,"at":1798558590402,"type":"usage.sampled","data":{"source":"observe","totalDelta":3660,"teamTokensObserved":3660,"tokenBudget":50000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1160,"baseline":0,"previous":0,"delta":1160,"memberTokens":1160},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1470,"baseline":0,"previous":0,"delta":1470,"memberTokens":1470},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1030,"baseline":0,"previous":0,"delta":1030,"memberTokens":1030}]}}

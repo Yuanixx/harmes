@@ -71,6 +71,16 @@ export interface HarmesPluginContext {
 export interface HarmesInstallOptions {
   defaultTokenBudget?: number
   defaultMaxMessages?: number
+  /** Default member count for `team_create` (default 3). */
+  defaultTeamMembers?: number
+  /** Hard caps for teams created through `team_create` (defaults: 1,000,000 tokens, 1000 messages, 1 active team per session). */
+  maxTokenBudgetPerTeam?: number
+  maxMaxMessagesPerTeam?: number
+  maxActiveTeamsPerSession?: number
+  /** Notice coalescing / wakeup throttling (defaults: 30ms, 500ms, 20 per minute). */
+  noticeCoalesceMs?: number
+  noticeMinIntervalMs?: number
+  maxNoticeDeliveriesPerMinute?: number
 }
 
 export interface HarmesInstallHandle {
@@ -135,12 +145,27 @@ export function resolveOptions(
 ): HarmesInstallOptions {
   const out: HarmesInstallOptions = {}
   const raw = ctxOptions ?? {}
-  if (typeof raw.defaultTokenBudget === "number" && Number.isFinite(raw.defaultTokenBudget) && raw.defaultTokenBudget >= 1) {
-    out.defaultTokenBudget = raw.defaultTokenBudget
+  const positive = (key: keyof HarmesInstallOptions, integer = false) => {
+    const value = raw[key as string]
+    if (typeof value === "number" && Number.isFinite(value) && value >= 1 && (!integer || Number.isInteger(value))) {
+      ;(out as Record<string, unknown>)[key] = value
+    }
   }
-  if (typeof raw.defaultMaxMessages === "number" && Number.isInteger(raw.defaultMaxMessages) && raw.defaultMaxMessages >= 1) {
-    out.defaultMaxMessages = raw.defaultMaxMessages
+  const nonNegative = (key: keyof HarmesInstallOptions) => {
+    const value = raw[key as string]
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      ;(out as Record<string, unknown>)[key] = value
+    }
   }
+  positive("defaultTokenBudget")
+  positive("defaultMaxMessages", true)
+  positive("defaultTeamMembers", true)
+  positive("maxTokenBudgetPerTeam")
+  positive("maxMaxMessagesPerTeam", true)
+  positive("maxActiveTeamsPerSession", true)
+  nonNegative("noticeCoalesceMs")
+  nonNegative("noticeMinIntervalMs")
+  nonNegative("maxNoticeDeliveriesPerMinute")
   return { ...out, ...explicit }
 }
 
@@ -208,6 +233,7 @@ export async function installHarmes(
 ): Promise<HarmesInstallHandle> {
   const effective = resolveOptions(ctx.options, options)
   const sinks: Array<(event: TeamEvent) => void> = []
+  const locationRef = toLocationRef(ctx.location)
   const host: TeamHost = {
     now: () => Date.now(),
     newID: (prefix) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`,
@@ -218,6 +244,7 @@ export async function installHarmes(
         description: input.description,
         metadata: input.metadata,
         delivery: input.delivery,
+        ...(input.resume === false ? { resume: false } : {}),
       })
     },
     async interrupt(sessionID) {
@@ -239,10 +266,34 @@ export async function installHarmes(
       const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
       return sumTokens(info?.tokens)
     },
+    async sessionInfo(sessionID) {
+      // Best effort: Session.Info carries `agent` (the model follows the agent config); some hosts
+      // also report `model` directly. Unknown sessions simply yield no inherited settings.
+      const info = (await ctx.session.get({ sessionID })) as { agent?: unknown; model?: unknown } | undefined
+      if (!info) return undefined
+      return {
+        ...(typeof info.agent === "string" && info.agent.length > 0 ? { agent: info.agent } : {}),
+        ...(info.model !== undefined && info.model !== null ? { model: info.model } : {}),
+      }
+    },
+    async spawnMember(input) {
+      const created = await ctx.session.create({
+        title: input.title,
+        metadata: input.metadata,
+        ...(input.agent ? { agent: input.agent } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(locationRef ? { location: locationRef } : {}),
+      })
+      return { id: created.id }
+    },
   }
 
   const store = createKvStore(ctx.storage)
-  const runtime = new HarmesRuntime(host, store)
+  const runtime = new HarmesRuntime(host, store, {
+    noticeCoalesceMs: effective.noticeCoalesceMs ?? 30,
+    noticeMinIntervalMs: effective.noticeMinIntervalMs ?? 500,
+    maxNoticeDeliveriesPerMinute: effective.maxNoticeDeliveriesPerMinute ?? 20,
+  })
 
   // Keep member status truthful from real session lifecycle events (best effort: the host may not
   // expose an event stream, in which case status stays driven by task actions alone).
@@ -270,8 +321,6 @@ export async function installHarmes(
       }
     })()
   }
-  const locationRef = toLocationRef(ctx.location)
-
   const createTeam = async (input: any) => {
     const teamID = host.newID("team") as string
     const members: CreateTeamInput["members"] = []
@@ -357,7 +406,14 @@ export async function installHarmes(
     })
   }
 
-  const specs = buildToolSpecs(runtime)
+  const specs = buildToolSpecs(runtime, {
+    defaultMembers: effective.defaultTeamMembers ?? 3,
+    ...(effective.defaultTokenBudget !== undefined ? { defaultTokenBudget: effective.defaultTokenBudget } : {}),
+    ...(effective.defaultMaxMessages !== undefined ? { defaultMaxMessages: effective.defaultMaxMessages } : {}),
+    maxTokenBudget: effective.maxTokenBudgetPerTeam ?? 1_000_000,
+    maxMaxMessages: effective.maxMaxMessagesPerTeam ?? 1000,
+    maxActiveTeams: effective.maxActiveTeamsPerSession ?? 1,
+  })
   const toolNames: string[] = []
   await ctx.tool.transform((editor) => {
     for (const spec of specs) {
@@ -392,7 +448,7 @@ export async function installHarmes(
             }
           }
           try {
-            const result = await spec.run(value, context.sessionID)
+            const result = await spec.run(value, context.sessionID, { agent: context.agent })
             return { output: { ok: true, ...result.output }, content: result.content }
           } catch (error) {
             if (error instanceof TeamError) return toolFailure(error.code, error.message)
@@ -408,6 +464,7 @@ export async function installHarmes(
     toolNames,
     async dispose() {
       monitorAbort.abort()
+      runtime.dispose()
       sinks.length = 0
       await registration?.dispose?.()
     },

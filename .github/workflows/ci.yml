@@ -37,6 +37,9 @@ jobs:
         working-directory: plugin
         run: node --test test/*.test.ts
 
+      - name: skills synced copies match sources
+        run: node tools/skills/sync.mjs --check
+
       - name: first-task toolchain tests
         run: node --test tools/first-task/*.test.ts
 

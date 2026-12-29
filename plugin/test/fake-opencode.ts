@@ -247,8 +247,39 @@ export class FakeOpenCode {
     return session
   }
 
+  /** Runs queued/deferred runtime work (e.g. coalesced notices) to completion. */
+  async flushNotices(handle: HarmesInstallHandle): Promise<void> {
+    await handle.runtime.flushNotices()
+  }
+
+  /** Creates an ordinary (non-member) session, e.g. the manager session that calls team_create. */
+  createUserSession(input: { id?: string; agent?: string; model?: unknown; title?: string } = {}): FakeSession {
+    const id = input.id ?? this.nextID("ses_user")
+    const session: FakeSession = {
+      id,
+      title: input.title ?? "user session",
+      agent: input.agent,
+      model: input.model,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      status: "idle",
+      inbox: [],
+      interrupts: 0,
+      wakes: 0,
+      createdAt: Date.now(),
+    }
+    this.sessions.set(id, session)
+    return session
+  }
+
   async install(options: HarmesInstallOptions = {}): Promise<HarmesInstallHandle> {
-    return installHarmes(this.ctx, options)
+    // The fake host is a synchronous test double: timing-based notice coalescing is off unless a
+    // test opts in explicitly (real hosts get the install defaults: 30ms / 500ms / 20 per minute).
+    return installHarmes(this.ctx, {
+      noticeCoalesceMs: 0,
+      noticeMinIntervalMs: 0,
+      maxNoticeDeliveriesPerMinute: 0,
+      ...options,
+    })
   }
 
   async callRpc(method: string, input: unknown = {}): Promise<any> {

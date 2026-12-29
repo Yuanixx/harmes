@@ -29,15 +29,15 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 |---|---|
 | `run.mjs` | 编排：隔离配置、启动/重启宿主、运行检查、清理 |
 | `stub-server.mjs` | 本地 OpenAI-compatible stub（`/v1/models`、`/v1/chat/completions` 流式/非流式）；日志记录请求数、`teamTools` 列表、脚本化调用 |
-| `verify.mjs` | 闭环 + 生命周期 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
-| `persist.mjs` | 宿主重启后的持久化检查：团队状态与 synthetic 投递是否原样恢复 |
+| `verify.mjs` | Skills 发现 + 闭环 + 生命周期 + 管理入口 + 文件锁 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
+| `persist.mjs` | 宿主重启后的持久化检查：团队状态（含 managed）与 synthetic 投递（含 manager 的 `kind:"result"`）是否原样恢复 |
 
-## 检查项（42 + 5）
+## 检查项（63 + 7）
 
-**verify.mjs（42 项）**
+**verify.mjs（63 项）**
 
 - 宿主加载 `harmes.team` 插件且状态 `active`。
-- 14 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
+- **Skills 发现（ADR-0011）**：`GET /api/skill` 同时列出 `harmes` 与 `team-collaboration`；全局（`<configDir>/skills/harmes/SKILL.md`）与项目（`<workdir>/.opencode/skills/team-collaboration/SKILL.md`）两条发现路径均生效，写 `skills-discovery.json`。
 - **闭环团队**（A/B/C，预算 50000 / 30 条消息）：
   - A 通过真实 `team_create_task` 建 t1、t2（t2 依赖 t1）；任务创建通知发给 B、C（synthetic `kind:"notice"`，带 `taskID`），不发给创建者 A，不计消息预算（`messagesSpent=0`）。
   - B 通过真实 `team_claim` 认领 t1；`team_message {to:"Ada"}` 按姓名解析为 A（`to:["A"]`）；A 的会话消息中出现 `kind:"message"` 的 synthetic 投递；工具返回 `Sent m1 to A.`。
@@ -51,27 +51,42 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - `pause` → `paused` + `team.paused`，并为每个活跃成员发 `member.interrupted(why=paused)`（2 条，成员不置 offline）；暂停期间 `tell` 被拒且不落消息。
   - `resume` → `running` + `team.resumed`，并为每个活跃成员发 `member.resumed`（2 条）。
   - `cancel` → `cancelled` / `reward=0` + `team.cancelled`×1 + `member.offline`×2，成员全部 offline，后续 `tell` 被拒。
+- **管理入口团队（v0.4，ADR-0011；`POST /api/session {title, agent:"build"}` 创建的普通会话作为 manager）**：
+  - 普通会话调用 `team_create` 建出团队与 3 名独立成员；状态记录 `manager.sessionID`，成员继承 manager 的 `agent`；3 名成员均收到共享目标简报。
+  - `team_list` 只列该 manager 的团队；`team_status` 返回含 manager 元数据的视图。
+  - 防递归与上限：同一 manager 同时第二个 active 团队被拒（`team_limit`）；超配置上限的预算被拒（`budget_limit`）；成员会话建队被拒（`member_cannot_create_team`）；成员调用管理工具被拒（`not_team_manager`）。
+  - `team_pause` / `team_resume` 生效（actor `"manager"`）。
+  - **文件锁**：A 锁 `src/app.ts` 成功；B 锁规范化后相同的 `SRC//app.ts` 被拒（`file_locked`）；A `team_unlock_file` 释放成功。
+  - 成员建任务→认领→完成→交叉验证 → 团队 `completed` / `reward=1`，`manager` 记录保留。
+  - **结果回传**：manager 会话收到 `kind:"result"` 的 synthetic（`status=completed`、`reward=1`、正文含证据）；`team_result` 返回完整结构化记录且结果只投递一次。
+  - 终态团队释放 manager 名额：再建第二团队并 `team_cancel` → `cancelled` 且回传 `cancelled` 结果；写 `managed-state.json`、`managed-summary.json`。
+- 23 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
 
-**persist.mjs（5 项，宿主在同一数据目录重启后）**
+**persist.mjs（7 项，宿主在同一数据目录重启后）**
 
 - 闭环团队状态与重启前逐字节一致（status/reward/tasks/messages/budget/events）。
 - 生命周期团队状态与重启前逐字节一致。
 - 恢复后的闭环团队为 `completed` / `reward=1` / 2 个非作者验证任务。
 - 恢复后的生命周期团队为 `cancelled` / `reward=0` / 全员 offline。
-- 三个成员会话的 synthetic 投递（brief / notice / message）在重启后仍在会话消息日志中。
+- managed 团队状态与重启前一致（`status=completed`，`manager.resultDeliveredAt > 0`）。
+- manager 会话中的 `kind:"result"` 投递重启后仍为 1 条。
+- 三个闭环成员会话的 synthetic 投递（brief / notice / message）在重启后仍在会话消息日志中。
 
 ## 证据（`out/first-task/C/preflight-stub-closure/`）
 
-`verify-summary.json`、`closure-state.json`、`closure-summary.json`、`closure-deliveries.json`、
-`lifecycle-state.json`、`lifecycle-summary.json`、`pre-restart-state.json`、`persistence-summary.json`、
-`stub-requests.log`、`host-server.log`。
+`verify-summary.json`、`skills-discovery.json`、`closure-state.json`、`closure-summary.json`、`closure-deliveries.json`、
+`lifecycle-state.json`、`lifecycle-summary.json`、`managed-state.json`、`managed-summary.json`、
+`pre-restart-state.json`、`persistence-summary.json`、`stub-requests.log`、`host-server.log`。
 
 ## 观察与限制
 
 - 真实宿主的 `GET /api/session/:id/inbox` 不返回 synthetic 投递（恒为空数组）；投递证据取自
   `GET /api/session/:id/message` 中 `type:"synthetic"` 且带 `metadata.harmes` 的消息。
-- `GET /api/plugin` 只列出插件条目（`harmes.team`），不列工具；14 个 `team_*` 工具是否暴露给模型，
+- `GET /api/plugin` 只列出插件条目（`harmes.team`），不列工具；23 个 `team_*` 工具是否暴露给模型，
   由 stub 记录的 OpenAI 请求 `tools` 名称取证。
+- Skills 发现证据取自真实宿主 `GET /api/skill`（返回 `location/data[{id,name,description,path,content}]`）；
+  它证明 Skill 文件可被发现，不证明成员模型实际读入并遵循。
+- 通知合并/限流默认开启（30ms / 500ms / 20 每分钟），个别通知检查前会等待目标成员收到对应 `notice`。
 - 脚本化工具调用由 stub 返回 `tool_calls` 驱动，**不是真实模型决策**；它证明真实宿主的工具注册/执行、
   消息投递、事件记录、取消与重启持久化，不证明模型会自主协作（那需要 run-3）。
 - 旧证据 `out/first-task/C/preflight-stub/`（J12：`session.usage.updated` 结算/熔断/冻结）保留不动。

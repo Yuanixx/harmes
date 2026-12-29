@@ -1,9 +1,9 @@
-# Harmes OpenCode Plugin (v0.3.0-dev)
+# Harmes OpenCode Plugin (v0.4.0-dev)
 
-Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
+Harmes 团队运行时的 **TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主，33 例）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露/重启持久化/消息读取回执/成员生命周期事件与初始任务 42+5 项，EVIDENCE J19、J21、J24）/ CI Passed（PR #1 已合入 `main`，merge commit `090e9d3`；runs 52524993274、52526419987、52528040229、52535611847、52536149058、52545442567：真实 @opencode/plugin 类型 tsc --noEmit + 负向控制）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）与成员生命周期事件（ADR-0010）已实现、未 Live Verified`。
+> 状态：`Implemented / Unit Tested（本地假宿主，41 例 = plugin 26 + budget 15）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露 23/23/重启持久化/消息读取回执/成员生命周期事件/管理入口与结果回传/文件锁/唤醒治理/Skills 发现，verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25）/ CI Passed（PR #1 已合入 `main`；第十二轮 v0.4 提交的 CI 结果待推送后回填）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）、消息已读回执（ADR-0009）、成员生命周期事件（ADR-0010）与 v0.4 团队管理入口（ADR-0011）已实现、未 Live Verified`。
 > 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
 > 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
 > 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。
@@ -12,7 +12,7 @@ Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenC
 
 ```bash
 cd E:/hermes/plugin
-node --test test/*.test.ts      # 30 个用例（plugin 15 + budget 15），约 0.6s
+node --test test/*.test.ts      # 41 个用例（plugin 26 + budget 15），约 0.8s
 ```
 
 ## 真实宿主运行记录（OpenCode v2.7.0 `serve`，2026-12-29）
@@ -36,9 +36,9 @@ Harmes 插件  (src/install.ts + src/core/)
       │  ctx.session.synthetic       把共享目标简报 / 队友消息投进成员收件箱（steer|queue）
       │  ctx.storage                 teams/index + team/<id> 两个 KV 键持久化全部状态
       │  ctx.rpc.register            harmes.team.{create,get,list,observe,cancel,setGoal,tell,pause,resume}
-      │  ctx.tool.transform          注册 14 个 team_* 工具
-      │  ctx.permission.assert       team_handoff 走权限闸门
-      │  ctx.event.subscribe         监听 session.execution.* / session.deleted / session.usage.updated，同步成员状态与实时用量
+      │  ctx.tool.transform          注册 23 个 team_* 工具（成员 14 + 管理 7 + 文件锁 2）
+      │  ctx.permission.assert       team_handoff / team_create..result 走权限闸门（harmes_team_handoff / harmes_team_manage）
+      │  ctx.event.subscribe         监听 session.execution.* / session.deleted / session.usage.updated，同步成员状态、实时用量与空闲唤醒
       ▼
 SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单调 seq）
 ```
@@ -47,11 +47,13 @@ SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单�
 预算、取消/暂停/恢复、目标版本、完成判定。它从不替 Agent 决定该做什么 —— 没有主 Agent，没有固定分工，
 通信不会被运行时自动转成状态修改（除了显式调用 `team_handoff`）。
 
-## 工具（namespace `team` → `team_*`，共 14 个）
+## 工具（namespace `team` → `team_*`，共 23 个）
+
+### 成员工具（14 个，任何团队成员可用）与协作文件锁（2 个）
 
 | 工具 | 作用 | 关键约束 |
 |---|---|---|
-| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息、自己的未读（`unread`）与成员未读数、消息 `readBy`；可传 `afterSeq` 只取更新的消息（最多 50 条）；传 `markRead:true` 为自己的未读消息写读取回执（不扣消息预算；cancelled / budget_exhausted 冻结态不写） | 任何状态都能读；回执见 ADR-0009 |
+| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息、自己的未读（`unread`）与成员未读数、消息 `readBy`、文件锁；可传 `afterSeq` 只取更新的消息（最多 50 条）；传 `markRead:true` 为自己的未读消息写读取回执（不扣消息预算；cancelled / budget_exhausted 冻结态不写） | 任何状态都能读；回执见 ADR-0009 |
 | `team_goal` | 重新读共享目标与验收标准 | 目标只能由用户经 RPC `setGoal` 修改 |
 | `team_create_task` | 自主新建任务，可带依赖 | 依赖必须已存在；不要求自己认领 |
 | `team_claim` | 认领开放任务 | 任务须 open、依赖须 done/verified；一人同时只持一个任务 |
@@ -65,11 +67,26 @@ SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单�
 | `team_offer_help` | 主动向全队提供帮助（指向某任务） | 纯消息，不自动改任务 |
 | `team_propose` | 提出方案/建议 | 纯消息，不自动改状态 |
 | `team_challenge` | 质疑任务/结论/方案 | **必须带证据**；可对全员或单人 |
+| `team_lock_file` | 协作文件锁：为某路径加锁（可带 `task`/`note`） | 路径规范化后按 key 判冲突；已锁 → `file_locked`（含 owner 名/id/task） |
+| `team_unlock_file` | 释放自己持有的文件锁（可指定 path，缺省全部） | 非 owner → `not_lock_owner` |
+
+### 团队管理工具（7 个，仅 manager 会话可用，权限 `harmes_team_manage`）
+
+| 工具 | 作用 | 关键约束 |
+|---|---|---|
+| `team_create` | 普通会话直接建队：目标、验收标准、约束、成员数（默认 3 名 `A/B/C`，1–8）、可选成员名/初始任务/预算/`agent`/`model` | 调用会话成为 manager；成员会话不能建队（`member_cannot_create_team`）；每会话 active 团队默认上限 1（`team_limit`）；预算硬上限默认 1,000,000 tokens / 1000 消息（`budget_limit`）；成员继承发起会话 `agent`/`model` |
+| `team_list` | 列出**本会话**创建的团队（含状态、成员/任务计数、预算、结果是否已回传） | 只返回调用会话作为 manager 的团队 |
+| `team_status` | 团队状态视图（含 manager、结果回传时间、预算、文件锁） | 非 manager → `not_team_manager` |
+| `team_pause` | 暂停团队（actor `"manager"`） | 非 manager → `not_team_manager` |
+| `team_resume` | 恢复团队（actor `"manager"`） | 非 manager → `not_team_manager` |
+| `team_cancel` | 取消团队（actor `"manager"`），回传 `cancelled` 结果 | 非 manager → `not_team_manager` |
+| `team_result` | 完整结果记录：`status/reason?/reward?/goal/members/tasks/budget/collaboration{...}/recentMessages/events/createdAt/updatedAt` | 非 manager → `not_team_manager` |
 
 工具返回值统一为 `{ ok: true, ... }` 或 `{ ok: false, error: { code, message } }`（领域错误不抛异常，
 模型能读到原因并自行调整）；`code` 如 `task_not_open` / `deps_pending` / `already_claimed` /
 `self_verify_forbidden` / `evidence_required` / `budget_exhausted` / `team_not_running` /
-`permission_denied` / `not_a_team_member`。
+`permission_denied` / `not_a_team_member` / `not_team_manager` / `member_cannot_create_team` /
+`team_limit` / `budget_limit` / `file_locked` / `not_lock_owner`。
 
 ## RPC 契约（`harmes.team`）
 
@@ -104,8 +121,9 @@ Please double-check Chinese search before verifying t1.
 ```
 
 `metadata.harmes = { teamID, kind:"message", messageID, performative, from, refs }`（模型看不到 metadata）。
-`kind` 另有 `brief`（共享目标简报）与 `notice`（完成/目标变更/暂停恢复通知）。运行时会在调用方会话里把它当队友消息描述，
-而不是冒充用户指令 —— 对应 OpenCode 自己在 `cross-session.ts` 里给跨会话消息加来源提示的做法。
+`kind` 另有 `brief`（共享目标简报）、`notice`（任务创建/完成/目标变更/暂停恢复/空闲唤醒通知，按成员合并、去重与限流）
+与 `result`（团队终态结果，仅投递给 manager 会话一次，`metadata.harmes = { teamID, kind:"result", status, reward? }`，正文由 `formatTeamResult` 生成）。
+运行时会在调用方会话里把它当队友消息描述，而不是冒充用户指令 —— 对应 OpenCode 自己在 `cross-session.ts` 里给跨会话消息加来源提示的做法。
 
 ## 预算与生命周期（v2 语义：按成员增量账本，见 `docs/decisions/ADR-0006-token-usage-ledger.md`）
 
@@ -142,7 +160,11 @@ Please double-check Chinese search before verifying t1.
   `session.deleted` → offline（`member.offline`；暂停期间也跟踪，终态冻结）。离线成员不能 `addTask/claim/release/handoff/complete/verify/send`，也不能接收 `handoff`（`member_offline`）；读取仍允许。
 - 初始任务：`createTeam` 传入的 `tasks` 会补发 `task.created`，并在简报之后按创建顺序向其他成员发与 `team_create_task` 相同的通知（跳过创建者、不计消息预算）。
 - 完成判定：任务数 > 0 且全部 `verified` → `completed`，`reward = 1`（全队共享的单一数值，无个人奖励字段），
-  并向所有成员发 `queue` 通知。取消/预算耗尽 → `reward = 0`。
+  并向所有成员发 `queue` 通知（带 `immediate`），同时清理全部文件锁（`file.locks_cleared`）并向 manager 会话回传结果。取消/预算耗尽 → `reward = 0`，同样回传结果。
+- **团队管理入口（ADR-0011）**：`team_create` 由普通会话调用，调用会话成为 `manager`（`state.manager.sessionID`），成员继承发起会话 `agent`/`model`（`host.sessionInfo` 读取，真实宿主有 `agent` 无 `model`）；管理工具仅 manager 会话可用（`not_team_manager`）；`team_list` 只列自己的团队；成员会话不能建队（`member_cannot_create_team`）；每会话 active（running/paused）团队默认上限 1（`team_limit`）；预算硬上限默认 1,000,000 tokens / 1000 消息（`budget_limit`）；默认 3 名成员 `A/B/C`、默认 200,000 tokens / 200 消息；成员会话经 `host.spawnMember`（`ctx.session.create` 带 `title/metadata/agent/model/location`）创建。RPC `create` 保持管理面（无 manager、可显式指定成员与模型）。
+- **结果回传**：终态（`completed`/`budget_exhausted`/`cancelled`）经 `deliverResult` 向 manager 会话投递 `synthetic`（`delivery:"steer"`）`kind:"result"` 消息；每团队仅一次，成功写 `manager.resultDeliveredAt` 并记 `team.result_delivered`，失败写 `manager.resultDeliveryError` 并记 `team.result_delivery_failed`（状态不丢，可用 `team_result` 查看）；`team_result` 返回 `TeamResultView`。
+- **通知治理与空闲唤醒（ADR-0011）**：`RuntimeOptions{noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute}`（真实宿主默认 30ms / 500ms / 20 每分钟，假宿主默认 0/0/0）；通知按成员合并、`dedupeKey` 替换待发项、相同正文去重、超限流记 `notice.rate_limited`；合并批记 `notice.coalesced`，`working` 成员 `resume:false`；`flushNotices` 可立即冲刷。成员 `session.execution.succeeded/failed/interrupted` 后无在手任务且有可认领开放任务或未读消息时，按签名（`open:...|unread:...`）去重唤醒一次（`member.idle_wake` 事件 + 通知）。
+- **协作文件锁（ADR-0011）**：`lock_file`/`unlock_file` 经 `tx` + `guardBudget` + `requireRunning` + `requireActiveMember`；路径规范化（`\`→`/`、去 `./`、合并 `//`、去尾 `/`、key 小写）；冲突 `file_locked`（含 owner 名/id/task）；非 owner `not_lock_owner`；任务完成/释放 `releaseTaskLocks`、交接 `transferTaskLocks`（`file.lock_transferred`）、成员离线 `releaseMemberLocks`、终态 `clearAllLocks`。
 - 并发：同一团队的所有变更走进程内 per-team 互斥锁，先重读 KV 再改再写；跨进程/多实例不保证互斥（见下）。
 - **仍是限制**：`tokens` 是 token 数量不是金额（无费用数据，不折算美元/人民币）；含 cache.read（run-2 实测约占 90.5%），
   不等于「新内容 token」；子会话（subagent）用量不计入成员根会话；`session.usage.updated` 是 ephemeral 事件，断线可能丢，故仍以 observe/变更时同步兜底。
@@ -162,13 +184,13 @@ SSE 只负责增量通知（OpenCode 的 `/api/event` 是易失的，断线丢�
 ```text
 src/core/schema.ts    最小 Standard Schema v1 + Standard JSON Schema V1 实现（tool / RPC 共用，零依赖）
 src/core/types.ts     TeamState 数据模型（纯 JSON）
-src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定 + 每队互斥锁 + 会话事件同步
-src/core/tools.ts     14 个 team_* 工具定义与可读输出渲染
+src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定/管理入口/结果回传/通知治理/空闲唤醒/文件锁 + 每队互斥锁 + 会话事件同步
+src/core/tools.ts     23 个 team_* 工具定义与可读输出渲染（含 renderManagerStatus / renderResult）
 src/core/rpc.ts       harmes.team RPC 定义（9 方法）与输入 schema
 src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
 src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
-test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、permission.assert、event.subscribe
-test/plugin.test.ts   18 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、任务动作的成员生命周期事件与离线约束、暂停/恢复/中断/恢复事件与 actor 审计、14 个工具都暴露 draft-2020-12 JSON Schema、id/姓名寻址与重名、任务创建通知与初始任务通知、view 无 undefined 属性）
+test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、sessionInfo、spawnMember、permission.assert、event.subscribe、flushNotices
+test/plugin.test.ts   26 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、任务动作的成员生命周期事件与离线约束、暂停/恢复/中断/恢复事件与 actor 审计、23 个工具都暴露 draft-2020-12 JSON Schema、id/姓名寻址与重名、任务创建通知与初始任务通知、view 无 undefined 属性、v0.4 管理入口/权限与防递归/结果回传与失败记录/预算耗尽回传/文件锁/通知合并限流与空闲唤醒）
 test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读取、回退、部分失败与恢复、延迟基线、已有会话基线、重启恢复、并发观察与熔断一次、变更触发熔断、估算与 tokenBudget 分离、旧状态兼容、session.usage.updated 事件、重复/乱序 stale 事件幂等、多成员并发事件、熔断冻结与 member.offline）
 ```
 
@@ -197,7 +219,7 @@ test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读
    仍需留意的真实行为：`ctx.event.subscribe` 断线重连、`rpc.events.emit` 体积上限、`permission.assert` 对未知 action 的默认策略（run 中出现过 `permission_denied` 才算真正验证过 handoff 闸门）。
 3. **预算口径（已修 + 真实宿主无模型验证，待真实模型验证）**：`Session.Info.tokens` 是会话生命周期累计值（源码 + run-2 SQLite 实测）；旧实现按三会话累计之和计量且只在 observe 时结算，
    现改为 per-member 增量账本（ADR-0006），`messageUnits` 仅审计，熔断带快照，`session.usage.updated` 即时结算，费用上限因 aihub `cost` 恒为 0 未启用。本地 33 例通过；
-   真实宿主 + 本地 stub provider 验证了事件送达/熔断/冻结/中断，并修复了真实宿主 `observe` RPC 因 undefined 属性报 500 的问题（EVIDENCE J12）；`node tools/preflight-stub/run.mjs` 进一步在真实宿主上验证了插件 active、14/14 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（pause/resume/cancel + 成员 `member.interrupted`/`member.resumed`）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`）、成员生命周期事件（`member.busy`/`member.idle(task_completed/team_completed)`）与初始任务通知、重启持久化（verify 42/42 + persist 5/5，EVIDENCE J19、J21、J24）；真实 DeepSeek 与 C 组 run-3 仍未验证（需用户预算授权）。
+   真实宿主 + 本地 stub provider 验证了事件送达/熔断/冻结/中断，并修复了真实宿主 `observe` RPC 因 undefined 属性报 500 的问题（EVIDENCE J12）；`node tools/preflight-stub/run.mjs` 进一步在真实宿主上验证了插件 active、23/23 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（pause/resume/cancel + 成员 `member.interrupted`/`member.resumed`）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`）、成员生命周期事件（`member.busy`/`member.idle(task_completed/team_completed)`）与初始任务通知、v0.4 管理入口（普通会话 `team_create`、权限、防递归、上限、暂停恢复、文件锁冲突与解锁、结果回传 `kind:"result"`、`team_result`、第二团队取消回传）、Skills 发现（全局与项目路径）与重启持久化（verify 63/63 + persist 7/7，EVIDENCE J19、J21、J24、J25）；真实 DeepSeek 与 C 组 run-3 仍未验证（需用户预算授权）。
 4. **多实例互斥**：互斥锁是进程内的。若 OpenCode 以多进程共用同一 SQLite KV，需要把锁下沉到 KV/CAS 或单写者。
-5. **未做**：团队到达 `completed`/`reward=1` 的真实闭环（两轮均 `budget_exhausted`）、A/B 对照、动态指挥、事实/假设世界状态、文件租约/worktree、动态规模、多模型、长期记忆、
+5. **未做**：团队到达 `completed`/`reward=1` 的真实闭环（两轮均 `budget_exhausted`）、A/B 对照、动态指挥、事实/假设世界状态、运行时 `skill.loaded` 加载/版本记录、动态规模、多模型、长期记忆、
    CLI/TUI/回放、真实模型 benchmark。v0.2 Python 原型里这些只是**模拟**版本。

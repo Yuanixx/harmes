@@ -1,7 +1,7 @@
 # Harmes 小型协作任务证据 · 私有信息汇总：三条线索缺一不可 · dryrun
 
-- 任务：`private_aggregation` · runID：`dryrun-team_4xr50wvm`
-- 生成时间：2026-12-29T14:48:26.489Z
+- 任务：`private_aggregation` · runID：`dryrun-team_v35o335y`
+- 生成时间：2026-12-29T15:36:30.783Z
 - 驱动方式：FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)
 - 模型：（未记录 / dry-run 未调用模型）
 - 团队状态：**completed** · reward=1 · all tasks verified
@@ -21,8 +21,8 @@
 | 检查 | 结果 | 详情 |
 |---|---|---|
 | answer_file answer.json 存在且结构合法 | PASS | 合法 JSON 对象 |
-| sum_exact sum 等于三条私有整数之和 | PASS | sum=1874 |
-| words_exact words 恰好是三个私有词且按字典序升序 | PASS | words=w293bac,w941f18,wa63293 |
+| sum_exact sum 等于三条私有整数之和 | PASS | sum=2813 |
+| words_exact words 恰好是三个私有词且按字典序升序 | PASS | words=w2de2f6,w8afe41,wce7914 |
 
 ## 协作指标
 

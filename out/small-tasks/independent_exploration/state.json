@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_61muswp4",
+  "id": "team_ip2caib3",
   "goal": {
     "objective": "工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。",
     "acceptance": [
@@ -23,13 +23,13 @@
       "sessionID": "ses_1",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555706110,
+      "joinedAt": 1798558590369,
       "usage": {
         "baseline": 0,
         "lastObserved": 1160,
         "tokensObserved": 1160,
         "samples": 27,
-        "lastSampledAt": 1798555706143
+        "lastSampledAt": 1798558590402
       }
     },
     {
@@ -38,13 +38,13 @@
       "sessionID": "ses_2",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555706110,
+      "joinedAt": 1798558590369,
       "usage": {
         "baseline": 0,
         "lastObserved": 1470,
         "tokensObserved": 1470,
         "samples": 27,
-        "lastSampledAt": 1798555706143
+        "lastSampledAt": 1798558590402
       }
     },
     {
@@ -53,13 +53,13 @@
       "sessionID": "ses_3",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798555706110,
+      "joinedAt": 1798558590369,
       "usage": {
         "baseline": 0,
         "lastObserved": 1030,
         "tokensObserved": 1030,
         "samples": 27,
-        "lastSampledAt": 1798555706143
+        "lastSampledAt": 1798558590402
       }
     }
   ],
@@ -70,13 +70,13 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555706115,
-      "updatedAt": 1798555706126,
+      "createdAt": 1798558590373,
+      "updatedAt": 1798558590385,
       "owner": "B",
-      "summary": "part-a.txt 的 flag=1 记录 code=ab99b7ba",
-      "evidence": "data/part-a.txt: id=part-a-r3 flag=1 code=ab99b7ba",
+      "summary": "part-a.txt 的 flag=1 记录 code=7d38b1e0",
+      "evidence": "data/part-a.txt: id=part-a-r2 flag=1 code=7d38b1e0",
       "verifiedBy": "A",
-      "verifyEvidence": "复核 data/part-a.txt 与 finding 消息，code=ab99b7ba"
+      "verifyEvidence": "复核 data/part-a.txt 与 finding 消息，code=7d38b1e0"
     },
     {
       "id": "t2",
@@ -84,13 +84,13 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555706116,
-      "updatedAt": 1798555706132,
+      "createdAt": 1798558590375,
+      "updatedAt": 1798558590390,
       "owner": "C",
-      "summary": "part-b.txt 的 flag=1 记录 code=f4bd166d",
-      "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=f4bd166d",
+      "summary": "part-b.txt 的 flag=1 记录 code=935bd483",
+      "evidence": "data/part-b.txt: id=part-b-r4 flag=1 code=935bd483",
       "verifiedBy": "B",
-      "verifyEvidence": "复核 data/part-b.txt 与 finding 消息，code=f4bd166d"
+      "verifyEvidence": "复核 data/part-b.txt 与 finding 消息，code=935bd483"
     },
     {
       "id": "t3",
@@ -98,13 +98,13 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798555706117,
-      "updatedAt": 1798555706137,
+      "createdAt": 1798558590375,
+      "updatedAt": 1798558590396,
       "owner": "A",
-      "summary": "part-c.txt 的 flag=1 记录 code=a0cfbadb",
-      "evidence": "data/part-c.txt: id=part-c-r6 flag=1 code=a0cfbadb",
+      "summary": "part-c.txt 的 flag=1 记录 code=c2a39175",
+      "evidence": "data/part-c.txt: id=part-c-r3 flag=1 code=c2a39175",
       "verifiedBy": "C",
-      "verifyEvidence": "复核 data/part-c.txt 与 finding 消息，code=a0cfbadb"
+      "verifyEvidence": "复核 data/part-c.txt 与 finding 消息，code=c2a39175"
     },
     {
       "id": "t4",
@@ -116,8 +116,8 @@
         "t2",
         "t3"
       ],
-      "createdAt": 1798555706118,
-      "updatedAt": 1798555706142,
+      "createdAt": 1798558590376,
+      "updatedAt": 1798558590400,
       "owner": "A",
       "summary": "三条 flag=1 记录已合并写入 answer.json",
       "evidence": "answer.json + 三条 finding 消息（m1/m2/m3）",
@@ -129,16 +129,16 @@
     {
       "id": "m1",
       "seq": 1,
-      "at": 1798555706122,
+      "at": 1798558590380,
       "from": "B",
       "to": [
         "A",
         "C"
       ],
       "performative": "finding",
-      "text": "part-a.txt 的 flag=1 记录 code=ab99b7ba",
+      "text": "part-a.txt 的 flag=1 记录 code=7d38b1e0",
       "refs": [],
-      "evidence": "data/part-a.txt: id=part-a-r3 flag=1 code=ab99b7ba",
+      "evidence": "data/part-a.txt: id=part-a-r2 flag=1 code=7d38b1e0",
       "cost": 9,
       "deliveries": [
         {
@@ -153,27 +153,27 @@
       "reads": [
         {
           "memberID": "A",
-          "at": 1798555706123
+          "at": 1798558590381
         },
         {
           "memberID": "C",
-          "at": 1798555706124
+          "at": 1798558590382
         }
       ]
     },
     {
       "id": "m2",
       "seq": 2,
-      "at": 1798555706128,
+      "at": 1798558590386,
       "from": "C",
       "to": [
         "A",
         "B"
       ],
       "performative": "finding",
-      "text": "part-b.txt 的 flag=1 记录 code=f4bd166d",
+      "text": "part-b.txt 的 flag=1 记录 code=935bd483",
       "refs": [],
-      "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=f4bd166d",
+      "evidence": "data/part-b.txt: id=part-b-r4 flag=1 code=935bd483",
       "cost": 9,
       "deliveries": [
         {
@@ -188,27 +188,27 @@
       "reads": [
         {
           "memberID": "A",
-          "at": 1798555706129
+          "at": 1798558590387
         },
         {
           "memberID": "B",
-          "at": 1798555706130
+          "at": 1798558590388
         }
       ]
     },
     {
       "id": "m3",
       "seq": 3,
-      "at": 1798555706133,
+      "at": 1798558590392,
       "from": "A",
       "to": [
         "B",
         "C"
       ],
       "performative": "finding",
-      "text": "part-c.txt 的 flag=1 记录 code=a0cfbadb",
+      "text": "part-c.txt 的 flag=1 记录 code=c2a39175",
       "refs": [],
-      "evidence": "data/part-c.txt: id=part-c-r6 flag=1 code=a0cfbadb",
+      "evidence": "data/part-c.txt: id=part-c-r3 flag=1 code=c2a39175",
       "cost": 9,
       "deliveries": [
         {
@@ -223,20 +223,20 @@
       "reads": [
         {
           "memberID": "B",
-          "at": 1798555706134
+          "at": 1798558590393
         },
         {
           "memberID": "C",
-          "at": 1798555706135
+          "at": 1798558590394
         }
       ]
     }
   ],
   "events": [
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 1,
-      "at": 1798555706110,
+      "at": 1798558590369,
       "type": "team.created",
       "data": {
         "objective": "工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。",
@@ -248,18 +248,18 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 2,
-      "at": 1798555706112,
+      "at": 1798558590371,
       "type": "team.bootstrapped",
       "data": {
         "members": 3
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 3,
-      "at": 1798555706115,
+      "at": 1798558590373,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t1",
@@ -269,9 +269,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 4,
-      "at": 1798555706116,
+      "at": 1798558590375,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t2",
@@ -281,9 +281,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 5,
-      "at": 1798555706117,
+      "at": 1798558590375,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t3",
@@ -293,9 +293,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 6,
-      "at": 1798555706118,
+      "at": 1798558590376,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t4",
@@ -309,9 +309,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 7,
-      "at": 1798555706121,
+      "at": 1798558590378,
       "type": "task.claimed",
       "memberID": "B",
       "taskID": "t1",
@@ -320,9 +320,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 8,
-      "at": 1798555706121,
+      "at": 1798558590378,
       "type": "member.busy",
       "memberID": "B",
       "data": {
@@ -333,9 +333,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 9,
-      "at": 1798555706122,
+      "at": 1798558590380,
       "type": "message",
       "memberID": "B",
       "messageID": "m1",
@@ -350,9 +350,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 10,
-      "at": 1798555706123,
+      "at": 1798558590381,
       "type": "message.read",
       "memberID": "A",
       "messageID": "m1",
@@ -363,9 +363,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 11,
-      "at": 1798555706124,
+      "at": 1798558590382,
       "type": "message.read",
       "memberID": "C",
       "messageID": "m1",
@@ -376,20 +376,20 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 12,
-      "at": 1798555706125,
+      "at": 1798558590384,
       "type": "task.completed",
       "memberID": "B",
       "taskID": "t1",
       "data": {
-        "evidence": "data/part-a.txt: id=part-a-r3 flag=1 code=ab99b7ba"
+        "evidence": "data/part-a.txt: id=part-a-r2 flag=1 code=7d38b1e0"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 13,
-      "at": 1798555706125,
+      "at": 1798558590384,
       "type": "member.idle",
       "memberID": "B",
       "data": {
@@ -400,21 +400,21 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 14,
-      "at": 1798555706126,
+      "at": 1798558590385,
       "type": "task.verified",
       "memberID": "A",
       "taskID": "t1",
       "data": {
         "note": "",
-        "evidence": "复核 data/part-a.txt 与 finding 消息，code=ab99b7ba"
+        "evidence": "复核 data/part-a.txt 与 finding 消息，code=7d38b1e0"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 15,
-      "at": 1798555706127,
+      "at": 1798558590386,
       "type": "task.claimed",
       "memberID": "C",
       "taskID": "t2",
@@ -423,9 +423,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 16,
-      "at": 1798555706127,
+      "at": 1798558590386,
       "type": "member.busy",
       "memberID": "C",
       "data": {
@@ -436,9 +436,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 17,
-      "at": 1798555706128,
+      "at": 1798558590387,
       "type": "message",
       "memberID": "C",
       "messageID": "m2",
@@ -453,9 +453,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 18,
-      "at": 1798555706129,
+      "at": 1798558590387,
       "type": "message.read",
       "memberID": "A",
       "messageID": "m2",
@@ -466,9 +466,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 19,
-      "at": 1798555706130,
+      "at": 1798558590388,
       "type": "message.read",
       "memberID": "B",
       "messageID": "m2",
@@ -479,20 +479,20 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 20,
-      "at": 1798555706131,
+      "at": 1798558590389,
       "type": "task.completed",
       "memberID": "C",
       "taskID": "t2",
       "data": {
-        "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=f4bd166d"
+        "evidence": "data/part-b.txt: id=part-b-r4 flag=1 code=935bd483"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 21,
-      "at": 1798555706131,
+      "at": 1798558590389,
       "type": "member.idle",
       "memberID": "C",
       "data": {
@@ -503,21 +503,21 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 22,
-      "at": 1798555706132,
+      "at": 1798558590390,
       "type": "task.verified",
       "memberID": "B",
       "taskID": "t2",
       "data": {
         "note": "",
-        "evidence": "复核 data/part-b.txt 与 finding 消息，code=f4bd166d"
+        "evidence": "复核 data/part-b.txt 与 finding 消息，code=935bd483"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 23,
-      "at": 1798555706133,
+      "at": 1798558590391,
       "type": "task.claimed",
       "memberID": "A",
       "taskID": "t3",
@@ -526,9 +526,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 24,
-      "at": 1798555706133,
+      "at": 1798558590391,
       "type": "member.busy",
       "memberID": "A",
       "data": {
@@ -539,9 +539,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 25,
-      "at": 1798555706133,
+      "at": 1798558590392,
       "type": "message",
       "memberID": "A",
       "messageID": "m3",
@@ -556,9 +556,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 26,
-      "at": 1798555706134,
+      "at": 1798558590393,
       "type": "message.read",
       "memberID": "B",
       "messageID": "m3",
@@ -569,9 +569,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 27,
-      "at": 1798555706135,
+      "at": 1798558590394,
       "type": "message.read",
       "memberID": "C",
       "messageID": "m3",
@@ -582,20 +582,20 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 28,
-      "at": 1798555706136,
+      "at": 1798558590395,
       "type": "task.completed",
       "memberID": "A",
       "taskID": "t3",
       "data": {
-        "evidence": "data/part-c.txt: id=part-c-r6 flag=1 code=a0cfbadb"
+        "evidence": "data/part-c.txt: id=part-c-r3 flag=1 code=c2a39175"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 29,
-      "at": 1798555706136,
+      "at": 1798558590395,
       "type": "member.idle",
       "memberID": "A",
       "data": {
@@ -606,21 +606,21 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 30,
-      "at": 1798555706137,
+      "at": 1798558590396,
       "type": "task.verified",
       "memberID": "C",
       "taskID": "t3",
       "data": {
         "note": "",
-        "evidence": "复核 data/part-c.txt 与 finding 消息，code=a0cfbadb"
+        "evidence": "复核 data/part-c.txt 与 finding 消息，code=c2a39175"
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 31,
-      "at": 1798555706138,
+      "at": 1798558590397,
       "type": "task.claimed",
       "memberID": "A",
       "taskID": "t4",
@@ -629,9 +629,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 32,
-      "at": 1798555706138,
+      "at": 1798558590397,
       "type": "member.busy",
       "memberID": "A",
       "data": {
@@ -642,9 +642,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 33,
-      "at": 1798555706141,
+      "at": 1798558590399,
       "type": "task.completed",
       "memberID": "A",
       "taskID": "t4",
@@ -653,9 +653,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 34,
-      "at": 1798555706141,
+      "at": 1798558590399,
       "type": "member.idle",
       "memberID": "A",
       "data": {
@@ -666,9 +666,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 35,
-      "at": 1798555706142,
+      "at": 1798558590400,
       "type": "task.verified",
       "memberID": "C",
       "taskID": "t4",
@@ -678,9 +678,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 36,
-      "at": 1798555706142,
+      "at": 1798558590400,
       "type": "team.completed",
       "data": {
         "reward": 1,
@@ -688,9 +688,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 37,
-      "at": 1798555706142,
+      "at": 1798558590400,
       "type": "member.idle",
       "memberID": "A",
       "data": {
@@ -700,9 +700,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 38,
-      "at": 1798555706142,
+      "at": 1798558590400,
       "type": "member.idle",
       "memberID": "B",
       "data": {
@@ -712,9 +712,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 39,
-      "at": 1798555706142,
+      "at": 1798558590400,
       "type": "member.idle",
       "memberID": "C",
       "data": {
@@ -724,9 +724,9 @@
       }
     },
     {
-      "teamID": "team_61muswp4",
+      "teamID": "team_ip2caib3",
       "seq": 40,
-      "at": 1798555706143,
+      "at": 1798558590402,
       "type": "usage.sampled",
       "data": {
         "source": "observe",
@@ -777,16 +777,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798555706110,
-      "syncedAt": 1798555706143,
+      "adoptedAt": 1798558590369,
+      "syncedAt": 1798558590402,
       "syncs": 27
     }
   },
   "taskSeq": 4,
   "messageSeq": 3,
   "eventSeq": 40,
-  "createdAt": 1798555706110,
-  "updatedAt": 1798555706143,
+  "createdAt": 1798558590369,
+  "updatedAt": 1798558590402,
   "reason": "all tasks verified",
   "reward": 1
 }

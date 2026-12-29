@@ -7,11 +7,15 @@
  */
 
 import { S, array, object, optional, type Schema } from "./schema.ts"
-import type { HarmesRuntime, TeamView } from "./runtime.ts"
+import type { HarmesRuntime, ManagedLimits, ManagerStatusView, TeamResultView, TeamView } from "./runtime.ts"
 
 export interface ToolResult {
   output: Record<string, unknown>
   content: string
+}
+
+export interface ToolCallContext {
+  agent?: string
 }
 
 export interface ToolSpec {
@@ -21,7 +25,7 @@ export interface ToolSpec {
   output: Schema<any>
   /** Permission action asserted through `ctx.permission.assert` before the handler runs. */
   permission?: string
-  run(input: any, callerSessionID: string): Promise<ToolResult>
+  run(input: any, callerSessionID: string, context?: ToolCallContext): Promise<ToolResult>
 }
 
 export function renderView(view: TeamView, teamID: string): string {
@@ -85,10 +89,59 @@ export function renderView(view: TeamView, teamID: string): string {
       )
     }
   }
+  if (view.fileLocks && view.fileLocks.length > 0) {
+    lines.push(
+      `File locks: ${view.fileLocks
+        .map((lock) => `${lock.path} owned by ${lock.owner}${lock.taskID ? ` (task ${lock.taskID})` : ""}`)
+        .join("; ")} — call team_lock_file before editing a locked path, or coordinate with the owner`,
+    )
+  }
   return lines.join("\n")
 }
 
-export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
+export function renderManagerStatus(view: ManagerStatusView): string {
+  const lines = [renderView(view, view.teamID)]
+  lines.push(
+    `Manager session: ${view.manager.sessionID}${view.manager.agent ? ` (agent ${view.manager.agent})` : ""}${
+      view.manager.resultDeliveredAt ? ` · result delivered at ${new Date(view.manager.resultDeliveredAt).toISOString()}` : ""
+    }${view.manager.resultDeliveryError ? ` · result delivery failed: ${view.manager.resultDeliveryError}` : ""}`,
+  )
+  lines.push(`Created ${new Date(view.createdAt).toISOString()} · updated ${new Date(view.updatedAt).toISOString()}`)
+  return lines.join("\n")
+}
+
+export function renderResult(result: TeamResultView): string {
+  const lines: string[] = []
+  const reward = result.reward !== undefined ? ` · reward ${result.reward}` : ""
+  lines.push(`Team ${result.teamID} final result: ${result.status}${result.reason ? ` (${result.reason})` : ""}${reward}`)
+  lines.push(`Objective: ${result.goal.objective}`)
+  lines.push("Acceptance criteria:")
+  result.goal.acceptance.forEach((item, index) => lines.push(`  ${index + 1}. ${item}`))
+  lines.push(`Tasks (${result.tasks.length}):`)
+  if (result.tasks.length === 0) lines.push("  none")
+  for (const task of result.tasks) {
+    lines.push(`- ${task.id} [${task.status}]${task.owner ? ` owner=${task.owner}` : ""}${task.verifiedBy ? ` verifiedBy=${task.verifiedBy}` : ""} ${task.title}`)
+    if (task.summary) lines.push(`    summary: ${task.summary}`)
+    if (task.evidence) lines.push(`    evidence: ${task.evidence}`)
+    if (task.verifyEvidence) lines.push(`    verification: ${task.verifyEvidence}`)
+  }
+  lines.push(
+    `Members: ${result.members.map((m) => `${m.id}=${m.name} [${m.status}] tokens=${m.tokensObserved}`).join(", ")}`,
+  )
+  lines.push(
+    `Cost: observed tokens ${result.budget.tokensObserved}/${result.budget.tokenBudget} (not money) · messages ${result.budget.messagesSpent}/${result.budget.maxMessages} · message-size estimate ${result.budget.messageUnits} units (audit only)`,
+  )
+  const perf = Object.entries(result.collaboration.byPerformative)
+    .map(([key, count]) => `${key}=${count}`)
+    .join(", ")
+  lines.push(
+    `Collaboration: ${result.collaboration.messages} messages${perf ? ` (${perf})` : ""} · ${result.collaboration.handoffs} handoffs · ${result.collaboration.readReceipts} read receipts · ${result.events.total} events`,
+  )
+  lines.push(`Recent events: ${result.events.last.map((event) => event.type).join(" -> ")}`)
+  return lines.join("\n")
+}
+
+export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLimits = {}): ToolSpec[] {
   const caller = async (sessionID: string) => runtime.resolveCaller(sessionID)
 
   return [
@@ -369,6 +422,174 @@ export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
           content: `Goal v${state.goal.version}: ${state.goal.objective}\nAcceptance:\n${state.goal.acceptance
             .map((item, i) => `${i + 1}. ${item}`)
             .join("\n")}`,
+        }
+      },
+    },
+    {
+      name: "create",
+      description:
+        "Create a Harmes team of independent agent sessions that share one goal and work it out themselves (no preset division of labour). Use this when the user asks for Harmes / a team to build or investigate something substantial. Only the session that creates the team can manage it afterwards; team members cannot create nested teams; one active team per session by default. Members inherit your agent/model unless overridden. Returns the teamID and member sessions; progress arrives automatically and the final result is delivered to this session when the team ends.",
+      input: object({
+        objective: S.nonEmptyString(),
+        acceptance: array(S.nonEmptyString()),
+        constraints: optional(array(S.string())),
+        members: optional(S.positiveInt()),
+        memberNames: optional(array(S.nonEmptyString())),
+        tasks: optional(
+          array(
+            object({
+              title: S.nonEmptyString(),
+              deps: optional(array(S.string())),
+            }),
+          ),
+        ),
+        tokenBudget: optional(S.positiveInt()),
+        maxMessages: optional(S.positiveInt()),
+        agent: optional(S.nonEmptyString()),
+        model: optional(S.any()),
+      }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const state = await runtime.createManagedTeam(sessionID, input, managedLimits)
+        return {
+          output: {
+            teamID: state.id,
+            status: state.status,
+            members: state.members.map((member) => ({ id: member.id, name: member.name, sessionID: member.sessionID })),
+            budget: {
+              tokenBudget: state.budget.tokenBudget,
+              maxMessages: state.budget.maxMessages,
+            },
+          },
+          content:
+            `Created Harmes team ${state.id} with ${state.members.length} independent members: ${state.members
+              .map((member) => `${member.id}=${member.name} (${member.sessionID})`)
+              .join(", ")}.\n` +
+            `Budget: at most ${state.budget.tokenBudget} observed tokens and ${state.budget.maxMessages} messages.\n` +
+            `The team received the shared goal and will work autonomously. Use team_status ${state.id} to follow progress, ` +
+            `team_pause/team_resume/team_cancel to control it, and team_result ${state.id} for the final deliverable, cost and collaboration record. ` +
+            `The final result is also delivered to this session automatically when the team ends.`,
+        }
+      },
+    },
+    {
+      name: "list",
+      description:
+        "List the Harmes teams created by this session, with status, task counts, budget usage and whether the final result was delivered. Only your own teams are shown.",
+      input: object({}),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(_input, sessionID) {
+        const teams = await runtime.listManaged(sessionID)
+        const content =
+          teams.length === 0
+            ? "You manage no Harmes teams yet. Call team_create to start one."
+            : teams
+                .map(
+                  (team) =>
+                    `- ${team.teamID} [${team.status}${team.reward !== undefined ? ` · reward ${team.reward}` : ""}] tasks ${team.tasks.verified}/${team.tasks.total} verified · tokens ${team.budget.tokensObserved}/${team.budget.tokenBudget} · messages ${team.budget.messagesSpent}/${team.budget.maxMessages} · ${team.objective}`,
+                )
+                .join("\n")
+        return { output: { teams }, content }
+      },
+    },
+    {
+      name: "status",
+      description:
+        "Show the current state of one of your teams: goal, members and status, tasks with owners/evidence/verifiers, budget usage, recent messages, file locks, and whether the final result has been delivered. Only the session that created the team can call it.",
+      input: object({ teamID: S.nonEmptyString() }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const view = await runtime.managerStatus(input.teamID, sessionID)
+        return { output: { team: view }, content: renderManagerStatus(view) }
+      },
+    },
+    {
+      name: "pause",
+      description:
+        "Pause one of your teams: every active member is interrupted, mutations are rejected, and state is kept so team_resume can continue later.",
+      input: object({ teamID: S.nonEmptyString(), reason: optional(S.string()) }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const state = await runtime.managerPause(input.teamID, sessionID, input.reason)
+        return {
+          output: { teamID: state.id, status: state.status, reason: state.reason ?? null },
+          content: `Team ${state.id} is ${state.status}${state.reason ? ` (${state.reason})` : ""}. Use team_resume ${state.id} to continue.`,
+        }
+      },
+    },
+    {
+      name: "resume",
+      description: "Resume one of your paused teams: members are woken with a notice to re-read the shared state and continue.",
+      input: object({ teamID: S.nonEmptyString() }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const state = await runtime.managerResume(input.teamID, sessionID)
+        return { output: { teamID: state.id, status: state.status }, content: `Team ${state.id} is ${state.status} again.` }
+      },
+    },
+    {
+      name: "cancel",
+      description:
+        "Cancel one of your teams: it becomes cancelled with reward 0, every member session is interrupted and marked offline, and the final result is delivered to this session.",
+      input: object({ teamID: S.nonEmptyString(), reason: optional(S.string()) }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const state = await runtime.managerCancel(input.teamID, sessionID, input.reason)
+        return {
+          output: { teamID: state.id, status: state.status, reward: state.reward ?? 0 },
+          content: `Team ${state.id} is ${state.status} (reward ${state.reward ?? 0}). Use team_result ${state.id} for the final record.`,
+        }
+      },
+    },
+    {
+      name: "result",
+      description:
+        "Get the full result of one of your teams: status and reward, goal, every task with summary/evidence/verifier, members and token usage, budget cost, collaboration statistics and recent events. Works while running (current snapshot) and after the team ends (final result).",
+      input: object({ teamID: S.nonEmptyString() }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const result = await runtime.managerResult(input.teamID, sessionID)
+        return { output: { result }, content: renderResult(result) }
+      },
+    },
+    {
+      name: "lock_file",
+      description:
+        "Reserve a file or directory path before editing it, so two members do not overwrite each other's changes. A path locked by another active member is rejected with file_locked; re-locking a path you already own refreshes its note/task. Locks are released automatically when the owning task is completed/released, when the task is handed off (transferred to the new owner), or when you go offline. Pass task to bind the lock to a task you own.",
+      input: object({
+        path: S.nonEmptyString(),
+        task: optional(S.nonEmptyString()),
+        note: optional(S.string()),
+      }),
+      output: S.any(),
+      async run(input, sessionID) {
+        const { teamID, memberID } = await caller(sessionID)
+        const { lock, created } = await runtime.lockFile(teamID, memberID, { path: input.path, task: input.task, note: input.note })
+        return {
+          output: { path: lock.path, owner: lock.owner, taskID: lock.taskID ?? null, created },
+          content: `${created ? "Locked" : "Already holding lock on"} ${lock.path}${lock.taskID ? ` (task ${lock.taskID})` : ""}. Release it with team_unlock_file when you are done editing.`,
+        }
+      },
+    },
+    {
+      name: "unlock_file",
+      description:
+        "Release a file lock you hold (give path), or release every lock you hold (omit path). Only the owner can release a lock; locks are also released automatically when the bound task completes/releases or you go offline.",
+      input: object({ path: optional(S.nonEmptyString()) }),
+      output: S.any(),
+      async run(input, sessionID) {
+        const { teamID, memberID } = await caller(sessionID)
+        const { paths } = await runtime.unlockFile(teamID, memberID, { path: input.path })
+        return {
+          output: { paths },
+          content: paths.length === 0 ? "You hold no file locks." : `Released: ${paths.join(", ")}.`,
         }
       },
     },

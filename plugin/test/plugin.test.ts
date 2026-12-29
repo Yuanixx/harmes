@@ -64,6 +64,15 @@ test("create: one independent root session per member, shared goal brief deliver
     "team_challenge",
     "team_handoff",
     "team_goal",
+    "team_create",
+    "team_list",
+    "team_status",
+    "team_pause",
+    "team_resume",
+    "team_cancel",
+    "team_result",
+    "team_lock_file",
+    "team_unlock_file",
   ]
   assert.deepEqual([...handle.toolNames].sort(), [...expectedTools].sort())
   assert.deepEqual([...host.tools.keys()].sort(), [...expectedTools].sort())
@@ -648,7 +657,7 @@ test("pause/resume and audit: pause interrupts and blocks mutations, resume wake
 test("every team tool exposes Standard JSON Schema (draft 2020-12) for real host registration", async () => {
   const { buildToolSpecs } = await import("../src/core/tools.ts")
   const specs = buildToolSpecs({} as never)
-  assert.equal(specs.length, 14)
+  assert.equal(specs.length, 23)
   for (const spec of specs) {
     const input = spec.input["~standard"].jsonSchema.input({ target: "draft-2020-12" }) as Record<string, unknown>
     assert.equal(input.type, "object", `${spec.name} input type`)
@@ -988,4 +997,347 @@ test("create: initial tasks are recorded as task.created and announced to the ot
   assert.ok(!host.inbox(sessionOf("A")).some((item) => (item.metadata?.harmes as any)?.kind === "notice"), "creator is not notified")
   assert.equal(state.budget.messagesSpent, 0, "task notices are not charged to the message budget")
   assert.equal(state.messages.length, 0)
+})
+
+test("v0.4 manager: an ordinary session calls team_create, inherits its model/agent, manages and lists only its own teams", async () => {
+  const host = new FakeOpenCode()
+  const handle = await host.install()
+  const user = host.createUserSession({ agent: "build", model: { providerID: "stub", id: "stub-model" } })
+  const other = host.createUserSession({ agent: "build" })
+
+  // Permission assert carries the management action before the handler runs.
+  const created = await host.callTool("team_create", user.id, {
+    objective: "Build a personal knowledge base",
+    acceptance: ["add/list/search work", "tests pass"],
+  })
+  assert.equal(created.output.ok, true, JSON.stringify(created.output))
+  const teamID = created.output.teamID
+  assert.equal(created.output.members.length, 3, "default member count is 3")
+  assert.deepEqual(created.output.members.map((m: any) => m.id), ["A", "B", "C"])
+  assert.equal(created.output.budget.tokenBudget, 200000)
+  assert.equal(created.output.budget.maxMessages, 200)
+  assert.ok(
+    host.permissionCalls.some(
+      (call) => call.action === "harmes_team_manage" && call.sessionID === user.id && Array.isArray(call.resources) && call.resources.includes("create"),
+    ),
+    "team_create asserts the independent harmes_team_manage permission",
+  )
+
+  // Members inherit the manager's agent/model and are real root sessions with a shared brief.
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.manager.sessionID, user.id)
+  assert.equal(state.manager.agent, "build")
+  assert.deepEqual(state.manager.model, { providerID: "stub", id: "stub-model" })
+  for (const member of state.members) {
+    const session = host.requireSession(member.sessionID)
+    assert.equal(session.agent, "build")
+    assert.deepEqual(session.model, { providerID: "stub", id: "stub-model" })
+    assert.equal(session.metadata?.harmes?.teamID, teamID)
+    assert.equal(session.metadata?.harmes?.kind, "member")
+    assert.equal(host.inbox(member.sessionID).filter((item) => (item.metadata?.harmes as any)?.kind === "brief").length, 1)
+  }
+
+  // list / status are scoped to the manager session; other sessions see nothing and cannot manage it.
+  const listed = await host.callTool("team_list", user.id)
+  assert.equal(listed.output.teams.length, 1)
+  assert.equal(listed.output.teams[0].teamID, teamID)
+  assert.equal(listed.output.teams[0].status, "running")
+  assert.deepEqual((await host.callTool("team_list", other.id)).output.teams, [])
+  const status = await host.callTool("team_status", user.id, { teamID })
+  assert.equal(status.output.team.teamID, teamID)
+  assert.equal(status.output.team.manager.sessionID, user.id)
+  assert.equal(status.output.team.members.length, 3)
+  assert.match(status.content, /Manager session:/)
+  const memberSession = state.members[0].sessionID
+  const notManager = await host.callTool("team_status", memberSession, { teamID })
+  assert.equal(notManager.output.ok, false)
+  assert.equal(notManager.output.error.code, "not_team_manager")
+  for (const tool of ["team_pause", "team_resume", "team_cancel", "team_result"]) {
+    const denied = await host.callTool(tool, memberSession, { teamID })
+    assert.equal(denied.output.error?.code, "not_team_manager", `${tool} must reject non-managers`)
+  }
+
+  // A member session cannot create a nested team; the manager cannot exceed its active-team limit.
+  const memberCreate = await host.callTool("team_create", memberSession, { objective: "nested", acceptance: ["x"] })
+  assert.equal(memberCreate.output.ok, false)
+  assert.equal(memberCreate.output.error.code, "member_cannot_create_team")
+  const second = await host.callTool("team_create", user.id, { objective: "second", acceptance: ["x"] })
+  assert.equal(second.output.error.code, "team_limit")
+
+  // Budget caps cannot be bypassed by passing huge values.
+  const tooRich = await host.callTool("team_create", other.id, { objective: "rich", acceptance: ["x"], tokenBudget: 2_000_000 })
+  assert.equal(tooRich.output.error.code, "budget_limit")
+  const tooChatty = await host.callTool("team_create", other.id, { objective: "chatty", acceptance: ["x"], maxMessages: 5000 })
+  assert.equal(tooChatty.output.error.code, "budget_limit")
+
+  // Pause / resume / cancel through the management tools; cancel delivers the final result.
+  const paused = await host.callTool("team_pause", user.id, { teamID, reason: "manager pause" })
+  assert.equal(paused.output.status, "paused")
+  assert.equal((await host.callTool("team_resume", user.id, { teamID })).output.status, "running")
+  const cancelled = await host.callTool("team_cancel", user.id, { teamID, reason: "manager cancel" })
+  assert.equal(cancelled.output.status, "cancelled")
+  assert.equal(cancelled.output.reward, 0)
+  const resultNotice = host.inbox(user.id).find((item) => (item.metadata?.harmes as any)?.kind === "result")
+  assert.ok(resultNotice, "cancelled team delivers a final result notice to the manager session")
+  assert.equal((resultNotice!.metadata?.harmes as any).status, "cancelled")
+  assert.ok(resultNotice!.text.includes("final result"))
+
+  // Once the team is terminal the same manager can create another one.
+  const third = await host.callTool("team_create", user.id, { objective: "third", acceptance: ["x"], members: 2, memberNames: ["Ada", "Bo"] })
+  assert.equal(third.output.ok, true, JSON.stringify(third.output))
+  assert.deepEqual(third.output.members.map((m: any) => [m.id, m.name]), [["A", "Ada"], ["B", "Bo"]])
+  await handle.dispose()
+})
+
+test("v0.4 manager: permission denial is surfaced and member names/count are validated", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const user = host.createUserSession({ agent: "build" })
+  host.denyActions.add("harmes_team_manage")
+  const denied = await host.callTool("team_create", user.id, { objective: "x", acceptance: ["y"] })
+  assert.equal(denied.output.ok, false)
+  assert.equal(denied.output.error.code, "permission_denied")
+  host.denyActions.clear()
+  const badNames = await host.callTool("team_create", user.id, { objective: "x", acceptance: ["y"], members: 2, memberNames: ["only-one"] })
+  assert.equal(badNames.output.error.code, "invalid_members")
+  const badCount = await host.callTool("team_create", user.id, { objective: "x", acceptance: ["y"], members: 99 })
+  assert.equal(badCount.output.error.code, "invalid_members")
+})
+
+test("v0.4 result: completion delivers a final result notice to the manager and team_result returns the full record", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const user = host.createUserSession({ agent: "build" })
+  const created = await host.callTool("team_create", user.id, {
+    objective: "team result delivery",
+    acceptance: ["task done and verified"],
+    tokenBudget: 5000,
+    maxMessages: 20,
+  })
+  const teamID = created.output.teamID
+  const state = await host.callRpc("get", { teamID })
+  const A = state.members[0].sessionID
+  const B = state.members[1].sessionID
+  const C = state.members[2].sessionID
+
+  await host.callTool("team_create_task", A, { title: "produce deliverable" })
+  await host.callTool("team_claim", B, { task: "t1" })
+  await host.callTool("team_complete", B, { task: "t1", summary: "wrote deliverable", evidence: "out/answer.txt" })
+  const verified = await host.callTool("team_verify", A, { task: "t1", evidence: "checked out/answer.txt" })
+  assert.equal(verified.output.ok, true)
+
+  const resultNotices = host.inbox(user.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result")
+  assert.equal(resultNotices.length, 1, "the final result is delivered exactly once")
+  const notice = resultNotices[0]
+  assert.equal((notice.metadata?.harmes as any).teamID, teamID)
+  assert.equal((notice.metadata?.harmes as any).status, "completed")
+  assert.equal((notice.metadata?.harmes as any).reward, 1)
+  assert.ok(notice.text.includes("final result"))
+  assert.ok(notice.text.includes("wrote deliverable"))
+  assert.ok(notice.text.includes("checked out/answer.txt"))
+  assert.ok(notice.text.includes("observed tokens"))
+
+  const result = await host.callTool("team_result", user.id, { teamID })
+  assert.equal(result.output.ok, true)
+  const record = result.output.result
+  assert.equal(record.status, "completed")
+  assert.equal(record.reward, 1)
+  assert.equal(record.tasks.length, 1)
+  assert.equal(record.tasks[0].verifiedBy, "A")
+  assert.equal(record.tasks[0].evidence, "out/answer.txt")
+  assert.equal(record.collaboration.messages, 0)
+  assert.ok(record.budget.tokenBudget === 5000)
+  assert.ok(record.events.total > 0)
+  assert.ok(record.manager.resultDeliveredAt > 0)
+  assert.match(result.content, /final result: completed/)
+
+  const status = await host.callTool("team_status", user.id, { teamID })
+  assert.ok(status.output.team.resultDeliveredAt > 0)
+  assert.match(status.content, /result delivered at/)
+
+  // C's session was never used; it still receives the completion notice (active member).
+  assert.ok(host.inbox(C).some((item) => (item.metadata?.harmes as any)?.kind === "notice" && item.text.includes("All tasks are verified")))
+  // A second team_result read does not deliver the result again.
+  await host.callTool("team_result", user.id, { teamID })
+  assert.equal(host.inbox(user.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result").length, 1)
+})
+
+test("v0.4 result: a failed result delivery is recorded, does not lose the state, and can be inspected", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const user = host.createUserSession({ agent: "build" })
+  const created = await host.callTool("team_create", user.id, { objective: "delivery failure", acceptance: ["x"], tokenBudget: 1000 })
+  const teamID = created.output.teamID
+  host.failDeliveries.set(user.id, 1)
+  const cancelled = await host.callTool("team_cancel", user.id, { teamID, reason: "cancel with failing delivery" })
+  assert.equal(cancelled.output.ok, true)
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.status, "cancelled")
+  assert.equal(state.manager.resultDeliveredAt, undefined)
+  assert.match(String(state.manager.resultDeliveryError), /simulated delivery failure/)
+  const failedEvents = state.events.filter((e: any) => e.type === "team.result_delivery_failed")
+  assert.equal(failedEvents.length, 1)
+  const status = await host.callTool("team_status", user.id, { teamID })
+  assert.match(status.content, /result delivery failed/)
+  const result = await host.callTool("team_result", user.id, { teamID })
+  assert.equal(result.output.result.status, "cancelled")
+  assert.match(String(result.output.result.manager.resultDeliveryError), /simulated delivery failure/)
+})
+
+test("v0.4 result: budget exhaustion also delivers the final result to the manager", async () => {
+  const host = new FakeOpenCode()
+  await host.install()
+  const user = host.createUserSession({ agent: "build" })
+  const created = await host.callTool("team_create", user.id, { objective: "tiny budget", acceptance: ["x"], tokenBudget: 100, maxMessages: 5 })
+  const teamID = created.output.teamID
+  const state = await host.callRpc("get", { teamID })
+  const A = state.members[0].sessionID
+  const session = host.requireSession(A)
+  session.tokens.input = 500 // observed growth trips the breaker on the next sync
+  const blocked = await host.callTool("team_create_task", A, { title: "over budget" })
+  assert.equal(blocked.output.error?.code, "budget_exhausted")
+  const finalState = await host.callRpc("get", { teamID })
+  assert.equal(finalState.status, "budget_exhausted")
+  const resultNotice = host.inbox(user.id).find((item) => (item.metadata?.harmes as any)?.kind === "result")
+  assert.ok(resultNotice, "budget exhaustion delivers a result notice")
+  assert.equal((resultNotice!.metadata?.harmes as any).status, "budget_exhausted")
+  assert.equal((resultNotice!.metadata?.harmes as any).reward, 0)
+})
+
+test("v0.4 file locks: conflicting locks are rejected, paths are normalized, and locks release on complete/handoff/offline", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+  const stateOf = async () => host.callRpc("get", { teamID })
+
+  await host.callTool("team_create_task", A, { title: "edit shared module" })
+  assert.equal((await host.callTool("team_claim", A, { task: "t1" })).output.ok, true)
+
+  const locked = await host.callTool("team_lock_file", A, { path: "./src\\app.ts", task: "t1", note: "editing" })
+  assert.equal(locked.output.ok, true)
+  assert.equal(locked.output.path, "src/app.ts")
+  assert.equal(locked.output.created, true)
+
+  // Same path spelled differently conflicts for another member.
+  const conflict = await host.callTool("team_lock_file", B, { path: "SRC//app.ts" })
+  assert.equal(conflict.output.ok, false)
+  assert.equal(conflict.output.error.code, "file_locked")
+  assert.match(conflict.output.error.message, /locked by Ada \(A\)/)
+  assert.equal((await stateOf()).events.filter((e: any) => e.type === "file.locked").length, 1)
+
+  // The owner can re-lock (refresh note/task) and the view exposes the lock to everyone.
+  const again = await host.callTool("team_lock_file", A, { path: "src/app.ts", task: "t1", note: "still editing" })
+  assert.equal(again.output.created, false)
+  const viewB = await host.callTool("team_observe", B)
+  assert.deepEqual(viewB.output.view.fileLocks.map((lock: any) => [lock.path, lock.owner, lock.taskID]), [["src/app.ts", "A", "t1"]])
+
+  // Completing the bound task releases its locks automatically.
+  await host.callTool("team_complete", A, { task: "t1", summary: "edited app.ts", evidence: "src/app.ts" })
+  assert.equal((await stateOf()).fileLocks.length, 0)
+  assert.ok((await stateOf()).events.some((e: any) => e.type === "file.unlocked" && e.data?.reason === "task_completed"))
+
+  // Handoff transfers task-bound locks to the recipient.
+  await host.callTool("team_create_task", A, { title: "second edit" })
+  await host.callTool("team_claim", A, { task: "t2" })
+  await host.callTool("team_lock_file", A, { path: "docs/readme.md", task: "t2" })
+  const handoff = await host.callTool("team_handoff", A, { task: "t2", to: "Bo", note: "continue editing" })
+  assert.equal(handoff.output.ok, true)
+  const afterHandoff = await stateOf()
+  assert.deepEqual(afterHandoff.fileLocks.map((lock: any) => [lock.path, lock.owner, lock.taskID]), [["docs/readme.md", "B", "t2"]])
+  assert.ok(afterHandoff.events.some((e: any) => e.type === "file.lock_transferred" && e.memberID === "B"))
+  // B can now unlock what it received; C cannot.
+  const notOwner = await host.callTool("team_unlock_file", C, { path: "docs/readme.md" })
+  assert.equal(notOwner.output.error.code, "not_lock_owner")
+  const unlocked = await host.callTool("team_unlock_file", B, { path: "docs/readme.md" })
+  assert.deepEqual(unlocked.output.paths, ["docs/readme.md"])
+
+  // Going offline releases all locks held by that member.
+  await host.callTool("team_lock_file", C, { path: "data/notes.txt" })
+  host.pushEvent("session.deleted", { sessionID: C })
+  await waitFor(async () => (await stateOf()).fileLocks.length === 0, "locks released on offline")
+  assert.ok((await stateOf()).events.some((e: any) => e.type === "file.unlocked" && e.data?.reason === "member_offline"))
+})
+
+test("v0.4 wakeups: notices are coalesced per member, rate limited, deduplicated and flushed as one synthetic", async () => {
+  const host = new FakeOpenCode()
+  const handle = await host.install({ noticeCoalesceMs: 15, noticeMinIntervalMs: 200, maxNoticeDeliveriesPerMinute: 20 })
+  const user = host.createUserSession({ agent: "build" })
+  const created = await host.callTool("team_create", user.id, { objective: "coalescing", acceptance: ["x"], tokenBudget: 5000, maxMessages: 50 })
+  const teamID = created.output.teamID
+  const state = await host.callRpc("get", { teamID })
+  const A = state.members[0].sessionID
+  const B = state.members[1].sessionID
+  const C = state.members[2].sessionID
+  const notices = (sessionID: string) =>
+    host.inbox(sessionID).filter((item) => (item.metadata?.harmes as any)?.kind === "notice")
+
+  // Three task creations in one burst -> one combined notice per recipient, not three wakeups.
+  await host.callTool("team_create_task", A, { title: "task one" })
+  await host.callTool("team_create_task", A, { title: "task two" })
+  await host.callTool("team_create_task", A, { title: "task three" })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await handle.runtime.flushNotices()
+  const bNotices = notices(B)
+  assert.equal(bNotices.length, 1, "burst notices are coalesced into a single delivery")
+  const meta = bNotices[0].metadata?.harmes as any
+  assert.equal(meta.count, 3)
+  assert.deepEqual(meta.taskIDs, ["t1", "t2", "t3"])
+  assert.ok(bNotices[0].text.includes("new task t1") && bNotices[0].text.includes("new task t3"))
+  const coalescedEvents = (await host.callRpc("get", { teamID })).events.filter((e: any) => e.type === "notice.coalesced" && e.memberID === "B")
+  assert.ok(coalescedEvents.length >= 1)
+
+  // A burst right after a delivery is rate limited and deferred, then flushed as one batch.
+  const before = notices(C).length
+  await host.callTool("team_create_task", A, { title: "task four" })
+  await host.callTool("team_create_task", A, { title: "task five" })
+  await handle.runtime.flushNotices()
+  assert.equal(notices(C).length, before + 1, "rate-limited burst becomes one delivery")
+  const afterEvents = (await host.callRpc("get", { teamID })).events
+  assert.ok(afterEvents.some((e: any) => e.type === "notice.rate_limited"), "rate limiting is recorded")
+
+  // Identical pending notices are deduplicated: two quick pause/resume cycles enqueue the same
+  // resume text before the batch flushes, so only one copy is delivered.
+  await host.callTool("team_pause", user.id, { teamID })
+  await host.callTool("team_resume", user.id, { teamID })
+  await host.callTool("team_pause", user.id, { teamID })
+  await host.callTool("team_resume", user.id, { teamID })
+  await handle.runtime.flushNotices()
+  const dedupedEvents = (await host.callRpc("get", { teamID })).events
+  assert.ok(
+    dedupedEvents.some((e: any) => e.type === "notice.deduplicated" && e.data?.reason === "identical_text"),
+    "identical pending notices are deduplicated",
+  )
+  await handle.dispose()
+})
+
+test("v0.4 wakeups: an idle member is woken once per pending work set after its execution finishes", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  await host.callTool("team_create_task", A, { title: "waiting work" })
+  const inboxBefore = host.inbox(B).length
+  host.pushEvent("session.execution.started", { sessionID: B })
+  host.pushEvent("session.execution.succeeded", { sessionID: B })
+  await waitFor(
+    async () => (await host.callRpc("get", { teamID })).events.some((e: any) => e.type === "member.idle_wake" && e.memberID === "B"),
+    "idle wake event",
+  )
+  const state = await host.callRpc("get", { teamID })
+  const wakes = state.events.filter((e: any) => e.type === "member.idle_wake" && e.memberID === "B")
+  assert.equal(wakes.length, 1)
+  assert.deepEqual(wakes[0].data.openTasks, ["t1"])
+  const wakeNotice = host.inbox(B).slice(inboxBefore).find((item) => (item.metadata?.harmes as any)?.kind === "notice" && item.text.includes("idle wake"))
+  assert.ok(wakeNotice, "the idle member receives a wake notice")
+  assert.ok(wakeNotice!.text.includes("t1"))
+
+  // Same pending work + another finished execution -> no second wake (loop guard).
+  host.pushEvent("session.execution.started", { sessionID: B })
+  host.pushEvent("session.execution.succeeded", { sessionID: B })
+  await waitFor(
+    async () => (await host.callRpc("get", { teamID })).members.find((m: any) => m.id === "B")?.status === "available",
+    "B back to available",
+  )
+  const again = await host.callRpc("get", { teamID })
+  assert.equal(again.events.filter((e: any) => e.type === "member.idle_wake" && e.memberID === "B").length, 1, "unchanged pending work must not wake the member again")
 })

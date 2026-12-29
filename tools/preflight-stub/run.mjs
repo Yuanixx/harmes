@@ -42,6 +42,18 @@ const cacheDir = path.join(tempRoot, "cache")
 const workDir = path.join(tempRoot, "work")
 for (const dir of [configDir, dataDir, stateDir, cacheDir, workDir]) fs.mkdirSync(dir, { recursive: true })
 
+// Skills: real OpenCode v2.7.0 discovers <configDir>/skills/<name>/SKILL.md (global) and
+// <workdir>/.opencode/skills/<name>/SKILL.md (project). Put one skill in each so the preflight
+// verifies both discovery paths without touching the user's real config.
+const copySkill = (name, destRoot) => {
+  const from = path.join(REPO, "skills", name, "SKILL.md")
+  const to = path.join(destRoot, name, "SKILL.md")
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  fs.copyFileSync(from, to)
+}
+copySkill("harmes", path.join(configDir, "skills"))
+copySkill("team-collaboration", path.join(workDir, ".opencode", "skills"))
+
 fs.writeFileSync(
   path.join(configDir, "opencode.json"),
   JSON.stringify(

@@ -10,10 +10,12 @@
 
 import type {
   DeliveryResult,
+  FileLock,
   MemberStatus,
   MemberUsage,
   Performative,
   TeamEvent,
+  TeamManager,
   TeamMember,
   TeamMessage,
   TeamState,
@@ -58,6 +60,8 @@ export interface TeamHost {
     description?: string
     metadata: Record<string, unknown>
     delivery: "steer" | "queue"
+    /** `false` stores the message in the session inbox without waking it (default: wake). */
+    resume?: boolean
   }): Promise<void>
   interrupt(sessionID: string): Promise<void>
   emit?(event: TeamEvent): void
@@ -69,6 +73,120 @@ export interface TeamHost {
    * Undefined when the host cannot report it.
    */
   usage?(sessionID: string): Promise<number | undefined>
+  /** Best-effort agent/model of a session, used to inherit them when a manager creates a team. */
+  sessionInfo?(sessionID: string): Promise<{ agent?: string; model?: unknown } | undefined>
+  /** Creates a fresh root session for a team member (used by `team_create`). */
+  spawnMember?(input: {
+    title: string
+    metadata: Record<string, unknown>
+    agent?: string
+    model?: unknown
+  }): Promise<{ id: string }>
+}
+
+/** Runtime timing policy for notice coalescing / wakeup rate limiting (v0.4). */
+export interface RuntimeOptions {
+  /** Notices for the same member are batched for this many ms (0 = deliver immediately). */
+  noticeCoalesceMs?: number
+  /** Minimum gap between two notice deliveries to the same member (0 = no minimum). */
+  noticeMinIntervalMs?: number
+  /** Maximum notice deliveries per member per minute (0 = no cap). */
+  maxNoticeDeliveriesPerMinute?: number
+}
+
+/** Limits applied to teams created through the `team_create` management tool. */
+export interface ManagedLimits {
+  defaultMembers?: number
+  maxMembers?: number
+  defaultTokenBudget?: number
+  defaultMaxMessages?: number
+  maxTokenBudget?: number
+  maxMaxMessages?: number
+  maxActiveTeams?: number
+}
+
+export interface ManagedCreateInput {
+  objective: string
+  acceptance: string[]
+  constraints?: string[]
+  members?: number
+  memberNames?: string[]
+  tasks?: Array<{ title: string; deps?: string[] }>
+  tokenBudget?: number
+  maxMessages?: number
+  /** Optional explicit override; default inherits the manager session's agent/model. */
+  agent?: string
+  model?: unknown
+}
+
+export interface ManagerStatusView extends TeamView {
+  manager: {
+    sessionID: string
+    agent?: string
+    model?: unknown
+    createdAt: number
+    resultDeliveredAt?: number
+    resultDeliveryError?: string
+  }
+  resultDeliveredAt?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TeamResultView {
+  teamID: string
+  status: TeamState["status"]
+  reason?: string
+  reward?: number
+  goal: TeamState["goal"]
+  manager?: {
+    sessionID: string
+    agent?: string
+    model?: unknown
+    createdAt: number
+    resultDeliveredAt?: number
+    resultDeliveryError?: string
+  }
+  members: Array<{
+    id: string
+    name: string
+    role: string
+    status: string
+    tokensObserved: number
+  }>
+  tasks: Array<{
+    id: string
+    title: string
+    status: string
+    owner?: string
+    createdBy: string
+    deps: string[]
+    summary?: string
+    evidence?: string
+    verifiedBy?: string
+    verifyEvidence?: string
+  }>
+  budget: {
+    tokenBudget: number
+    tokensObserved: number
+    messagesSpent: number
+    maxMessages: number
+    messageUnits: number
+  }
+  collaboration: {
+    messages: number
+    byPerformative: Record<string, number>
+    handoffs: number
+    readReceipts: number
+    fileLocks: number
+  }
+  recentMessages: TeamView["recentMessages"]
+  events: {
+    total: number
+    last: Array<{ seq: number; at: number; type: string; memberID?: string; taskID?: string; messageID?: string }>
+  }
+  createdAt: number
+  updatedAt: number
 }
 
 export interface StateStore {
@@ -147,6 +265,8 @@ export interface CreateTeamInput {
   tasks?: Array<{ id?: string; title: string; createdBy?: string; deps?: string[] }>
   tokenBudget: number
   maxMessages: number
+  /** Present when the team is created through the `team_create` management tool. */
+  manager?: TeamManager
 }
 
 export interface TeamView {
@@ -203,6 +323,8 @@ export interface TeamView {
   unread: { count: number; messageIDs: string[] }
   /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
   read?: { count: number; messageIDs: string[] }
+  /** Cooperative file locks currently held by members. */
+  fileLocks: Array<{ path: string; owner: string; taskID?: string; note?: string; acquiredAt: number }>
 }
 
 export function formatTeamMessage(input: {
@@ -260,14 +382,75 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
   return lines.join("\n")
 }
 
+/** Human-readable final result delivered to the manager session when a team ends (v0.4). */
+export function formatTeamResult(state: TeamState): string {
+  const lines: string[] = []
+  const reward = state.reward !== undefined ? ` · reward ${state.reward}` : ""
+  lines.push(`[Harmes · team ${state.id} · final result]`)
+  lines.push(`Status: ${state.status}${state.reason ? ` (${state.reason})` : ""}${reward}`)
+  lines.push(`Objective: ${state.goal.objective}`)
+  lines.push("Acceptance criteria:")
+  state.goal.acceptance.forEach((item, index) => lines.push(`${index + 1}. ${item}`))
+  lines.push(`Tasks (${state.tasks.length}):`)
+  if (state.tasks.length === 0) lines.push("- none")
+  for (const task of state.tasks) {
+    const owner = task.owner ? ` owner=${task.owner}` : ""
+    const verifier = task.verifiedBy ? ` verifiedBy=${task.verifiedBy}` : ""
+    lines.push(`- ${task.id} [${task.status}]${owner}${verifier} — ${task.title}`)
+    if (task.summary) lines.push(`    summary: ${task.summary}`)
+    if (task.evidence) lines.push(`    evidence: ${task.evidence}`)
+    if (task.verifyEvidence) lines.push(`    verification: ${task.verifyEvidence}`)
+  }
+  lines.push(
+    `Members: ${state.members
+      .map((m) => `${m.id}=${m.name} [${m.status}]${m.usage ? ` tokens=${m.usage.tokensObserved}` : ""}`)
+      .join(", ")}`,
+  )
+  lines.push(
+    `Budget: observed tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget} · messages ${state.budget.messagesSpent}/${state.budget.maxMessages} · message-size estimate ${state.budget.messageUnits} units (audit only)`,
+  )
+  const byPerformative: Record<string, number> = {}
+  let readReceipts = 0
+  for (const message of state.messages) {
+    byPerformative[message.performative] = (byPerformative[message.performative] ?? 0) + 1
+    readReceipts += message.reads?.length ?? 0
+  }
+  const breakdown = Object.entries(byPerformative)
+    .map(([key, count]) => `${key}=${count}`)
+    .join(", ")
+  lines.push(
+    `Collaboration: ${state.messages.length} messages${breakdown ? ` (${breakdown})` : ""} · ${readReceipts} read receipts · ${state.events.length} events`,
+  )
+  lines.push("Call team_result with this teamID for the full structured result, or team_list to see your teams.")
+  return lines.join("\n")
+}
+
 export class HarmesRuntime {
   private host: TeamHost
   private store: StateStore
   private mutex = new KeyedMutex()
+  private options: Required<RuntimeOptions>
+  /** Pending (coalesced) notice batches keyed by `${teamID}:${memberID}`. */
+  private pendingNotices = new Map<
+    string,
+    {
+      teamID: string
+      memberID: string
+      items: Array<{ text: string; taskID?: string; dedupeKey?: string }>
+      timer?: ReturnType<typeof setTimeout>
+    }
+  >()
+  /** Timestamps of recent notice deliveries per `${teamID}:${memberID}` (rate limiting). */
+  private noticeTimes = new Map<string, number[]>()
 
-  constructor(host: TeamHost, store: StateStore) {
+  constructor(host: TeamHost, store: StateStore, options: RuntimeOptions = {}) {
     this.host = host
     this.store = store
+    this.options = {
+      noticeCoalesceMs: Math.max(0, options.noticeCoalesceMs ?? 0),
+      noticeMinIntervalMs: Math.max(0, options.noticeMinIntervalMs ?? 0),
+      maxNoticeDeliveriesPerMinute: Math.max(0, options.maxNoticeDeliveriesPerMinute ?? 0),
+    }
   }
 
   // ------------------------------------------------------------------ infrastructure
@@ -363,6 +546,8 @@ export class HarmesRuntime {
     const member = this.member(state, memberID)
     if (member.status === next) return false
     member.status = next
+    // An offline member can never finish or hand back its work: its locks must not block the team.
+    if (next === "offline") this.releaseMemberLocks(state, ev, memberID, "member_offline")
     const payload = { sessionID: member.sessionID, status: next, ...data }
     if (next === "offline") ev("member.offline", { memberID, data: payload })
     else if (next === "working") ev("member.busy", { memberID, data: payload })
@@ -449,7 +634,7 @@ export class HarmesRuntime {
     for (const state of teams) {
       const member = state.members.find((m) => m.sessionID === sessionID)
       if (!member) continue
-      await this.tx(state.id, (current, ev) => {
+      await this.tx(state.id, async (current, ev) => {
         if (current.status !== "running" && current.status !== "paused") return
         const target = current.members.find((m) => m.id === member.id)
         if (!target || target.status === "offline") return
@@ -469,6 +654,9 @@ export class HarmesRuntime {
         ) {
           if (!this.currentTaskOf(current, target.id)) {
             this.setMemberStatus(current, target.id, "available", ev, { reason: "execution_finished", outcome: type })
+            // Event-driven wakeup: a member that just went idle gets one coalesced wake notice
+            // when there is claimable work or unread mail it has not been woken for yet.
+            await this.maybeWakeIdle(current, ev, target.id)
           }
         }
       })
@@ -548,6 +736,7 @@ export class HarmesRuntime {
         version: 1,
       },
       status: "running",
+      ...(input.manager ? { manager: { ...input.manager, createdAt: input.manager.createdAt ?? now } } : {}),
       members,
       tasks: [],
       messages: [],
@@ -631,6 +820,9 @@ export class HarmesRuntime {
       }
       // Tasks passed at creation are announced like later ones, after every brief has been delivered.
       for (const task of state.tasks) await this.announceTask(state, ev, task)
+      // Initial task notices are flushed before bootstrap returns, so creation is deterministic:
+      // briefs first, then one (possibly combined) notice per member.
+      await this.flushPendingNoticesLocked(state, ev)
       ev("team.bootstrapped", { data: { members: state.members.length } })
     })
   }
@@ -782,6 +974,13 @@ export class HarmesRuntime {
       })),
       unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
       ...(options.read ? { read: options.read } : {}),
+      fileLocks: (state.fileLocks ?? []).map((lock) => ({
+        path: lock.path,
+        owner: lock.owner,
+        ...(lock.taskID !== undefined ? { taskID: lock.taskID } : {}),
+        ...(lock.note !== undefined ? { note: lock.note } : {}),
+        acquiredAt: lock.acquiredAt,
+      })),
     }
   }
 
@@ -1174,6 +1373,7 @@ export class HarmesRuntime {
       delete task.owner
       task.updatedAt = this.host.now()
       ev("task.released", { memberID, taskID, data: { reason: input.reason ?? "" } })
+      this.releaseTaskLocks(state, ev, memberID, taskID, "task_released")
       this.setMemberStatus(state, memberID, "available", ev, { reason: "task_released", taskID })
       return { state, taskID }
     })
@@ -1206,6 +1406,7 @@ export class HarmesRuntime {
       task.owner = recipient.id
       task.updatedAt = this.host.now()
       ev("task.handoff", { memberID, taskID: task.id, data: { from: memberID, to: recipient.id } })
+      this.transferTaskLocks(state, ev, memberID, recipient.id, task.id)
       this.setMemberStatus(state, memberID, "available", ev, { reason: "handoff_out", taskID: task.id, to: recipient.id })
       this.setMemberStatus(state, recipient.id, "working", ev, { reason: "handoff_in", taskID: task.id, from: memberID })
       const { message } = await this.sendLocked(state, ev, memberID, {
@@ -1238,6 +1439,7 @@ export class HarmesRuntime {
       task.evidence = input.evidence?.trim() || undefined
       task.updatedAt = this.host.now()
       ev("task.completed", { memberID, taskID: task.id, data: { evidence: task.evidence ?? "" } })
+      this.releaseTaskLocks(state, ev, memberID, task.id, "task_completed")
       this.setMemberStatus(state, memberID, "available", ev, { reason: "task_completed", taskID: task.id })
       return { state, task }
     })
@@ -1286,7 +1488,11 @@ export class HarmesRuntime {
       if (m.status === "offline") continue
       this.setMemberStatus(state, m.id, "idle", ev, { reason: "team_completed" })
     }
-    await this.notice(state, ev, "All tasks are verified. The team has completed the shared goal. Team reward: 1.0 (shared equally by every member).")
+    this.clearAllLocks(state, ev, "team_completed")
+    await this.notice(state, ev, "All tasks are verified. The team has completed the shared goal. Team reward: 1.0 (shared equally by every member).", {
+      immediate: true,
+    })
+    await this.deliverResult(state, ev)
   }
 
   // ------------------------------------------------------------------ communication
@@ -1450,6 +1656,7 @@ export class HarmesRuntime {
       },
     })
     await this.interruptAll(state, ev, "budget_exhausted")
+    await this.deliverResult(state, ev)
     throw new TeamError("budget_exhausted", `team budget exhausted: ${reason}`)
   }
 
@@ -1469,38 +1676,254 @@ export class HarmesRuntime {
     }
   }
 
+  // ------------------------------------------------------------------ notices, coalescing, wakeups (v0.4)
+
+  private pendingKey(teamID: string, memberID: string): string {
+    return `${teamID}:${memberID}`
+  }
+
+  /** Delivers one notice batch (single notice or coalesced batch) to one member. */
+  private async deliverNoticeBatch(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    member: TeamMember,
+    items: Array<{ text: string; taskID?: string; dedupeKey?: string }>,
+    reason: string,
+  ): Promise<void> {
+    if (items.length === 0) return
+    const key = this.pendingKey(state.id, member.id)
+    const now = this.host.now()
+    const taskIDs = [...new Set(items.map((item) => item.taskID).filter((value): value is string => typeof value === "string"))]
+    const singleTask = items.length === 1 ? items[0].taskID : taskIDs.length === 1 ? taskIDs[0] : undefined
+    const text = items.length === 1 ? items[0].text : items.map((item) => item.text).join("\n\n")
+    try {
+      await this.host.deliver({
+        sessionID: member.sessionID,
+        text,
+        description: `Harmes team ${state.id}: notice`,
+        metadata: {
+          harmes: {
+            teamID: state.id,
+            kind: "notice",
+            ...(singleTask ? { taskID: singleTask } : {}),
+            ...(items.length > 1 ? { count: items.length, taskIDs } : {}),
+          },
+        },
+        delivery: "queue",
+        // A busy member is already executing: queue without interrupting its current turn.
+        ...(member.status === "working" ? { resume: false } : {}),
+      })
+      const times = (this.noticeTimes.get(key) ?? []).filter((at) => now - at < 60_000)
+      times.push(now)
+      this.noticeTimes.set(key, times)
+      if (items.length > 1) {
+        ev("notice.coalesced", {
+          memberID: member.id,
+          data: { count: items.length, taskIDs, reason, texts: items.map((item) => item.text.slice(0, 120)) },
+        })
+      }
+    } catch (error) {
+      ev("notice.delivery_failed", { memberID: member.id, data: { error: String(error) } })
+    }
+  }
+
+  private scheduleNoticeFlush(
+    entry: { teamID: string; memberID: string; items: Array<{ text: string; taskID?: string; dedupeKey?: string }>; timer?: ReturnType<typeof setTimeout> },
+    now: number,
+    times: number[],
+  ): void {
+    const { noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute } = this.options
+    let delay = Math.max(0, noticeCoalesceMs)
+    const last = times.length > 0 ? times[times.length - 1] : undefined
+    if (noticeMinIntervalMs > 0 && last !== undefined) delay = Math.max(delay, noticeMinIntervalMs - (now - last))
+    if (maxNoticeDeliveriesPerMinute > 0 && times.length >= maxNoticeDeliveriesPerMinute) {
+      const oldest = times[times.length - maxNoticeDeliveriesPerMinute]
+      if (oldest !== undefined) delay = Math.max(delay, 60_000 - (now - oldest))
+    }
+    delay = Math.min(Math.max(0, delay), 60_000)
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined
+      void this.flushNotices(entry.teamID, entry.memberID).catch(() => undefined)
+    }, delay)
+    ;(entry.timer as unknown as { unref?: () => void }).unref?.()
+  }
+
+  /**
+   * Queues one notice for one member. Delivery is immediate when coalescing is off and no rate
+   * limit applies; otherwise notices are batched per member (identical text or the same dedupeKey
+   * replaces the pending item), delivered as one synthetic message, and throttled to at most one
+   * delivery per `noticeMinIntervalMs` / `maxNoticeDeliveriesPerMinute`.
+   */
+  private async noticeTo(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    member: TeamMember,
+    item: { text: string; taskID?: string; dedupeKey?: string },
+    options: { immediate?: boolean } = {},
+  ): Promise<void> {
+    if (member.status === "offline") return
+    const key = this.pendingKey(state.id, member.id)
+    const now = this.host.now()
+    const { noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute } = this.options
+    const times = (this.noticeTimes.get(key) ?? []).filter((at) => now - at < 60_000)
+    this.noticeTimes.set(key, times)
+    const last = times.length > 0 ? times[times.length - 1] : undefined
+    const existing = this.pendingNotices.get(key)
+    if (!options.immediate) {
+      const limitReason =
+        noticeMinIntervalMs > 0 && last !== undefined && now - last < noticeMinIntervalMs
+          ? "min_interval"
+          : maxNoticeDeliveriesPerMinute > 0 && times.length >= maxNoticeDeliveriesPerMinute
+            ? "max_per_minute"
+            : undefined
+      if (limitReason && !existing) {
+        ev("notice.rate_limited", {
+          memberID: member.id,
+          data: { reason: limitReason, pending: 1, minIntervalMs: noticeMinIntervalMs, maxPerMinute: maxNoticeDeliveriesPerMinute },
+        })
+      }
+      if (noticeCoalesceMs > 0 || limitReason !== undefined || existing) {
+        const entry = existing ?? { teamID: state.id, memberID: member.id, items: [] as Array<{ text: string; taskID?: string; dedupeKey?: string }> }
+        const sameKey = item.dedupeKey ? entry.items.findIndex((pending) => pending.dedupeKey === item.dedupeKey) : -1
+        if (sameKey >= 0) {
+          entry.items[sameKey] = item
+          ev("notice.deduplicated", { memberID: member.id, data: { dedupeKey: item.dedupeKey, reason: "replaced_pending" } })
+        } else if (entry.items.some((pending) => pending.text === item.text)) {
+          ev("notice.deduplicated", { memberID: member.id, data: { dedupeKey: item.dedupeKey ?? null, reason: "identical_text" } })
+        } else {
+          entry.items.push(item)
+        }
+        if (!existing) this.pendingNotices.set(key, entry)
+        this.scheduleNoticeFlush(entry, now, times)
+        return
+      }
+    }
+    await this.deliverNoticeBatch(state, ev, member, [item], options.immediate ? "immediate" : "direct")
+  }
+
+  /** Delivers every pending notice batch of this team inside the current transaction. */
+  private async flushPendingNoticesLocked(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    const prefix = `${state.id}:`
+    for (const [key, entry] of [...this.pendingNotices.entries()]) {
+      if (!key.startsWith(prefix)) continue
+      this.pendingNotices.delete(key)
+      if (entry.timer) clearTimeout(entry.timer)
+      const member = state.members.find((m) => m.id === entry.memberID)
+      if (!member || member.status === "offline") continue
+      await this.deliverNoticeBatch(state, ev, member, entry.items, "flush")
+    }
+  }
+
+  /**
+   * Flushes deferred notice batches (timer callback, or awaited by tests / shutdown).
+   * Runs in a normal team transaction so events and state stay consistent.
+   */
+  async flushNotices(teamID?: string, memberID?: string): Promise<void> {
+    const keys = [...this.pendingNotices.keys()].filter((key) => {
+      const entry = this.pendingNotices.get(key)!
+      if (teamID && entry.teamID !== teamID) return false
+      if (memberID && entry.memberID !== memberID) return false
+      return true
+    })
+    for (const key of keys) {
+      const entry = this.pendingNotices.get(key)
+      if (!entry) continue
+      this.pendingNotices.delete(key)
+      if (entry.timer) clearTimeout(entry.timer)
+      const state = await this.store.load(entry.teamID)
+      if (!state) continue
+      await this.tx(entry.teamID, async (current, ev) => {
+        const member = current.members.find((m) => m.id === entry.memberID)
+        if (!member || member.status === "offline") return
+        await this.deliverNoticeBatch(current, ev, member, entry.items, "timer")
+      })
+    }
+  }
+
+  /** Aborts pending timers and flushes nothing (used by dispose). */
+  dispose(): void {
+    for (const entry of this.pendingNotices.values()) {
+      if (entry.timer) clearTimeout(entry.timer)
+    }
+    this.pendingNotices.clear()
+  }
+
   private async notice(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     text: string,
-    options: { excludeMemberID?: string; taskID?: string } = {},
+    options: { excludeMemberID?: string; taskID?: string; dedupeKey?: string; immediate?: boolean } = {},
   ): Promise<void> {
     for (const member of state.members) {
       if (member.status === "offline") continue
       if (options.excludeMemberID && member.id === options.excludeMemberID) continue
-      try {
-        await this.host.deliver({
-          sessionID: member.sessionID,
+      await this.noticeTo(
+        state,
+        ev,
+        member,
+        {
           text,
-          description: `Harmes team ${state.id}: notice`,
-          metadata: {
-            harmes: {
-              teamID: state.id,
-              kind: "notice",
-              ...(options.taskID ? { taskID: options.taskID } : {}),
-            },
-          },
-          delivery: "queue",
-        })
-      } catch (error) {
-        ev("notice.delivery_failed", { memberID: member.id, data: { error: String(error) } })
-      }
+          ...(options.taskID ? { taskID: options.taskID } : {}),
+          ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+        },
+        { immediate: options.immediate },
+      )
     }
+  }
+
+  /** Claimable open tasks and unread messages waiting for a member (idle wakeup input). */
+  private idleWork(state: TeamState, memberID: string): { openTasks: string[]; unread: string[] } {
+    const openTasks = state.tasks
+      .filter((task) => {
+        if (task.status !== "open" || task.owner) return false
+        return task.deps.every((dep) => {
+          const d = state.tasks.find((t) => t.id === dep)
+          return !!d && (d.status === "done" || d.status === "verified")
+        })
+      })
+      .map((task) => task.id)
+    const unread = this.unreadFor(state, memberID).map((message) => message.id)
+    return { openTasks, unread }
+  }
+
+  /**
+   * Event-driven wakeup: when a member finishes an execution and goes idle, send one coalesced
+   * wake notice if claimable tasks or unread messages are waiting and this exact pending set has
+   * not already woken the member (the signature guard prevents wake loops on unchanged work).
+   */
+  private async maybeWakeIdle(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    memberID: string,
+  ): Promise<void> {
+    const member = this.member(state, memberID)
+    if (member.status === "offline" || member.status === "working") return
+    const { openTasks, unread } = this.idleWork(state, memberID)
+    if (openTasks.length === 0 && unread.length === 0) return
+    const signature = `open:${openTasks.join(",")}|unread:${unread.join(",")}`
+    if (member.lastIdleWake?.signature === signature) return
+    member.lastIdleWake = { at: this.host.now(), signature }
+    const parts: string[] = []
+    if (openTasks.length > 0) parts.push(`open tasks ready to claim: ${openTasks.join(", ")}`)
+    if (unread.length > 0) parts.push(`${unread.length} unread messages (${unread.join(", ")})`)
+    const text =
+      `[Harmes · team ${state.id} · idle wake]\n` +
+      `You are idle and there is work waiting: ${parts.join("; ")}.\n` +
+      `Call team_observe, then claim a task or act on the messages.`
+    ev("member.idle_wake", { memberID, data: { openTasks, unread, signature } })
+    await this.noticeTo(state, ev, member, { text, dedupeKey: `idle-wake:${signature}` })
   }
 
   async cancel(teamID: string, reason?: string, actor?: string): Promise<TeamState> {
     return this.tx(teamID, async (state, ev) => {
-      if (state.status === "cancelled") return state
+      if (state.status === "cancelled") {
+        await this.deliverResult(state, ev)
+        return state
+      }
       if (state.status === "completed") {
         throw new TeamError("team_completed", "team already completed; nothing to cancel")
       }
@@ -1509,6 +1932,8 @@ export class HarmesRuntime {
       state.reward = 0
       ev("team.cancelled", { data: { reason: state.reason, actor: actor ?? "user" } })
       await this.interruptAll(state, ev, "cancelled")
+      this.clearAllLocks(state, ev, "cancelled")
+      await this.deliverResult(state, ev)
       return state
     })
   }
@@ -1591,8 +2016,457 @@ export class HarmesRuntime {
           `Objective: ${state.goal.objective}\n` +
           `Acceptance: ${state.goal.acceptance.map((item, i) => `${i + 1}. ${item}`).join(" ")}\n` +
           `Re-read the shared state with team_observe and adjust your plan if it is now stale.`,
+        { dedupeKey: `goal:${state.goal.version}` },
       )
       return state
     })
+  }
+
+  // ------------------------------------------------------------------ cooperative file locks (v0.4)
+
+  private normalizeLockPath(raw: string): { path: string; key: string } {
+    let path = raw.trim().replace(/\\/g, "/")
+    while (path.startsWith("./")) path = path.slice(2)
+    path = path.replace(/\/{2,}/g, "/").replace(/\/+$/, "")
+    if (path.length === 0) throw new TeamError("invalid_path", "file path must not be empty")
+    return { path, key: path.toLowerCase() }
+  }
+
+  async lockFile(
+    teamID: string,
+    memberID: string,
+    input: { path: string; task?: string; note?: string },
+  ): Promise<{ state: TeamState; lock: FileLock; created: boolean }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireRunning(state)
+      this.requireActiveMember(state, memberID)
+      const { path, key } = this.normalizeLockPath(input.path)
+      if (input.task) this.task(state, input.task)
+      const locks = state.fileLocks ?? (state.fileLocks = [])
+      const existing = locks.find((lock) => lock.key === key)
+      if (existing) {
+        if (existing.owner !== memberID) {
+          const owner = this.member(state, existing.owner)
+          throw new TeamError(
+            "file_locked",
+            `file ${path} is locked by ${owner.name} (${owner.id})${existing.taskID ? ` for task ${existing.taskID}` : ""}; coordinate with the owner or wait for its release`,
+          )
+        }
+        if (input.task) existing.taskID = input.task
+        if (input.note !== undefined) existing.note = input.note
+        return { state, lock: existing, created: false }
+      }
+      const lock: FileLock = {
+        path,
+        key,
+        owner: memberID,
+        ...(input.task ? { taskID: input.task } : {}),
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        acquiredAt: this.host.now(),
+      }
+      locks.push(lock)
+      ev("file.locked", { memberID, ...(lock.taskID ? { taskID: lock.taskID } : {}), data: { path: lock.path, key: lock.key, note: lock.note ?? "" } })
+      return { state, lock, created: true }
+    })
+  }
+
+  async unlockFile(
+    teamID: string,
+    memberID: string,
+    input: { path?: string } = {},
+  ): Promise<{ state: TeamState; paths: string[] }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireRunning(state)
+      this.requireActiveMember(state, memberID)
+      const locks = state.fileLocks ?? []
+      if (input.path !== undefined) {
+        const { path, key } = this.normalizeLockPath(input.path)
+        const lock = locks.find((entry) => entry.key === key)
+        if (!lock) throw new TeamError("file_not_locked", `file ${path} is not locked`)
+        if (lock.owner !== memberID) {
+          throw new TeamError("not_lock_owner", `file ${path} is locked by ${lock.owner}, not by you`)
+        }
+        state.fileLocks = locks.filter((entry) => entry !== lock)
+        ev("file.unlocked", { memberID, ...(lock.taskID ? { taskID: lock.taskID } : {}), data: { path: lock.path, reason: "unlocked" } })
+        return { state, paths: [lock.path] }
+      }
+      const mine = locks.filter((entry) => entry.owner === memberID)
+      if (mine.length === 0) return { state, paths: [] }
+      state.fileLocks = locks.filter((entry) => entry.owner !== memberID)
+      for (const lock of mine) {
+        ev("file.unlocked", { memberID, ...(lock.taskID ? { taskID: lock.taskID } : {}), data: { path: lock.path, reason: "unlocked_all" } })
+      }
+      return { state, paths: mine.map((lock) => lock.path) }
+    })
+  }
+
+  private releaseTaskLocks(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    memberID: string,
+    taskID: string,
+    reason: string,
+  ): void {
+    const locks = state.fileLocks ?? []
+    const released = locks.filter((lock) => lock.owner === memberID && lock.taskID === taskID)
+    if (released.length === 0) return
+    state.fileLocks = locks.filter((lock) => !(lock.owner === memberID && lock.taskID === taskID))
+    for (const lock of released) {
+      ev("file.unlocked", { memberID, taskID, data: { path: lock.path, reason } })
+    }
+  }
+
+  private transferTaskLocks(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    fromID: string,
+    toID: string,
+    taskID: string,
+  ): void {
+    const locks = state.fileLocks ?? []
+    for (const lock of locks) {
+      if (lock.owner !== fromID || lock.taskID !== taskID) continue
+      lock.owner = toID
+      ev("file.lock_transferred", { memberID: toID, taskID, data: { path: lock.path, from: fromID, to: toID } })
+    }
+  }
+
+  private releaseMemberLocks(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    memberID: string,
+    reason: string,
+  ): void {
+    const locks = state.fileLocks ?? []
+    const released = locks.filter((lock) => lock.owner === memberID)
+    if (released.length === 0) return
+    state.fileLocks = locks.filter((lock) => lock.owner !== memberID)
+    for (const lock of released) {
+      ev("file.unlocked", { memberID, ...(lock.taskID ? { taskID: lock.taskID } : {}), data: { path: lock.path, reason } })
+    }
+  }
+
+  private clearAllLocks(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    reason: string,
+  ): void {
+    const locks = state.fileLocks ?? []
+    if (locks.length === 0) return
+    state.fileLocks = []
+    ev("file.locks_cleared", { data: { reason, paths: locks.map((lock) => lock.path) } })
+  }
+
+  // ------------------------------------------------------------------ manager tools (v0.4)
+
+  private requireManager(state: TeamState, sessionID: string): TeamManager {
+    if (!state.manager || state.manager.sessionID !== sessionID) {
+      throw new TeamError(
+        "not_team_manager",
+        `session ${sessionID} is not the manager of team ${state.id}; only the session that called team_create can manage it`,
+      )
+    }
+    return state.manager
+  }
+
+  private managerInfo(manager: TeamManager): ManagerStatusView["manager"] {
+    return {
+      sessionID: manager.sessionID,
+      ...(manager.agent !== undefined ? { agent: manager.agent } : {}),
+      ...(manager.model !== undefined ? { model: manager.model } : {}),
+      createdAt: manager.createdAt,
+      ...(manager.resultDeliveredAt !== undefined ? { resultDeliveredAt: manager.resultDeliveredAt } : {}),
+      ...(manager.resultDeliveryError !== undefined ? { resultDeliveryError: manager.resultDeliveryError } : {}),
+    }
+  }
+
+  /**
+   * Creates a team on behalf of an ordinary session (`team_create` tool). Enforces the
+   * anti-recursion and budget-limit rules: a session that is a member of any team cannot create
+   * one, a manager can hold at most `maxActiveTeams` running/paused teams, and budgets are capped.
+   */
+  async createManagedTeam(
+    managerSessionID: string,
+    input: ManagedCreateInput,
+    limits: ManagedLimits = {},
+  ): Promise<TeamState> {
+    const objective = input.objective.trim()
+    if (objective.length === 0) throw new TeamError("invalid_goal", "goal objective must not be empty")
+    if (input.acceptance.length === 0) throw new TeamError("invalid_goal", "at least one acceptance criterion is required")
+    const memberCount = input.members ?? limits.defaultMembers ?? 3
+    const maxMembers = limits.maxMembers ?? 8
+    if (!Number.isInteger(memberCount) || memberCount < 1 || memberCount > maxMembers) {
+      throw new TeamError("invalid_members", `members must be an integer between 1 and ${maxMembers}`)
+    }
+    if (input.memberNames && input.memberNames.length !== memberCount) {
+      throw new TeamError("invalid_members", `memberNames must list exactly ${memberCount} names`)
+    }
+    const tokenBudget = input.tokenBudget ?? limits.defaultTokenBudget ?? 200_000
+    const maxTokenBudget = limits.maxTokenBudget ?? 1_000_000
+    if (!Number.isFinite(tokenBudget) || tokenBudget < 1) throw new TeamError("invalid_budget", "tokenBudget must be >= 1")
+    if (tokenBudget > maxTokenBudget) {
+      throw new TeamError("budget_limit", `tokenBudget ${tokenBudget} exceeds the configured per-team limit of ${maxTokenBudget}`)
+    }
+    const maxMessages = input.maxMessages ?? limits.defaultMaxMessages ?? 200
+    const maxMaxMessages = limits.maxMaxMessages ?? 1000
+    if (!Number.isInteger(maxMessages) || maxMessages < 1) {
+      throw new TeamError("invalid_budget", "maxMessages must be a positive integer")
+    }
+    if (maxMessages > maxMaxMessages) {
+      throw new TeamError("budget_limit", `maxMessages ${maxMessages} exceeds the configured per-team limit of ${maxMaxMessages}`)
+    }
+
+    return this.mutex.run(`manager:${managerSessionID}`, async () => {
+      const teams = await this.store.list()
+      if (teams.some((state) => state.members.some((member) => member.sessionID === managerSessionID))) {
+        throw new TeamError(
+          "member_cannot_create_team",
+          `session ${managerSessionID} is a member of a Harmes team; team members cannot create nested teams`,
+        )
+      }
+      const maxActiveTeams = limits.maxActiveTeams ?? 1
+      const active = teams.filter(
+        (state) => state.manager?.sessionID === managerSessionID && (state.status === "running" || state.status === "paused"),
+      )
+      if (active.length >= maxActiveTeams) {
+        throw new TeamError(
+          "team_limit",
+          `session ${managerSessionID} already manages ${active.length} active team(s) (${active
+            .map((state) => state.id)
+            .join(", ")}); finish, cancel or reuse it before creating another (limit ${maxActiveTeams})`,
+        )
+      }
+      if (!this.host.spawnMember) {
+        throw new TeamError("internal", "host does not support spawning member sessions")
+      }
+      const info = this.host.sessionInfo ? await this.host.sessionInfo(managerSessionID).catch(() => undefined) : undefined
+      const agent = input.agent ?? info?.agent
+      const model = input.model !== undefined ? input.model : info?.model
+      const teamID = this.host.newID("team")
+      const members: CreateTeamInput["members"] = []
+      for (let index = 0; index < memberCount; index++) {
+        const memberID = String.fromCharCode(65 + index)
+        const name = input.memberNames?.[index] ?? `Agent ${memberID}`
+        const created = await this.host.spawnMember({
+          title: `Harmes ${teamID} · ${name}`,
+          metadata: { harmes: { teamID, memberID, name, kind: "member" } },
+          ...(agent ? { agent } : {}),
+          ...(model !== undefined ? { model } : {}),
+        })
+        members.push({ id: memberID, name, sessionID: created.id, role: "teammate" })
+      }
+      const state = await this.createTeam({
+        id: teamID,
+        goal: { objective, acceptance: [...input.acceptance], constraints: [...(input.constraints ?? [])] },
+        members,
+        tasks: input.tasks,
+        tokenBudget,
+        maxMessages,
+        manager: {
+          sessionID: managerSessionID,
+          ...(agent ? { agent } : {}),
+          ...(model !== undefined ? { model } : {}),
+          createdAt: this.host.now(),
+        },
+      })
+      await this.bootstrap(teamID)
+      return state
+    })
+  }
+
+  /** Team list scoped to the calling manager session (other teams are invisible). */
+  async listManaged(sessionID: string): Promise<
+    Array<{
+      teamID: string
+      objective: string
+      status: TeamState["status"]
+      reason?: string
+      reward?: number
+      members: number
+      tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+      budget: { tokenBudget: number; tokensObserved: number; messagesSpent: number; maxMessages: number }
+      resultDeliveredAt?: number
+      createdAt: number
+      updatedAt: number
+    }>
+  > {
+    const teams = (await this.store.list()).filter((state) => state.manager?.sessionID === sessionID)
+    teams.sort((a, b) => b.createdAt - a.createdAt)
+    return teams.map((state) => ({
+      teamID: state.id,
+      objective: state.goal.objective,
+      status: state.status,
+      ...(state.reason !== undefined ? { reason: state.reason } : {}),
+      ...(state.reward !== undefined ? { reward: state.reward } : {}),
+      members: state.members.length,
+      tasks: {
+        total: state.tasks.length,
+        open: state.tasks.filter((t) => t.status === "open").length,
+        claimed: state.tasks.filter((t) => t.status === "claimed").length,
+        done: state.tasks.filter((t) => t.status === "done").length,
+        verified: state.tasks.filter((t) => t.status === "verified").length,
+      },
+      budget: {
+        tokenBudget: state.budget.tokenBudget,
+        tokensObserved: state.budget.tokensObserved,
+        messagesSpent: state.budget.messagesSpent,
+        maxMessages: state.budget.maxMessages,
+      },
+      ...(state.manager?.resultDeliveredAt !== undefined ? { resultDeliveredAt: state.manager.resultDeliveredAt } : {}),
+      createdAt: state.createdAt,
+      updatedAt: state.updatedAt,
+    }))
+  }
+
+  /** Manager-oriented status view (same state as team_observe, plus manager/result metadata). */
+  async managerStatus(teamID: string, sessionID: string): Promise<ManagerStatusView> {
+    return this.tx(teamID, async (state, ev) => {
+      this.requireManager(state, sessionID)
+      if (!this.ledgerFrozen(state)) {
+        try {
+          await this.syncObservedUsage(state, ev, "observe")
+        } catch (error) {
+          if (!(error instanceof TeamError) || error.code !== "budget_exhausted") throw error
+        }
+      }
+      const manager = state.manager!
+      const view = this.view(state)
+      return {
+        ...view,
+        manager: this.managerInfo(manager),
+        ...(manager.resultDeliveredAt !== undefined ? { resultDeliveredAt: manager.resultDeliveredAt } : {}),
+        createdAt: state.createdAt,
+        updatedAt: state.updatedAt,
+      }
+    })
+  }
+
+  async managerPause(teamID: string, sessionID: string, reason?: string): Promise<TeamState> {
+    const state = await this.get(teamID)
+    this.requireManager(state, sessionID)
+    return this.pause(teamID, { reason, actor: "manager" })
+  }
+
+  async managerResume(teamID: string, sessionID: string): Promise<TeamState> {
+    const state = await this.get(teamID)
+    this.requireManager(state, sessionID)
+    return this.resume(teamID, "manager")
+  }
+
+  async managerCancel(teamID: string, sessionID: string, reason?: string): Promise<TeamState> {
+    const state = await this.get(teamID)
+    this.requireManager(state, sessionID)
+    return this.cancel(teamID, reason, "manager")
+  }
+
+  /** Full final/current result for the manager: tasks, evidence, cost and collaboration facts. */
+  async managerResult(teamID: string, sessionID: string): Promise<TeamResultView> {
+    return this.tx(teamID, async (state, ev) => {
+      this.requireManager(state, sessionID)
+      if (!this.ledgerFrozen(state)) {
+        try {
+          await this.syncObservedUsage(state, ev, "observe")
+        } catch (error) {
+          if (!(error instanceof TeamError) || error.code !== "budget_exhausted") throw error
+        }
+      }
+      const byPerformative: Record<string, number> = {}
+      let readReceipts = 0
+      for (const message of state.messages) {
+        byPerformative[message.performative] = (byPerformative[message.performative] ?? 0) + 1
+        readReceipts += message.reads?.length ?? 0
+      }
+      const view = this.view(state)
+      const lastEvents = state.events.slice(-12).map((event) => ({
+        seq: event.seq,
+        at: event.at,
+        type: event.type,
+        ...(event.memberID !== undefined ? { memberID: event.memberID } : {}),
+        ...(event.taskID !== undefined ? { taskID: event.taskID } : {}),
+        ...(event.messageID !== undefined ? { messageID: event.messageID } : {}),
+      }))
+      return {
+        teamID: state.id,
+        status: state.status,
+        ...(state.reason !== undefined ? { reason: state.reason } : {}),
+        ...(state.reward !== undefined ? { reward: state.reward } : {}),
+        goal: state.goal,
+        ...(state.manager ? { manager: this.managerInfo(state.manager) } : {}),
+        members: state.members.map((member) => ({
+          id: member.id,
+          name: member.name,
+          role: member.role,
+          status: member.status,
+          tokensObserved: member.usage?.tokensObserved ?? 0,
+        })),
+        tasks: state.tasks.map((task) => ({
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          ...(task.owner !== undefined ? { owner: task.owner } : {}),
+          createdBy: task.createdBy,
+          deps: task.deps,
+          ...(task.summary !== undefined ? { summary: task.summary } : {}),
+          ...(task.evidence !== undefined ? { evidence: task.evidence } : {}),
+          ...(task.verifiedBy !== undefined ? { verifiedBy: task.verifiedBy } : {}),
+          ...(task.verifyEvidence !== undefined ? { verifyEvidence: task.verifyEvidence } : {}),
+        })),
+        budget: {
+          tokenBudget: state.budget.tokenBudget,
+          tokensObserved: state.budget.tokensObserved,
+          messagesSpent: state.budget.messagesSpent,
+          maxMessages: state.budget.maxMessages,
+          messageUnits: state.budget.messageUnits ?? 0,
+        },
+        collaboration: {
+          messages: state.messages.length,
+          byPerformative,
+          handoffs: byPerformative.handoff ?? 0,
+          readReceipts,
+          fileLocks: (state.fileLocks ?? []).length,
+        },
+        recentMessages: view.recentMessages.slice(-20),
+        events: { total: state.events.length, last: lastEvents },
+        createdAt: state.createdAt,
+        updatedAt: state.updatedAt,
+      }
+    })
+  }
+
+  /** Delivers the final result to the manager session once per team (best effort, recorded). */
+  private async deliverResult(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    const manager = state.manager
+    if (!manager || manager.resultDeliveredAt !== undefined) return
+    try {
+      await this.host.deliver({
+        sessionID: manager.sessionID,
+        text: formatTeamResult(state),
+        description: `Harmes team ${state.id}: final result`,
+        metadata: {
+          harmes: {
+            teamID: state.id,
+            kind: "result",
+            status: state.status,
+            ...(state.reward !== undefined ? { reward: state.reward } : {}),
+          },
+        },
+        delivery: "steer",
+      })
+      manager.resultDeliveredAt = this.host.now()
+      delete manager.resultDeliveryError
+      ev("team.result_delivered", {
+        data: { sessionID: manager.sessionID, status: state.status, reward: state.reward ?? null },
+      })
+    } catch (error) {
+      manager.resultDeliveryError = String(error)
+      ev("team.result_delivery_failed", {
+        data: { sessionID: manager.sessionID, status: state.status, error: manager.resultDeliveryError },
+      })
+    }
   }
 }

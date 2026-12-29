@@ -1,0 +1,95 @@
+{
+  "teamID": "team_wj4rr33b",
+  "managerSessionID": "ses_d3d8eee96ffecx0QzMGIg3KuSl",
+  "members": [
+    {
+      "id": "A",
+      "sessionID": "ses_d3d8eee51ffea5aVi7oPIklr8m"
+    },
+    {
+      "id": "B",
+      "sessionID": "ses_d3d8eee48ffem7FVpwYuv7kUTc"
+    },
+    {
+      "id": "C",
+      "sessionID": "ses_d3d8eee40ffe7jqyUoBqfsFxM1"
+    }
+  ],
+  "checks": [
+    {
+      "name": "team_list shows the manager's team",
+      "ok": true,
+      "detail": "- team_wj4rr33b [running] tasks 0/0 verified · tokens 390/50000 · messages 0/30 · real-host managed team check: create a team from an ordinary session"
+    },
+    {
+      "name": "team_status returns the manager view with manager metadata",
+      "ok": true,
+      "detail": "Team team_wj4rr33b [running]\nGoal v1: real-host managed team check: create a team from an ordinary session\nAcceptance: 1) team created with 3 members, managed f"
+    },
+    {
+      "name": "a manager cannot run a second active team at the same time (team_limit)",
+      "ok": true,
+      "detail": "ERROR [team_limit]: session ses_d3d8eee96ffecx0QzMGIg3KuSl already manages 1 active team(s) (team_wj4rr33b); finish, cancel or reuse it before creating another "
+    },
+    {
+      "name": "team_create rejects budgets above the configured cap (budget_limit)",
+      "ok": true,
+      "detail": "ERROR [budget_limit]: tokenBudget 5000000 exceeds the configured per-team limit of 1000000"
+    },
+    {
+      "name": "a team member cannot create a nested team (member_cannot_create_team)",
+      "ok": true,
+      "detail": "ERROR [member_cannot_create_team]: session ses_d3d8eee51ffea5aVi7oPIklr8m is a member of a Harmes team; team members cannot create nested teams"
+    },
+    {
+      "name": "a team member cannot manage the team (not_team_manager)",
+      "ok": true,
+      "detail": "ERROR [not_team_manager]: session ses_d3d8eee51ffea5aVi7oPIklr8m is not the manager of team team_wj4rr33b; only the session that called team_create can manage i"
+    },
+    {
+      "name": "team_pause pauses the managed team",
+      "ok": true,
+      "detail": "status=paused"
+    },
+    {
+      "name": "team_resume resumes the managed team",
+      "ok": true,
+      "detail": "status=running"
+    },
+    {
+      "name": "team_lock_file grants A the lock and rejects B's conflicting lock on a normalized path",
+      "ok": true,
+      "detail": "A=Locked src/app.ts. Release it with team_unlock_file when you are done editing. | B=ERROR [file_locked]: file SRC/app.ts is locked by Agent A (A); coordinate with the owner or wait for"
+    },
+    {
+      "name": "team_unlock_file releases the owner's lock",
+      "ok": true,
+      "detail": "Released: src/app.ts."
+    },
+    {
+      "name": "managed team members create, claim, complete and cross-verify a task",
+      "ok": true,
+      "detail": "t1 marked done and waiting for another member to verify it.  | t1 verified."
+    },
+    {
+      "name": "managed team reaches completed with reward=1 and records the manager",
+      "ok": true,
+      "detail": "status=completed reward=1"
+    },
+    {
+      "name": "final result notice is delivered to the manager session (kind=result, status=completed, reward=1)",
+      "ok": true,
+      "detail": "status=completed reward=1"
+    },
+    {
+      "name": "team_result returns the full structured record and marks the result delivered once",
+      "ok": true,
+      "detail": "Team team_wj4rr33b final result: completed (all tasks verified) · reward 1\nObjective: real-host managed team check: create a team from an ordinary session\nAccep"
+    },
+    {
+      "name": "a terminal team frees the manager to create another; team_cancel ends it and delivers a cancelled result",
+      "ok": true,
+      "detail": "team2=team_ri7dmbbt status=cancelled result=cancelled"
+    }
+  ]
+}

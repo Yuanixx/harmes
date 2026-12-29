@@ -1,6 +1,6 @@
-# Harmes 首任务证据 · dryrun · dryrun-team_n12r8zt2
+# Harmes 首任务证据 · dryrun · dryrun-team_8u1n5h7j
 
-- 生成时间：2026-12-29T14:48:25.532Z
+- 生成时间：2026-12-29T15:36:29.338Z
 - 驱动方式：FakeOpenCode + scripted member actions (no LLM called; deliverable is a copy of fixture/)
 - 模型：（未记录 / dry-run 未调用模型）
 - 团队状态：**completed** · reward=1 · all tasks verified
@@ -72,7 +72,7 @@
 | chinese_search 中文全文搜索 | PASS | 「反向传播」只命中 A=true；「黄油」只命中 B=true；「量子纠缠」只命中 C=true；无命中为空且退出码 0=true |
 | cli_roundtrip CLI 往返 add/list/search/delete | PASS | delete B 后 list 无 B=true，search 不再命中 B=true，delete C 后 list 仅剩 A=true |
 | automated_tests 自带自动化测试 | PASS | node --test (1 files) → exit 0 |
-| no_hardcoded_data 无硬编码假数据 | PASS | 随机 nonce=e5262928b28a 仅写入三篇文档正文（文件名用独立随机标签 120389fed5b3，不含 nonce）；search(nonce) 命中全部 3 篇（仅按文件名匹配或写死数据的实现无法通过） |
+| no_hardcoded_data 无硬编码假数据 | PASS | 随机 nonce=c7de5208c33a 仅写入三篇文档正文（文件名用独立随机标签 e990f9a2f128，不含 nonce）；search(nonce) 命中全部 3 篇（仅按文件名匹配或写死数据的实现无法通过） |
 | readme README 用法说明 | PASS | README.md，430 字符，含 add/list/search/delete |
 
 ## 备注

@@ -1,2 +1,2 @@
-{"id":"m1","seq":1,"at":1798555706473,"from":"A","to":["B"],"performative":"message","text":"我的私有线索：number=154 word=w293bac","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}],"reads":[{"memberID":"B","at":1798555706475}]}
-{"id":"m2","seq":2,"at":1798555706474,"from":"C","to":["B"],"performative":"message","text":"我的私有线索：number=943 word=w941f18","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}],"reads":[{"memberID":"B","at":1798555706475}]}
+{"id":"m1","seq":1,"at":1798558590766,"from":"A","to":["B"],"performative":"message","text":"我的私有线索：number=926 word=w2de2f6","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}],"reads":[{"memberID":"B","at":1798558590767}]}
+{"id":"m2","seq":2,"at":1798558590766,"from":"C","to":["B"],"performative":"message","text":"我的私有线索：number=912 word=wce7914","refs":[],"cost":8,"deliveries":[{"memberID":"B","ok":true}],"reads":[{"memberID":"B","at":1798558590767}]}

@@ -77,6 +77,30 @@ check(
   `status=${afterLifecycle.status} reward=${afterLifecycle.reward}`,
 )
 
+let afterManaged = null
+if (pre.managed) {
+  afterManaged = await rpc("get", { teamID: pre.managed.id })
+  check(
+    "managed team state survived host restart unchanged (manager and result delivery recorded)",
+    JSON.stringify(afterManaged) === JSON.stringify(pre.managed) &&
+      afterManaged.manager?.resultDeliveredAt > 0 &&
+      afterManaged.status === "completed",
+    `team=${afterManaged.id} status=${afterManaged.status} manager=${afterManaged.manager?.sessionID ?? "none"}`,
+  )
+}
+let managedResultPersisted = null
+if (pre.managed?.manager?.sessionID) {
+  const raw = await call("GET", `/api/session/${pre.managed.manager.sessionID}/message`)
+  const list = Array.isArray(raw) ? raw : (raw.data ?? raw.messages ?? [])
+  const results = list.filter((message) => message.type === "synthetic" && message.metadata?.harmes?.kind === "result" && message.metadata?.harmes?.teamID === pre.managed.id)
+  managedResultPersisted = results.length
+  check(
+    "final result delivery persisted in the manager session after restart",
+    results.length === 1,
+    `result notices=${results.length}`,
+  )
+}
+
 const syntheticCounts = {}
 for (const member of closureSummary.sessions) {
   const raw = await call("GET", `/api/session/${member.sessionID}/message`)

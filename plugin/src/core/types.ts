@@ -68,6 +68,8 @@ export interface TeamMember {
   joinedAt: number
   /** Present when the host reports session usage (OpenCode does). Absent in legacy states. */
   usage?: MemberUsage
+  /** Present after the first event-driven idle wakeup (v0.4). */
+  lastIdleWake?: IdleWakeState
 }
 
 export interface TeamTask {
@@ -150,6 +152,41 @@ export interface TeamBudget {
   usage?: TeamUsageLedger
 }
 
+/**
+ * The session that created a team through `team_create` (v0.4).
+ * Management tools (`team_status`, `team_pause`, `team_resume`, `team_cancel`, `team_result`,
+ * `team_list`) only work for this session, and terminal teams deliver their final result to it.
+ * Absent on legacy states and on teams created through the admin RPC.
+ */
+export interface TeamManager {
+  sessionID: string
+  /** Agent/model inherited by the member sessions at creation time (best effort). */
+  agent?: string
+  model?: unknown
+  createdAt: number
+  /** Set once the terminal result notice has been delivered to the manager session. */
+  resultDeliveredAt?: number
+  resultDeliveryError?: string
+}
+
+/** A cooperative file lock: protects a path from concurrent edits by two members. */
+export interface FileLock {
+  /** Normalized path as the member wrote it (separators normalized). */
+  path: string
+  /** Comparison key (case-insensitive on purpose: Windows/macOS workspaces are). */
+  key: string
+  owner: string
+  taskID?: string
+  note?: string
+  acquiredAt: number
+}
+
+/** Last idle wakeup sent to a member, so the same pending work never wakes it twice. */
+export interface IdleWakeState {
+  at: number
+  signature: string
+}
+
 export interface TeamEvent {
   teamID?: string
   seq: number
@@ -169,7 +206,11 @@ export interface TeamState {
   reason?: string
   /** Single team reward. There is deliberately no per-member reward field. */
   reward?: number
+  /** Session that created the team via the `team_create` tool (v0.4). Absent on legacy/RPC teams. */
+  manager?: TeamManager
   members: TeamMember[]
+  /** Cooperative file locks held by members (v0.4). */
+  fileLocks?: FileLock[]
   tasks: TeamTask[]
   messages: TeamMessage[]
   events: TeamEvent[]

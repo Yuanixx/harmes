@@ -158,6 +158,25 @@ check(
   JSON.stringify(harmesPlugin ?? null),
 )
 
+// Skills: real host discovers <configDir>/skills/<name>/SKILL.md (global) and
+// <workdir>/.opencode/skills/<name>/SKILL.md (project) via GET /api/skill.
+const skillsResponse = await call("GET", "/api/skill")
+const skills = (skillsResponse.data ?? []).map((skill) => ({ id: skill.id, name: skill.name, path: skill.path }))
+const harmesSkill = skills.find((skill) => skill.id === "harmes")
+const collabSkill = skills.find((skill) => skill.id === "team-collaboration")
+check(
+  "Harmes and team-collaboration skills are discovered as available skills",
+  !!harmesSkill && !!collabSkill,
+  JSON.stringify(skills.map((skill) => skill.id)),
+)
+check(
+  "global (config skills/) and project (.opencode/skills/) discovery paths both work",
+  !!harmesSkill && /config[\\/]+skills[\\/]+harmes[\\/]+SKILL\.md$/i.test(harmesSkill.path ?? "") &&
+    !!collabSkill && /\.opencode[\\/]+skills[\\/]+team-collaboration[\\/]+SKILL\.md$/i.test(collabSkill.path ?? ""),
+  `${harmesSkill?.path ?? "missing"} | ${collabSkill?.path ?? "missing"}`,
+)
+writeJson("skills-discovery.json", { skills, harmesSkill: harmesSkill ?? null, collabSkill: collabSkill ?? null })
+
 const closure = await rpc("create", {
   objective: "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
   acceptance: ["two tasks created, claimed, completed and cross-verified; team completed with reward 1"],
@@ -193,8 +212,6 @@ const s1 = await rpc("get", { teamID: closureID })
 check("tasks t1 and t2 exist, created by A", s1.tasks.length === 2 && s1.tasks[0].id === "t1" && s1.tasks[1].id === "t2" && s1.tasks.every((task) => task.createdBy === "A"), JSON.stringify(s1.tasks.map((task) => [task.id, task.status, task.deps])))
 check("task-created notices are not charged to the message budget", s1.budget.messagesSpent === 0 && s1.messages.length === 0, `messagesSpent=${s1.budget.messagesSpent} messages=${s1.messages.length}`)
 
-const syntheticB1 = await syntheticMessages(cSession("B"))
-const syntheticC1 = await syntheticMessages(cSession("C"))
 const syntheticA1 = await syntheticMessages(cSession("A"))
 const notice = (items, taskID) =>
   items.find(
@@ -203,6 +220,15 @@ const notice = (items, taskID) =>
       item.metadata?.harmes?.taskID === taskID &&
       item.metadata?.harmes?.teamID === closureID,
   )
+// Notices are coalesced and rate limited (30ms window / 500ms minimum interval by default), so a
+// second notice created shortly after the first may arrive slightly later as one synthetic item.
+await waitFor(async () => {
+  const b = await syntheticMessages(cSession("B"))
+  const c = await syntheticMessages(cSession("C"))
+  return notice(b, "t2") && notice(c, "t2") ? true : undefined
+}, "task-created notices for t2 after coalescing/rate limiting")
+const syntheticB1 = await syntheticMessages(cSession("B"))
+const syntheticC1 = await syntheticMessages(cSession("C"))
 const noticeText = (items, taskID) => (notice(items, taskID)?.text ?? "").slice(0, 80)
 check("B received task-created notices for t1 and t2", !!notice(syntheticB1, "t1") && !!notice(syntheticB1, "t2"), `${noticeText(syntheticB1, "t1")} | ${noticeText(syntheticB1, "t2")}`)
 check("C received task-created notices for t1 and t2", !!notice(syntheticC1, "t1") && !!notice(syntheticC1, "t2"), `${noticeText(syntheticC1, "t1")} | ${noticeText(syntheticC1, "t2")}`)
@@ -456,6 +482,189 @@ writeJson("lifecycle-summary.json", {
   checks: checks.slice(-10),
 })
 
+// ================================================================ managed team (v0.4: ordinary session -> team_create)
+const managerCreated = await call("POST", "/api/session", { title: "harmes manager session", agent: "build" })
+const managerID = managerCreated.data?.id ?? managerCreated.id
+const managerInfo = await call("GET", `/api/session/${managerID}`)
+check(
+  "an ordinary session is created as the team manager (agent build, model stub/stub-model)",
+  !!managerID && (managerInfo.data?.agent ?? managerInfo.agent) === "build",
+  `manager=${managerID} agent=${managerInfo.data?.agent ?? managerInfo.agent}`,
+)
+
+const managedCreate = await promptTool(managerID, "team_create", {
+  objective: "real-host managed team check: create a team from an ordinary session",
+  acceptance: ["team created with 3 members, managed from the creating session, result delivered"],
+  constraints: ["no real model; scripted stub tool calls"],
+  tokenBudget: 50000,
+  maxMessages: 30,
+})
+const managedMatch = /Created Harmes team (team_[A-Za-z0-9]+)/.exec(managedCreate.text ?? "")
+const managedID = managedMatch?.[1]
+check(
+  "ordinary session calls team_create and gets a teamID with 3 members",
+  managedCreate.status === "completed" && !!managedID && managedCreate.text.includes("3 independent members"),
+  (managedCreate.text ?? "").slice(0, 160),
+)
+await waitFor(async () => {
+  if (!managedID) return undefined
+  const state = await rpc("get", { teamID: managedID })
+  return state.events.some((event) => event.type === "team.bootstrapped") ? state : undefined
+}, "managed team bootstrap")
+const managedState = await rpc("get", { teamID: managedID })
+const managedSession = (id) => managedState.members.find((member) => member.id === id).sessionID
+check(
+  "team records the creating session as manager and creates A/B/C members inheriting its agent",
+  managedState.manager?.sessionID === managerID &&
+    managedState.members.length === 3 &&
+    managedState.members.map((member) => member.id).join(",") === "A,B,C" &&
+    (await Promise.all(managedState.members.map(async (member) => {
+      const info = await call("GET", `/api/session/${member.sessionID}`)
+      return (info.data?.agent ?? info.agent) === "build"
+    }))).every(Boolean),
+  `manager=${managedState.manager?.sessionID} members=${managedState.members.map((m) => `${m.id}:${m.sessionID}`).join(",")}`,
+)
+const managedBriefs = await Promise.all(managedState.members.map(async (member) => (await syntheticMessages(member.sessionID)).some((item) => item.metadata?.harmes?.kind === "brief" && item.metadata?.harmes?.teamID === managedID)))
+check("all 3 managed-team members received the shared goal brief", managedBriefs.every(Boolean), JSON.stringify(managedBriefs))
+
+const managedList = await promptTool(managerID, "team_list", {})
+check(
+  "team_list shows the manager's team",
+  managedList.status === "completed" && managedList.text.includes(managedID),
+  (managedList.text ?? "").slice(0, 160),
+)
+const managedStatus = await promptTool(managerID, "team_status", { teamID: managedID })
+check(
+  "team_status returns the manager view with manager metadata",
+  managedStatus.status === "completed" && managedStatus.text.includes("Manager session:") && managedStatus.text.includes(managedID),
+  (managedStatus.text ?? "").slice(0, 160),
+)
+const managedLimit = await promptTool(managerID, "team_create", { objective: "second active team", acceptance: ["x"] })
+check(
+  "a manager cannot run a second active team at the same time (team_limit)",
+  managedLimit.status === "completed" && managedLimit.text.includes("team_limit"),
+  (managedLimit.text ?? "").slice(0, 160),
+)
+const managedBudgetLimit = await promptTool(managerID, "team_create", { objective: "huge budget", acceptance: ["x"], tokenBudget: 5000000 })
+check(
+  "team_create rejects budgets above the configured cap (budget_limit)",
+  managedBudgetLimit.status === "completed" && managedBudgetLimit.text.includes("budget_limit"),
+  (managedBudgetLimit.text ?? "").slice(0, 160),
+)
+const memberNested = await promptTool(managedSession("A"), "team_create", { objective: "nested team", acceptance: ["x"] })
+check(
+  "a team member cannot create a nested team (member_cannot_create_team)",
+  memberNested.status === "completed" && memberNested.text.includes("member_cannot_create_team"),
+  (memberNested.text ?? "").slice(0, 160),
+)
+const memberManage = await promptTool(managedSession("A"), "team_status", { teamID: managedID })
+check(
+  "a team member cannot manage the team (not_team_manager)",
+  memberManage.status === "completed" && memberManage.text.includes("not_team_manager"),
+  (memberManage.text ?? "").slice(0, 160),
+)
+
+// pause / resume through management tools
+const managedPause = await promptTool(managerID, "team_pause", { teamID: managedID, reason: "managed pause" })
+const pausedState = await rpc("get", { teamID: managedID })
+check(
+  "team_pause pauses the managed team",
+  managedPause.status === "completed" && pausedState.status === "paused" && pausedState.events.some((event) => event.type === "team.paused" && event.data?.actor === "manager"),
+  `status=${pausedState.status}`,
+)
+const managedResume = await promptTool(managerID, "team_resume", { teamID: managedID })
+const resumedState = await rpc("get", { teamID: managedID })
+check("team_resume resumes the managed team", managedResume.status === "completed" && resumedState.status === "running", `status=${resumedState.status}`)
+
+// cooperative file locks: conflict rejected, normalized path, released by owner
+const lockA = await promptTool(managedSession("A"), "team_lock_file", { path: "src/app.ts", note: "editing app" })
+const lockB = await promptTool(managedSession("B"), "team_lock_file", { path: "SRC//app.ts" })
+const lockedState = await rpc("get", { teamID: managedID })
+check(
+  "team_lock_file grants A the lock and rejects B's conflicting lock on a normalized path",
+  lockA.status === "completed" &&
+    lockB.status === "completed" &&
+    lockB.text.includes("file_locked") &&
+    lockedState.fileLocks?.length === 1 &&
+    lockedState.fileLocks[0].owner === "A" &&
+    lockedState.fileLocks[0].path === "src/app.ts",
+  `A=${(lockA.text ?? "").slice(0, 80)} | B=${(lockB.text ?? "").slice(0, 100)}`,
+)
+const unlockA = await promptTool(managedSession("A"), "team_unlock_file", { path: "src/app.ts" })
+check(
+  "team_unlock_file releases the owner's lock",
+  unlockA.status === "completed" && unlockA.text.includes("Released: src/app.ts") && ((await rpc("get", { teamID: managedID })).fileLocks ?? []).length === 0,
+  (unlockA.text ?? "").slice(0, 120),
+)
+
+// managed team closure: task flow completes the team and delivers the final result to the manager session
+const mTask = await promptTool(managedSession("A"), "team_create_task", { title: "managed t1: produce result" })
+const mClaim = await promptTool(managedSession("B"), "team_claim", { task: "t1" })
+const mComplete = await promptTool(managedSession("B"), "team_complete", { task: "t1", summary: "managed deliverable produced", evidence: "out/managed.txt" })
+const mVerify = await promptTool(managedSession("A"), "team_verify", { task: "t1", evidence: "A checked out/managed.txt" })
+check(
+  "managed team members create, claim, complete and cross-verify a task",
+  [mTask, mClaim, mComplete, mVerify].every((result) => result.status === "completed") && mVerify.text.includes("t1 verified"),
+  `${mComplete.text.slice(0, 60)} | ${mVerify.text.slice(0, 60)}`,
+)
+const managedFinal = await rpc("get", { teamID: managedID })
+check(
+  "managed team reaches completed with reward=1 and records the manager",
+  managedFinal.status === "completed" && managedFinal.reward === 1 && managedFinal.manager?.sessionID === managerID,
+  `status=${managedFinal.status} reward=${managedFinal.reward}`,
+)
+const resultNotice = await waitFor(async () => {
+  const items = await syntheticMessages(managerID)
+  return items.find((item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managedID)
+}, "final result delivered to manager session")
+check(
+  "final result notice is delivered to the manager session (kind=result, status=completed, reward=1)",
+  resultNotice.metadata?.harmes?.status === "completed" &&
+    resultNotice.metadata?.harmes?.reward === 1 &&
+    (resultNotice.text ?? "").includes("final result") &&
+    (resultNotice.text ?? "").includes("managed deliverable produced") &&
+    (resultNotice.text ?? "").includes("A checked out/managed.txt"),
+  `status=${resultNotice.metadata?.harmes?.status} reward=${resultNotice.metadata?.harmes?.reward}`,
+)
+const managedResult = await promptTool(managerID, "team_result", { teamID: managedID })
+const managedResultState = await rpc("get", { teamID: managedID })
+check(
+  "team_result returns the full structured record and marks the result delivered once",
+  managedResult.status === "completed" &&
+    managedResult.text.includes("final result: completed") &&
+    managedResult.text.includes("observed tokens") &&
+    managedResultState.manager?.resultDeliveredAt > 0 &&
+    (await syntheticMessages(managerID)).filter((item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managedID).length === 1,
+  (managedResult.text ?? "").slice(0, 160),
+)
+
+// a second managed team can be created once the first is terminal; cancelling it delivers its own result
+const managed2 = await promptTool(managerID, "team_create", { objective: "managed cancel check", acceptance: ["cancel delivers result"], members: 2 })
+const managed2ID = /Created Harmes team (team_[A-Za-z0-9]+)/.exec(managed2.text ?? "")?.[1]
+const managedCancel = managed2ID ? await promptTool(managerID, "team_cancel", { teamID: managed2ID, reason: "managed cancel" }) : { status: "missing", text: "" }
+const managed2State = managed2ID ? await rpc("get", { teamID: managed2ID }) : null
+const cancelResult = managed2ID
+  ? await waitFor(async () => (await syntheticMessages(managerID)).find((item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managed2ID), "cancel result delivery")
+  : null
+check(
+  "a terminal team frees the manager to create another; team_cancel ends it and delivers a cancelled result",
+  managed2.status === "completed" &&
+    !!managed2ID &&
+    managedCancel.status === "completed" &&
+    managed2State?.status === "cancelled" &&
+    managed2State?.reward === 0 &&
+    managed2State?.members.every((member) => member.status === "offline") &&
+    cancelResult?.metadata?.harmes?.status === "cancelled",
+  `team2=${managed2ID} status=${managed2State?.status} result=${cancelResult?.metadata?.harmes?.status}`,
+)
+writeJson("managed-state.json", { first: managedFinal, second: managed2State })
+writeJson("managed-summary.json", {
+  teamID: managedID,
+  managerSessionID: managerID,
+  members: managedFinal.members.map((member) => ({ id: member.id, sessionID: member.sessionID })),
+  checks: checks.slice(-15),
+})
+
 // ================================================================ tool registration surface
 const EXPECTED_TEAM_TOOLS = [
   "observe",
@@ -472,6 +681,15 @@ const EXPECTED_TEAM_TOOLS = [
   "challenge",
   "handoff",
   "goal",
+  "create",
+  "list",
+  "status",
+  "pause",
+  "resume",
+  "cancel",
+  "result",
+  "lock_file",
+  "unlock_file",
 ].map((name) => `team_${name}`)
 if (STUB_LOG) {
   const entries = stubEntries()
@@ -480,7 +698,7 @@ if (STUB_LOG) {
   const missing = EXPECTED_TEAM_TOOLS.filter((name) => !seen.has(name))
   const extra = [...seen].filter((name) => !EXPECTED_TEAM_TOOLS.includes(name))
   check(
-    "all 14 team_* tools were registered and exposed to the model",
+    `all ${EXPECTED_TEAM_TOOLS.length} team_* tools were registered and exposed to the model`,
     missing.length === 0 && extra.length === 0,
     `seen=${seen.size} missing=${missing.join(",") || "-"} extra=${extra.join(",") || "-"}`,
   )
@@ -492,9 +710,10 @@ if (STUB_LOG) {
 writeJson("pre-restart-state.json", {
   closure: await rpc("get", { teamID: closureID }),
   lifecycle: await rpc("get", { teamID: lifecycleID }),
+  ...(managedID ? { managed: await rpc("get", { teamID: managedID }) } : {}),
 })
 
 const failed = checks.filter((entry) => !entry.ok)
-writeJson("verify-summary.json", { base: BASE, at: new Date().toISOString(), ok: failed.length === 0, checks, closureTeamID: closureID, lifecycleTeamID: lifecycleID })
+writeJson("verify-summary.json", { base: BASE, at: new Date().toISOString(), ok: failed.length === 0, checks, closureTeamID: closureID, lifecycleTeamID: lifecycleID, managedTeamID: managedID ?? null })
 console.log(`\n${failed.length === 0 ? "REAL_HOST_CLOSURE_VERIFY_OK" : "REAL_HOST_CLOSURE_VERIFY_FAILED"} · ${checks.filter((c) => c.ok).length}/${checks.length} checks`)
 if (failed.length > 0) process.exit(1)

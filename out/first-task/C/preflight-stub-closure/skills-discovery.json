@@ -1,0 +1,39 @@
+{
+  "skills": [
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "path": "skill://opencode/SKILL.md"
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "path": "skill://report/SKILL.md"
+    },
+    {
+      "id": "harmes",
+      "name": "harmes",
+      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md"
+    },
+    {
+      "id": "team-collaboration",
+      "name": "team-collaboration",
+      "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+    },
+    {
+      "id": "browser",
+      "name": "Browser",
+      "path": "skill://browser/SKILL.md"
+    }
+  ],
+  "harmesSkill": {
+    "id": "harmes",
+    "name": "harmes",
+    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\config\\skills\\harmes\\SKILL.md"
+  },
+  "collabSkill": {
+    "id": "team-collaboration",
+    "name": "team-collaboration",
+    "path": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-preflight-T8d5c6\\work\\.opencode\\skills\\team-collaboration\\SKILL.md"
+  }
+}
