@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 晚（本轮：真实 Promise API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-29 晚（第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -13,7 +13,8 @@ v0.2 的 Python 模拟器（26 测试、2 场景 × 4 模式 benchmark）保持�
 Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 个 RPC 方法 + KV 持久化 + SSE 事件），
 并按 v2.7.0 源码再核实 Promise Plugin API、修正了 4 处会让真实宿主失效的入参与字段假设；
 **首任务工具链**（独立验收器 6 项 + 证据记录器 + 假宿主全链路演练 + RUNBOOK）已就绪。
-**尚未在真实 OpenCode 中编译/运行，尚未调用真实模型，尚未建库推送**（两项外部闸门未开）。
+**已在 GitHub Actions 中对 pinned v2.7.0 的真实 `@opencode/plugin` 类型通过 `tsc --noEmit`（含负向控制），
+插件单测/首任务单测/dryrun 也在 CI 跑绿；但尚未在真实 OpenCode 运行时加载执行，尚未调用真实模型，尚未 Fork 上游。**
 
 ## 二、基线、仓库与安全
 
@@ -22,10 +23,10 @@ Harmes 团队运行时**（TypeScript，零依赖，14 个 `team_*` 工具 + 9 �
 | 上游最新版本与 Commit 核对 | 已完成（本轮复核） | `v2.7.0`；`commits/v2.7.0` → `0bca64a…`（`docs/EVIDENCE.md` A1–A2、E1） |
 | 上游许可证 | 已完成 | MIT（`docs/M0-baseline.md`） |
 | Promise Plugin API 签名再核实 | 完成（只读源码） | `docs/M2-promise-api-verified.md`（P1–P16 + 4 处修正） |
-| GitHub Actions 审查 | Designed | 28 个 workflow 分类与禁用名单见 `docs/M2-repo-prep.md`、`EVIDENCE.md` D10（**未在 Fork 上执行**） |
-| 目标仓库 / Fork | **Blocked** | 需用户确认；`Yuanixx/harmes` 当前 404（未建库） |
-| 本地 OpenCode 副本 / 构建基线 | **Blocked** | 未授权克隆/建副本；本机无 Bun/tsc；原版 build/test/typecheck **未执行** |
-| 不把凭据写入仓库 | 保持 | 本轮只读 GitHub MCP 查询与本地文件写入；插件不读取任何环境变量/密钥；未创建 `.git` |
+| GitHub Actions 审查 | CI 已运行（自建） | 自建 `.github/workflows/ci.yml` 的 `repo` + `host-compile` 全绿（EVIDENCE H3–H5）；上游 28 个 workflow 的启用/禁用清单见 `docs/M2-repo-prep.md`，**未在 Fork 上执行** |
+| 目标仓库 / 默认分支 | 已建库 | `Yuanixx/harmes`（public，`main`），首提交 `ad0f43e`（EVIDENCE H1） |
+| 本地 OpenCode 副本 / 构建基线 | **部分（云端）** | 未建本地副本、未装 Bun；真实类型检查由 CI 的 `host-compile` 按 commit `0bca64a` 克隆上游完成；上游原版 build/test/typecheck 回归**未执行** |
+| 不把凭据写入仓库 | 保持 | 提交前凭据 Grep 扫描无命中；`.gitignore` 排除 `.env*`、`*.pem`、`*.key`、`credentials.json` 等；插件不读取任何环境变量/密钥（EVIDENCE H2） |
 
 ## 三、v0.3-dev 插件运行时（`plugin/`）
 

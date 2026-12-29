@@ -10,7 +10,10 @@
   在本地假宿主上 11 个端到端用例全绿；真实 API 入参形状已按源码再核对（`docs/M2-promise-api-verified.md`）。
 - **`tools/first-task/`（TypeScript，零依赖）**：首任务的独立验收器（6 项检查 + 随机 nonce）、证据记录器、
   假宿主全链路演练 `dryrun.ts`（产物在 `out/first-task/dryrun/`），以及开闸后真实首跑的 `RUNBOOK.md`。
-- 尚未 Fork / 修改 OpenCode 源码，未创建 Git 仓库或推送任何内容；**尚未在真实 OpenCode 内编译运行，全程未调用任何模型 API**。
+- 仓库：`Yuanixx/harmes`（public，`main`）；未 Fork / 未改上游源码。GitHub Actions `ci` 两个任务全绿：
+  `repo`（Python 26 + 插件 11 + 首任务 5 + dryrun）与 `host-compile`（按 commit `0bca64a` 克隆上游，
+  在真实 `@opencode/plugin` 类型下 `tsc --noEmit` 通过，带负向控制）。
+- **尚未在真实 OpenCode 运行时加载执行（无建队/RPC/KV/SSE 真实运行记录），未调用任何模型 API**。
 
 ## 快速开始（Windows / 任意有 Python 3.10+ 的环境，无三方依赖）
 

@@ -114,3 +114,15 @@
 | G9 | 首任务契约冻结为 ADR-0005：CLI 契约（kb.mjs/kb.py/kb.ts/kb.js/kb.cmd，add/list/search/delete）+ 6 项机器检查；`create-c.example.json` 通过 `createTeamSchema` 校验（6 验收、3 成员、200000、60） | `docs/decisions/ADR-0005-first-task-acceptance-contract.md`；`tools/first-task/contract.ts`；用例 `contract: the create payload...` |
 | G10 | RUNBOOK 已写：模式 C 全步骤（create/get/accept/record）、A/B 对照边界、已知未执行项；**未执行**任何真实 RPC/模型调用 | `tools/first-task/RUNBOOK.md`（每个未执行命令均标 `[未执行]`） |
 | G11 | 插件源码仍不读取任何环境变量/凭据；本轮无模型调用、无 Git 写操作 | `grep -rn "process.env\|Bun.env" plugin/src` → 无匹配；`git rev-parse` 仍非仓库 |
+
+## H. 建库与真实宿主类型检查（2026-12-29 晚，经用户选择：新建 `Yuanixx/harmes`、public、`main`、验证载体选 GitHub Actions）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| H1 | 仓库已创建：`Yuanixx/harmes`（public，默认分支 `main`），`E:/hermes` 初始化 git 并推送；提交 `ad0f43e`（导入）、`379d0f7`（CI）与后续 CI 负向控制提交 | `gh repo create Yuanixx/harmes --public --source=. --remote=origin --push`；`git log --oneline`；`git remote -v` |
+| H2 | 提交前凭据扫描：工作区与暂存文件无 GitHub token / OpenAI key / 私钥 / AWS key / Slack token / `api_key|secret|password` 命中；`.gitignore` 排除 `__pycache__/`、`node_modules/`、`.env*`、`*.pem`、`*.key`、`credentials.json`、`*.log` | Grep 扫描结果 `No matches found`；`.gitignore` 已提交 |
+| H3 | 自建 CI `ci.yml` 两个任务：`repo`（Python 26 单测 + 插件 11 假宿主用例 + 首任务 5 用例 + dryrun + 证据包 artifact）；`host-compile`（按 commit `0bca64a` 克隆上游 → bun 1.4.4 → `bun install` → 把 `plugin/` 作为上游 workspace 包 `packages/harmes-plugin` → `tsc --noEmit`） | `.github/workflows/ci.yml`；run `52513338493` 两个 job 均 `✓`（repo 19s / host-compile 37s） |
+| H4 | **本轮首次跨过「真实类型」门槛**：`tsc --noEmit` 在真实 `@opencode/plugin` 类型下通过（非假宿主类型）；类型检查范围可复核：`packages/harmes-plugin/src` 7 个文件 + 上游 `packages/plugin/src` 32 个文件，入口解析到 `packages/plugin/src/promise/index.ts` | run `52513607446` 日志：`tsc input files under packages/harmes-plugin/src: 7`；`under upstream packages/plugin/src: 32` |
+| H5 | 负向控制：在插件源码临时注入 `export const neg: number = "not a number"`，同一 `tsc --noEmit` 报 `error TS2322: Type 'string' is not assignable to type 'number'` → 说明类型检查不是空跑 | 同 run 日志：`negative control rejected as expected: ... error TS2322`；临时文件已删除 |
+| H6 | 仍未做：真实 OpenCode **运行时加载**（起真实服务/CLI 加载本地插件、创建 Session、tool/RPC 注册、KV/SSE 行为）、上游原版 build/test/typecheck 回归、真实模型调用 | 无对应执行记录；CI 只做了编译期类型检查 |
+| H7 | 工具链小改：`plugin/tsconfig.json`（strict、Bundler、allowImportingTsExtensions、types bun）；`plugin/package.json` 增加 `peerDependencies.@opencode/plugin >= 2.7.0` | 两文件均在 `379d0f7` 提交 |
