@@ -10,7 +10,7 @@
 |---|---|---|
 | v0.2 | Python 协作模拟器 | **已完成（Simulated）**：26 测试；2 场景 × 4 模式 benchmark；回放 |
 | v0.3 | OpenCode 真实多会话 + 插件团队运行时 | **进行中**：插件 14 工具 + 9 RPC + KV + SSE；本地 33 用例通过；真实宿主加载 `active`；真实 DeepSeek 模式 C 两轮均 `budget_exhausted`（run-2 交付物独立验收 6/6，`reward=0`）；**从未到达 `completed`** |
-| v0.4 | 团队运行时可靠性与闭环 | **部分**：预算增量账本（ADR-0006）、熔断冻结/离线事件、任务创建通知、id/姓名寻址、view JSON 安全（ADR-0007）；真实宿主 + 本地 stub provider 无模型验证通过（EVIDENCE J12/J13）；**真实宿主无模型预检**覆盖插件加载、14/14 工具暴露、闭环（建任务→通知→认领→按姓名发消息→完成→非作者验证→`completed/reward=1`→完成后拒绝且状态不变）、生命周期（pause/resume/cancel）、成员生命周期事件与初始任务可见性、重启持久化：verify **42/42** + persist 5/5（含消息未读/已读回执与成员事件检查，EVIDENCE J19/J21/J24）；消息已读/未读与读取回执（ADR-0009）、成员生命周期事件与状态一致性（ADR-0010）；**CI 验证通过**（PR #1 / runs `52524993274`、`52526419987`，`repo` + `host-compile` 均绿，EVIDENCE J15；预检提交 `0ee2170` 由 run `52528040229` 验证两 job success，J19；已读回执提交 `78ee039` 由 run `52535611847` 验证两 job success，J21；合并 `main` 后 run `52536149058` 两 job success，J23） |
+| v0.4 | 团队运行时可靠性与闭环 | **部分**：预算增量账本（ADR-0006）、熔断冻结/离线事件、任务创建通知、id/姓名寻址、view JSON 安全（ADR-0007）；真实宿主 + 本地 stub provider 无模型验证通过（EVIDENCE J12/J13）；**真实宿主无模型预检**覆盖插件加载、14/14 工具暴露、闭环（建任务→通知→认领→按姓名发消息→完成→非作者验证→`completed/reward=1`→完成后拒绝且状态不变）、生命周期（pause/resume/cancel）、成员生命周期事件与初始任务可见性、重启持久化：verify **42/42** + persist 5/5（含消息未读/已读回执与成员事件检查，EVIDENCE J19/J21/J24）；消息已读/未读与读取回执（ADR-0009）、成员生命周期事件与状态一致性（ADR-0010）；**CI 验证通过**（PR #1 / runs `52524993274`、`52526419987`，`repo` + `host-compile` 均绿，EVIDENCE J15；预检提交 `0ee2170` 由 run `52528040229` 验证两 job success，J19；已读回执提交 `78ee039` 由 run `52535611847` 验证两 job success，J21；合并 `main` 后 run `52536149058` 两 job success，J23；成员生命周期事件提交 `cbb87d5` 由 `main` run `52545442567` 验证两 job success，J24） |
 | v0.5 | Skills 与策略资源 | **Planned/部分**：外部 `SKILL.md` 存在；Skill 发现/加载/版本记录与 learned policy 接口未实现 |
 | v0.6 | 评估器与数据导出 | **部分**：accept.ts（6 项 + 随机 nonce 只写正文 + 临时副本隔离 + 负向控制，ADR-0008）+ record.ts（7 文件证据包）；小型任务证据包已把结果/协作指标分表（`result` / `collaboration`），协作段已含消息读取回执（`readReceipts`/`readsByMember`/`messagesFullyRead`/`unreadMessages`，ADR-0009）；仍无 Skill 加载事件、无脱敏训练轨迹 |
 | v0.7 | 可交互产品（CLI/TUI/回放） | Planned |
@@ -42,7 +42,7 @@
 
 ## 四、闸门与当前阻塞
 
-- **闸门 A（Git/CI）**：**已解除**——PR #1（`fix/budget-closure`）四批改动均已通过 CI：run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检与证据）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile` 均 **pass**；2026-12-29 经用户授权以 merge commit `090e9d3` 合入 `main`，分支已删除，合并后 `main` CI run `52536149058` 两 job success（EVIDENCE J23）。**后续直接在 `main` 上工作，不再建分支**。
+- **闸门 A（Git/CI）**：**已解除**——PR #1（`fix/budget-closure`）四批改动均已通过 CI：run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检与证据）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile` 均 **pass**；2026-12-29 经用户授权以 merge commit `090e9d3` 合入 `main`，分支已删除，合并后 `main` CI run `52536149058` 两 job success（EVIDENCE J23）；第十一轮成员生命周期事件（commit `cbb87d5`）由 `main` run `52545442567` 验证两 job success（EVIDENCE J24）。**后续直接在 `main` 上工作，不再建分支**。
 - **闸门 B（真实模型费用）**：run-3 暂缓；需用户给出修正语义下的 `tokenBudget`（含 cache.read 的成员增量上限）与 `maxMessages`，并确认 Provider/模型仍为 `aihub/deepseek-v4.1-flash`。
 - **费用数据缺口**：run-1/run-2 全部会话 `session_v2.cost = 0.0`，无法区分免费与未计价 → 金额上限未启用；如要按金额控制，需先提供可靠价格/计费数据。
 
