@@ -1,19 +1,20 @@
-{"teamID":"team_m27ptxu6","seq":1,"at":1798544205984,"type":"team.created","data":{"objective":"从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。","members":["A","B","C"]}}
-{"teamID":"team_m27ptxu6","seq":2,"at":1798544205986,"type":"team.bootstrapped","data":{"members":3}}
-{"teamID":"team_m27ptxu6","seq":3,"at":1798544205988,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"实现核心存储与 add/list 子命令（kb.mjs）","deps":[]}}
-{"teamID":"team_m27ptxu6","seq":4,"at":1798544205989,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"实现中文全文搜索 search 子命令","deps":[]}}
-{"teamID":"team_m27ptxu6","seq":5,"at":1798544205989,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"实现 delete 子命令、README 与自动化测试","deps":[]}}
-{"teamID":"team_m27ptxu6","seq":6,"at":1798544205990,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B","C"],"performative":"broadcast","refs":[]}}
-{"teamID":"team_m27ptxu6","seq":7,"at":1798544205991,"type":"message","memberID":"B","messageID":"m2","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
-{"teamID":"team_m27ptxu6","seq":8,"at":1798544205992,"type":"message","memberID":"C","messageID":"m3","data":{"from":"C","to":["A","B"],"performative":"challenge","refs":["t3"]}}
-{"teamID":"team_m27ptxu6","seq":9,"at":1798544205993,"type":"message","memberID":"A","messageID":"m4","data":{"from":"A","to":["C"],"performative":"message","refs":[]}}
-{"teamID":"team_m27ptxu6","seq":10,"at":1798544205994,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
-{"teamID":"team_m27ptxu6","seq":11,"at":1798544205995,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"fixture/kb.mjs + fixture/test/kb.test.mjs"}}
-{"teamID":"team_m27ptxu6","seq":12,"at":1798544205996,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"}}
-{"teamID":"team_m27ptxu6","seq":13,"at":1798544205997,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
-{"teamID":"team_m27ptxu6","seq":14,"at":1798544205998,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"fixture/kb.mjs search 分支（toLowerCase + includes）"}}
-{"teamID":"team_m27ptxu6","seq":15,"at":1798544205999,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"}}
-{"teamID":"team_m27ptxu6","seq":16,"at":1798544205999,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
-{"teamID":"team_m27ptxu6","seq":17,"at":1798544206000,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"fixture/README.md + fixture/test/kb.test.mjs"}}
-{"teamID":"team_m27ptxu6","seq":18,"at":1798544206000,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 fixture/README.md 四个子命令说明与 delete 分支"}}
-{"teamID":"team_m27ptxu6","seq":19,"at":1798544206000,"type":"team.completed","data":{"reward":1,"tasks":3}}
+{"teamID":"team_1wpt74wg","seq":1,"at":1798552511809,"type":"team.created","data":{"objective":"从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。","members":["A","B","C"]}}
+{"teamID":"team_1wpt74wg","seq":2,"at":1798552511810,"type":"team.bootstrapped","data":{"members":3}}
+{"teamID":"team_1wpt74wg","seq":3,"at":1798552511813,"type":"task.created","memberID":"A","taskID":"t1","data":{"title":"实现核心存储与 add/list 子命令（kb.mjs）","deps":[]}}
+{"teamID":"team_1wpt74wg","seq":4,"at":1798552511813,"type":"task.created","memberID":"A","taskID":"t2","data":{"title":"实现中文全文搜索 search 子命令","deps":[]}}
+{"teamID":"team_1wpt74wg","seq":5,"at":1798552511814,"type":"task.created","memberID":"A","taskID":"t3","data":{"title":"实现 delete 子命令、README 与自动化测试","deps":[]}}
+{"teamID":"team_1wpt74wg","seq":6,"at":1798552511815,"type":"message","memberID":"A","messageID":"m1","data":{"from":"A","to":["B","C"],"performative":"broadcast","refs":[]}}
+{"teamID":"team_1wpt74wg","seq":7,"at":1798552511816,"type":"message","memberID":"B","messageID":"m2","data":{"from":"B","to":["A","C"],"performative":"finding","refs":[]}}
+{"teamID":"team_1wpt74wg","seq":8,"at":1798552511817,"type":"message","memberID":"C","messageID":"m3","data":{"from":"C","to":["A","B"],"performative":"challenge","refs":["t3"]}}
+{"teamID":"team_1wpt74wg","seq":9,"at":1798552511818,"type":"message","memberID":"A","messageID":"m4","data":{"from":"A","to":["C"],"performative":"message","refs":[]}}
+{"teamID":"team_1wpt74wg","seq":10,"at":1798552511819,"type":"task.claimed","memberID":"B","taskID":"t1","data":{"owner":"B"}}
+{"teamID":"team_1wpt74wg","seq":11,"at":1798552511820,"type":"task.completed","memberID":"B","taskID":"t1","data":{"evidence":"fixture/kb.mjs + fixture/test/kb.test.mjs"}}
+{"teamID":"team_1wpt74wg","seq":12,"at":1798552511821,"type":"task.verified","memberID":"A","taskID":"t1","data":{"note":"","evidence":"复核 fixture/kb.mjs add/list 分支与 kb.test.mjs 断言"}}
+{"teamID":"team_1wpt74wg","seq":13,"at":1798552511821,"type":"task.claimed","memberID":"C","taskID":"t2","data":{"owner":"C"}}
+{"teamID":"team_1wpt74wg","seq":14,"at":1798552511822,"type":"task.completed","memberID":"C","taskID":"t2","data":{"evidence":"fixture/kb.mjs search 分支（toLowerCase + includes）"}}
+{"teamID":"team_1wpt74wg","seq":15,"at":1798552511823,"type":"task.verified","memberID":"B","taskID":"t2","data":{"note":"","evidence":"运行 node --test fixture/test/kb.test.mjs：「中文子串搜索」用例通过"}}
+{"teamID":"team_1wpt74wg","seq":16,"at":1798552511823,"type":"task.claimed","memberID":"A","taskID":"t3","data":{"owner":"A"}}
+{"teamID":"team_1wpt74wg","seq":17,"at":1798552511824,"type":"task.completed","memberID":"A","taskID":"t3","data":{"evidence":"fixture/README.md + fixture/test/kb.test.mjs"}}
+{"teamID":"team_1wpt74wg","seq":18,"at":1798552511825,"type":"task.verified","memberID":"C","taskID":"t3","data":{"note":"","evidence":"复核 fixture/README.md 四个子命令说明与 delete 分支"}}
+{"teamID":"team_1wpt74wg","seq":19,"at":1798552511825,"type":"team.completed","data":{"reward":1,"tasks":3}}
+{"teamID":"team_1wpt74wg","seq":20,"at":1798552511826,"type":"usage.sampled","data":{"source":"observe","totalDelta":3930,"teamTokensObserved":3930,"tokenBudget":200000,"members":[{"memberID":"A","sessionID":"ses_1","ok":true,"observed":1450,"baseline":0,"previous":0,"delta":1450,"memberTokens":1450},{"memberID":"B","sessionID":"ses_2","ok":true,"observed":1370,"baseline":0,"previous":0,"delta":1370,"memberTokens":1370},{"memberID":"C","sessionID":"ses_3","ok":true,"observed":1110,"baseline":0,"previous":0,"delta":1110,"memberTokens":1110}]}}

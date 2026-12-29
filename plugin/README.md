@@ -3,7 +3,7 @@
 Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主）/ CI Passed（真实 @opencode/plugin 类型）/ 真实 OpenCode v2.7.0 serve 加载为 active / 真实 DeepSeek 试跑两轮`。
+> 状态：`Implemented / Unit Tested（本地假宿主，31 例）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露/重启持久化/消息读取回执 35+5 项，EVIDENCE J19、J21）/ CI Passed（PR #1 runs 52524993274、52526419987、52528040229、52535611847：真实 @opencode/plugin 类型 tsc --noEmit + 负向控制）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）与消息已读回执（ADR-0009）已实现、未 Live Verified`。
 > 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
 > 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
 > 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。
@@ -12,7 +12,7 @@ Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenC
 
 ```bash
 cd E:/hermes/plugin
-node --test test/*.test.ts      # 12 个端到端用例，约 0.36s
+node --test test/*.test.ts      # 30 个用例（plugin 15 + budget 15），约 0.6s
 ```
 
 ## 真实宿主运行记录（OpenCode v2.7.0 `serve`，2026-12-29）
@@ -21,8 +21,9 @@ node --test test/*.test.ts      # 12 个端到端用例，约 0.36s
 - **阻塞点（已修）**：首次加载 14 个 `team_*` 工具全部被上游跳过（`Schema vendor "harmes" does not support JSON Schema conversion`）。
   原因：上游注册工具时调用 `~standard.jsonSchema.input/output({target:"draft-2020-12"})`。修法：`core/schema.ts` 给全部 schema 构造器补 `jsonSchema`（每次调用 `cloneJson` 返回新对象）。
 - 真实 RPC：`create` 真实建出 3 个独立根 Session（`parentID:null`、`metadata.harmes`）；`list` → 200；`pause/resume/cancel` 生效；`/api/agent` 仍为上游默认 7 个。
-- 真实模型：`aihub/deepseek-v4.1-flash` 两轮模式 C 首任务，均 `budget_exhausted`（`reward=0`；`tokensObserved` 211202 / 1247324），
-  run-2 产出交付物且独立验收 6/6；同一宿主上普通单 Agent 会话 7.6s 正常完成。详见 `docs/EVIDENCE.md` I 段与 `tools/first-task/RUNBOOK.md`。
+- 真实模型：`aihub/deepseek-v4.1-flash` 两轮模式 C 首任务，均 `budget_exhausted`（`reward=0`；旧口径 `tokensObserved` 211202 / 1247324，
+  其中 run-2 三会话累计合计 1331135、cache.read 占 90.5%），
+  run-2 产出交付物且独立验收 6/6；同一宿主上普通单 Agent 会话 7.6s 正常完成。详见 `docs/EVIDENCE.md` I/J 段与 `tools/first-task/RUNBOOK.md`。
 
 ## 它做什么
 
@@ -37,7 +38,7 @@ Harmes 插件  (src/install.ts + src/core/)
       │  ctx.rpc.register            harmes.team.{create,get,list,observe,cancel,setGoal,tell,pause,resume}
       │  ctx.tool.transform          注册 14 个 team_* 工具
       │  ctx.permission.assert       team_handoff 走权限闸门
-      │  ctx.event.subscribe         监听 session.execution.* / session.deleted，同步成员状态（busy/idle/offline）
+      │  ctx.event.subscribe         监听 session.execution.* / session.deleted / session.usage.updated，同步成员状态与实时用量
       ▼
 SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单调 seq）
 ```
@@ -50,7 +51,7 @@ SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单�
 
 | 工具 | 作用 | 关键约束 |
 |---|---|---|
-| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息；可传 `afterSeq` 只取更新的消息（最多 50 条） | 任何状态都能读 |
+| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息、自己的未读（`unread`）与成员未读数、消息 `readBy`；可传 `afterSeq` 只取更新的消息（最多 50 条）；传 `markRead:true` 为自己的未读消息写读取回执（不扣消息预算；cancelled / budget_exhausted 冻结态不写） | 任何状态都能读；回执见 ADR-0009 |
 | `team_goal` | 重新读共享目标与验收标准 | 目标只能由用户经 RPC `setGoal` 修改 |
 | `team_create_task` | 自主新建任务，可带依赖 | 依赖必须已存在；不要求自己认领 |
 | `team_claim` | 认领开放任务 | 任务须 open、依赖须 done/verified；一人同时只持一个任务 |
@@ -80,7 +81,7 @@ HTTP 路径按已核实规则：`POST /api/rpc/harmes.team/<method>`，body `{ i
 | `create` | `{ objective, acceptance[], constraints?[], members[{id?,name,agent?,model?,role?}], tasks?[{id?,title,deps?,createdBy?}], tokenBudget?, maxMessages? }` | `{ teamID, status, members[{id,name,sessionID}], budget }`（未传预算时用 `ctx.options.defaultTokenBudget/defaultMaxMessages`） |
 | `get` | `{ teamID }` | 完整 `TeamState`（含 messages、events、tasks、budget、reward） |
 | `list` | `{}` | `{ teams[{teamID,objective,status,members,tasks,createdAt}] }` |
-| `observe` | `{ teamID, memberID, afterSeq? }` | 与 `team_observe` 相同的视图 |
+| `observe` | `{ teamID, memberID, afterSeq?, markRead? }` | 与 `team_observe` 相同的视图 |
 | `cancel` | `{ teamID, reason?, actor? }` | `{ teamID, status:"cancelled", reward:0 }`（幂等；逐个 `session.interrupt`；事件含 `actor`） |
 | `setGoal` | `{ teamID, objective?, acceptance?[], constraints?[], actor? }` | `{ teamID, goal }`（version+1，并通知全体成员；`paused` 下也可改） |
 | `tell` | `{ teamID, to: memberID \| "ALL", text, actor? }` | 用户以 `from:"user"` 身份给成员/全队发消息（消息事件含 `actor`） |
@@ -106,15 +107,32 @@ Please double-check Chinese search before verifying t1.
 `kind` 另有 `brief`（共享目标简报）与 `notice`（完成/目标变更/暂停恢复通知）。运行时会在调用方会话里把它当队友消息描述，
 而不是冒充用户指令 —— 对应 OpenCode 自己在 `cross-session.ts` 里给跨会话消息加来源提示的做法。
 
-## 预算与生命周期（v1 语义，务必看清边界）
+## 预算与生命周期（v2 语义：按成员增量账本，见 `docs/decisions/ADR-0006-token-usage-ledger.md`）
 
 - 投递语义：默认 `steer`（收件人步边界进入上下文），`queue:true` 为 `queue`（等空闲边界）；发送时瞬时失败**重试一次**，
   仍失败则记录 `message.delivery_failed`（消息仍入库，不丢状态）。
-- 消息预算：每条消息计 1 条，并按 `ceil(text.length / 4)` 记“预算单位”。超额时该消息**不入账**，
-  团队转 `budget_exhausted`（`reward=0`），所有成员被 `interrupt`，之后任何变更被拒、`team_observe` 仍可读。
-- 真实用量：`observe` 时若宿主 `session.get({sessionID})` 报 `tokens`，按 `TokenUsage.Info`
-  （`input + output + reasoning + cache.read + cache.write`）求和，把各成员之和记入 `tokensObserved`；
-  达到 `tokenBudget` 同样熔断。**消息计费仍是占位估算，不是真实 token 账单。**
+- **三种量分开命名，不混用**：
+  - **observed tokens**（`budget.tokensObserved` / `tokenBudget`）：真实用量。OpenCode `Session.Info.tokens` 是**会话生命周期累计值**
+    （`TokenUsage.Info = input + output + reasoning + cache.read + cache.write`，五字段互不重叠，含 cache.read；SQLite 持久化，重启不丢，revert 不减）。
+    团队按成员记录 `baseline`（建队时该会话累计值，新会话为 0，读不到则延迟到首次可读）、`lastObserved`（高水位）、
+    `tokensObserved`（本次运行增量之和）；每次读数 `delta = max(0, current - lastObserved)`，只把增量计入团队账本。
+    累计值回退（如会话重置/删除重建）不产生负 token、不冲销已观测消耗，保持高水位并记一次 `usage.rollback`；之后只有超过旧高水位才继续计增量。
+    读失败不清零、不重置账本，记 `lastError` 与一次 `usage.sample_failed`，恢复时记 `usage.sample_recovered`。
+  - **message units**（`budget.messageUnits`）：每条消息按 `ceil(text.length / 4)` 的**审计用字符估算**，**不是真实 token**，不参与熔断。
+  - **消息条数**（`budget.messagesSpent / maxMessages`）：每条消息计 1 条，超额时该消息**不入账**并熔断。
+- 结算时机：`team_observe`、任何变更类工具/RPC（`guardBudget` 先同步）、`resume`、以及宿主 `session.usage.updated` 事件（`noteUsage` 即时结算）。
+  所有结算都在 `runtime.tx` 的 per-team 互斥锁内（先重读 KV 再改再写），同一 delta 不会被计两次。
+  推送事件里低于高水位的旧值（乱序/重复）按 **stale 静默忽略**，不伪造 `usage.rollback`；真正回退由下一次显式 `session.get` 采样确认。
+- 熔断：`status === "running"` 且 `tokensObserved >= tokenBudget`（或消息条数超限）→ `budget_exhausted`（`reward=0`），
+  只发生一次终态切换，`budget.exhausted` 事件带 `trigger`（`observed_tokens` / `message_count`）、`observed`、`budget`、`reason` 与成员账本快照；
+  全体 `interrupt` 并各记一条 `member.offline`（`data.reason`），之后变更被拒、`team_observe` 仍可读。
+  **`budget_exhausted` / `cancelled` 状态下账本冻结**：`observe` 与迟到的 usage 事件都不再改账本、不再发事件；熔断后被中断的 in-flight 步骤
+  仍可能完成并增加宿主 Session 累计（run-2 差 84811；stub 实测 130 vs 260），这部分不计入冻结账本，复核以 `budget.exhausted` 快照为准。
+  **预算耗尽后验收器不调用模型，团队状态与 reward 定义不变。**
+- **费用上限未启用**：OpenCode `Session.Info.cost` 在 aihub 上恒为 0.0（无法区分免费与未计价），因此不实现货币上限、不把 token 折算成金额；
+  若未来有可靠 `cost`，应新增独立的 `costBudget`（USD）账本，与 `tokenBudget` 分开熔断。
+- 旧状态兼容：无 `usage` 账本的旧 state 首次同步时把旧 `tokensObserved` 保留为 `legacyObserved`（不重算、不丢失旧证据），
+  旧 `tokensSpent` 迁移为 `messageUnits` 并记 `state.migrated`；旧字段 `tokensSpent` 已标 `@deprecated`，读取时只读规范化。
 - 状态机：`running → paused ⇄ running`（`pause` 会 interrupt 全体并拒绝变更；`resume` 通知全体唤醒）；
   `running|paused → cancelled`；任务非空且全部 `verified` → `completed`；超预算 → `budget_exhausted`。
 - 成员状态（`available / working / idle / offline`）：由任务动作（认领/完成/释放）与真实会话事件共同驱动——
@@ -123,6 +141,8 @@ Please double-check Chinese search before verifying t1.
 - 完成判定：任务数 > 0 且全部 `verified` → `completed`，`reward = 1`（全队共享的单一数值，无个人奖励字段），
   并向所有成员发 `queue` 通知。取消/预算耗尽 → `reward = 0`。
 - 并发：同一团队的所有变更走进程内 per-team 互斥锁，先重读 KV 再改再写；跨进程/多实例不保证互斥（见下）。
+- **仍是限制**：`tokens` 是 token 数量不是金额（无费用数据，不折算美元/人民币）；含 cache.read（run-2 实测约占 90.5%），
+  不等于「新内容 token」；子会话（subagent）用量不计入成员根会话；`session.usage.updated` 是 ephemeral 事件，断线可能丢，故仍以 observe/变更时同步兜底。
 
 ## 状态存储（`ctx.storage` 两个键）
 
@@ -145,8 +165,11 @@ src/core/rpc.ts       harmes.team RPC 定义（9 方法）与输入 schema
 src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
 src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
 test/fake-opencode.ts 假宿主：KV、RPC+SSE、tool.transform、session.create/get/synthetic/interrupt（对象入参）、permission.assert、event.subscribe
-test/plugin.test.ts   12 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、暂停/恢复与 actor 审计、14 个工具都暴露 draft-2020-12 JSON Schema）
+test/plugin.test.ts   15 个端到端用例（含宿主入参形状与 TokenUsage.Info 求和、会话事件驱动的成员状态、暂停/恢复与 actor 审计、14 个工具都暴露 draft-2020-12 JSON Schema、id/姓名寻址与重名、任务创建通知、view 无 undefined 属性）
+test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读取、回退、部分失败与恢复、延迟基线、已有会话基线、重启恢复、并发观察与熔断一次、变更触发熔断、估算与 tokenBudget 分离、旧状态兼容、session.usage.updated 事件、重复/乱序 stale 事件幂等、多成员并发事件、熔断冻结与 member.offline）
 ```
+
+闭环最小修复（ADR-0007）：`team_create_task` 向其他成员投递 `kind:"notice"`（不计消息预算）；`team_message` / `team_handoff` / `tell` 的收件人支持成员 id 或精确姓名（大小写不敏感；重名 `ambiguous_member`、未知 `member_not_found` 列出有效 id）；持有 claimed 任务时 `team_observe` 与 `team_claim` 提示 `team_complete → team_verify`。
 
 ## 与 OpenCode v2.7.0 的接口对应（已按源码逐条再核对，见 `docs/M2-promise-api-verified.md`）
 
@@ -169,7 +192,9 @@ test/plugin.test.ts   12 个端到端用例（含宿主入参形状与 TokenUsag
 1. **编译/类型（已过）**：CI `host-compile` 在 pinned v2.7.0 上游仓库内作为 `packages/harmes-plugin` 通过 `tsc --noEmit`（真实 `@opencode/plugin` 类型，含负向控制）。
 2. **真实宿主加载（已过）**：`serve` 加载为 `active`；工具注册要求 Standard JSON Schema 的阻塞点已修；真实建队/独立 Session/RPC/KV/暂停恢复取消/会话事件都跑通。
    仍需留意的真实行为：`ctx.event.subscribe` 断线重连、`rpc.events.emit` 体积上限、`permission.assert` 对未知 action 的默认策略（run 中出现过 `permission_denied` 才算真正验证过 handoff 闸门）。
-3. **预算口径（未决）**：真实 run 中 `tokensObserved` = 各成员会话 `TokenUsage.Info` 累计值之和，逐轮累加会让 3 人团队在 10 条消息内吃掉 1M+ token；是否改为增量计费/截断需设计决策。
+3. **预算口径（已修 + 真实宿主无模型验证，待真实模型验证）**：`Session.Info.tokens` 是会话生命周期累计值（源码 + run-2 SQLite 实测）；旧实现按三会话累计之和计量且只在 observe 时结算，
+   现改为 per-member 增量账本（ADR-0006），`messageUnits` 仅审计，熔断带快照，`session.usage.updated` 即时结算，费用上限因 aihub `cost` 恒为 0 未启用。本地 31 例通过；
+   真实宿主 + 本地 stub provider 验证了事件送达/熔断/冻结/中断，并修复了真实宿主 `observe` RPC 因 undefined 属性报 500 的问题（EVIDENCE J12）；`node tools/preflight-stub/run.mjs` 进一步在真实宿主上验证了插件 active、14/14 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、生命周期（pause/resume/cancel）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`）与重启持久化（verify 35/35 + persist 5/5，EVIDENCE J19、J21）；真实 DeepSeek 与 C 组 run-3 仍未验证（需用户预算授权）。
 4. **多实例互斥**：互斥锁是进程内的。若 OpenCode 以多进程共用同一 SQLite KV，需要把锁下沉到 KV/CAS 或单写者。
 5. **未做**：团队到达 `completed`/`reward=1` 的真实闭环（两轮均 `budget_exhausted`）、A/B 对照、动态指挥、事实/假设世界状态、文件租约/worktree、动态规模、多模型、长期记忆、
    CLI/TUI/回放、真实模型 benchmark。v0.2 Python 原型里这些只是**模拟**版本。

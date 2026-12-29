@@ -1,0 +1,3 @@
+member=A
+number=907
+word=wdd7306

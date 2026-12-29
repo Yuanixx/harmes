@@ -1,0 +1,184 @@
+{
+  "base": "http://127.0.0.1:4198",
+  "at": "2026-12-29T13:55:56.989Z",
+  "ok": true,
+  "checks": [
+    {
+      "name": "real host loaded the harmes.team plugin as active",
+      "ok": true,
+      "detail": "{\"id\":\"harmes.team\",\"source\":{\"type\":\"local\",\"path\":\"E:\\\\hermes\\\\plugin\"},\"features\":{\"server\":true},\"state\":{\"status\":\"active\"}}"
+    },
+    {
+      "name": "tool team_create_task executed twice",
+      "ok": true,
+      "detail": "Created task t1: closure t1: produce answer | Created task t2: closure t2: review answer"
+    },
+    {
+      "name": "tasks t1 and t2 exist, created by A",
+      "ok": true,
+      "detail": "[[\"t1\",\"open\",[]],[\"t2\",\"open\",[\"t1\"]]]"
+    },
+    {
+      "name": "task-created notices are not charged to the message budget",
+      "ok": true,
+      "detail": "messagesSpent=0 messages=0"
+    },
+    {
+      "name": "B received task-created notices for t1 and t2",
+      "ok": true,
+      "detail": "[Harmes · team team_f10doahj · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_f10doahj · new task t2]\nAda (A) created task t2: closure t2:"
+    },
+    {
+      "name": "C received task-created notices for t1 and t2",
+      "ok": true,
+      "detail": "[Harmes · team team_f10doahj · new task t1]\nAda (A) created task t1: closure t1: | [Harmes · team team_f10doahj · new task t2]\nAda (A) created task t2: closure t2:"
+    },
+    {
+      "name": "A (creator) did not receive its own task notice",
+      "ok": true,
+      "detail": "A synthetic items=1"
+    },
+    {
+      "name": "tool team_claim executed by B",
+      "ok": true,
+      "detail": "You own t1: closure t1: produce answer. Do the work, then call team_complete with a summary and evidence; another member"
+    },
+    {
+      "name": "team_message by display name resolved to member A",
+      "ok": true,
+      "detail": "{\"from\":\"B\",\"to\":[\"A\"]}"
+    },
+    {
+      "name": "A session received the message addressed by name",
+      "ok": true,
+      "detail": "A synthetic items=2"
+    },
+    {
+      "name": "message sent by tool returned messageID and resolved recipient",
+      "ok": true,
+      "detail": "Sent m1 to A. Budget used: see team_observe."
+    },
+    {
+      "name": "A observe reports 1 unread message without marking it read",
+      "ok": true,
+      "detail": "Unread for you: 1 (m1) — call team_observe with markRead:true to read and acknowledge them. | - #1 B -> A (message): B claimed t1; pinging A by display name."
+    },
+    {
+      "name": "plain observe did not record a read receipt",
+      "ok": true,
+      "detail": "reads=[]"
+    },
+    {
+      "name": "team_observe markRead records a read receipt for m1 by A",
+      "ok": true,
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798552555679}]"
+    },
+    {
+      "name": "message.read event records member, message and via=observe",
+      "ok": true,
+      "detail": "[{\"teamID\":\"team_f10doahj\",\"seq\":49,\"at\":1798552555679,\"type\":\"message.read\",\"memberID\":\"A\",\"messageID\":\"m1\",\"data\":{\"via\":\"observe\",\"seq\":1,\"from\":\"B\"}}]"
+    },
+    {
+      "name": "markRead is idempotent and read receipts are not charged to the message budget",
+      "ok": true,
+      "detail": "reads=[{\"memberID\":\"A\",\"at\":1798552555679}] events=1 messagesSpent=1"
+    },
+    {
+      "name": "tool team_complete executed by B",
+      "ok": true,
+      "detail": "t1 marked done and waiting for another member to verify it. Ask a teammate to run team_verify with concrete evidence."
+    },
+    {
+      "name": "tool team_verify executed by A (non-author)",
+      "ok": true,
+      "detail": "t1 verified."
+    },
+    {
+      "name": "t1 verified by A",
+      "ok": true,
+      "detail": "[[\"t1\",\"verified\",\"A\"],[\"t2\",\"open\",null]]"
+    },
+    {
+      "name": "team still running after first task (t2 not done)",
+      "ok": true,
+      "detail": "status=running"
+    },
+    {
+      "name": "tool team_claim executed by C for t2",
+      "ok": true,
+      "detail": "You own t2: closure t2: review answer. Do the work, then call team_complete with a summary and evidence; another member "
+    },
+    {
+      "name": "t2 completed by C and verified by B",
+      "ok": true,
+      "detail": "t2 marked done and waiting for another member to verify it.  | t2 verified."
+    },
+    {
+      "name": "team reached completed with reward=1",
+      "ok": true,
+      "detail": "status=completed reward=1"
+    },
+    {
+      "name": "both tasks verified, non-author verifiers",
+      "ok": true,
+      "detail": "[[\"t1\",\"B\",\"A\"],[\"t2\",\"C\",\"B\"]]"
+    },
+    {
+      "name": "event sequence records task lifecycle and completion",
+      "ok": true,
+      "detail": "[\"team.created\",\"team.bootstrapped\",\"member.busy\",\"member.busy\",\"member.busy\",\"usage.sampled\",\"usage.sampled\",\"usage.sampled\",\"member.idle\",\"member.idle\",\"member.idle\",\"member.busy\",\"task.created\",\"usage.sampled\",\"member.busy\",\"member.busy\",\"usage.sampled\",\"member.idle\",\"usage.sampled\",\"usage.sampled\",\"member.idle\",\"member.idle\",\"member.busy\",\"task.created\",\"usage.sampled\",\"member.busy\",\"member.busy\",\"usage.sampled\",\"usage.sampled\",\"usage.sampled\",\"member.idle\",\"member.idle\",\"member.idle\",\"membe"
+    },
+    {
+      "name": "event sequence records the message read receipt",
+      "ok": true,
+      "detail": "[{\"id\":\"m1\",\"reads\":[{\"memberID\":\"A\",\"at\":1798552555679}]}]"
+    },
+    {
+      "name": "post-completion tool call rejected with team_not_running",
+      "ok": true,
+      "detail": "ERROR [team_not_running]: team team_f10doahj is completed (all tasks verified)"
+    },
+    {
+      "name": "rejected call did not change team state",
+      "ok": true,
+      "detail": "tasks=2 task.created=2 tokensObserved=4550->4810"
+    },
+    {
+      "name": "pause moves team to paused and records team.paused",
+      "ok": true,
+      "detail": "status=paused events=usage.sampled,member.idle,team.paused"
+    },
+    {
+      "name": "mutation while paused is rejected and not stored",
+      "ok": true,
+      "detail": "Error: POST /api/rpc/harmes.team/tell -> 500 {\"_tag\":\"RpcInternalError\",\"type\":\"rpc.internal\",\"message\":\"RPC call failed\"}"
+    },
+    {
+      "name": "resume restores running and records team.resumed",
+      "ok": true,
+      "detail": "status=running"
+    },
+    {
+      "name": "cancel sets cancelled/reward=0 and records team.cancelled",
+      "ok": true,
+      "detail": "status=cancelled reward=0"
+    },
+    {
+      "name": "cancel emits member.offline for every member and marks them offline",
+      "ok": true,
+      "detail": "offlineEvents=2 memberStatus=offline,offline"
+    },
+    {
+      "name": "cancelled team rejects further mutations",
+      "ok": true,
+      "detail": "tell after cancel rejected"
+    },
+    {
+      "name": "all 14 team_* tools were registered and exposed to the model",
+      "ok": true,
+      "detail": "seen=14 missing=- extra=-"
+    }
+  ],
+  "closureTeamID": "team_f10doahj",
+  "lifecycleTeamID": "team_04io1n35"
+}

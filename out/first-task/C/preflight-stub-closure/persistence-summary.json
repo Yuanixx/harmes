@@ -1,0 +1,39 @@
+{
+  "base": "http://127.0.0.1:4198",
+  "at": "2026-12-29T13:55:58.678Z",
+  "ok": true,
+  "closureTeamID": "team_f10doahj",
+  "lifecycleTeamID": "team_04io1n35",
+  "syntheticCounts": {
+    "A": 3,
+    "B": 4,
+    "C": 4
+  },
+  "checks": [
+    {
+      "name": "closure team state survived host restart unchanged",
+      "ok": true,
+      "detail": "team=team_f10doahj status=completed events=81"
+    },
+    {
+      "name": "lifecycle team state survived host restart unchanged",
+      "ok": true,
+      "detail": "team=team_04io1n35 status=cancelled events=15"
+    },
+    {
+      "name": "restored closure team is completed with reward=1 and 2 verified tasks",
+      "ok": true,
+      "detail": "[[\"t1\",\"B\",\"A\"],[\"t2\",\"C\",\"B\"]]"
+    },
+    {
+      "name": "restored lifecycle team is cancelled with reward=0 and offline members",
+      "ok": true,
+      "detail": "status=cancelled reward=0"
+    },
+    {
+      "name": "synthetic deliveries persisted for all closure members",
+      "ok": true,
+      "detail": "{\"A\":3,\"B\":4,\"C\":4}"
+    }
+  ]
+}

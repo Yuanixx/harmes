@@ -43,11 +43,24 @@ jobs:
       - name: first-task dryrun
         run: node tools/first-task/dryrun.ts
 
+      - name: small-tasks tests (P2 fake host)
+        run: node --test tools/small-tasks/*.test.ts
+
+      - name: small-tasks dryrun (no model)
+        run: node tools/small-tasks/run.ts
+
       - name: upload dryrun evidence bundle
         uses: actions/upload-artifact@v4
         with:
           name: first-task-dryrun
           path: out/first-task/dryrun
+          retention-days: 14
+
+      - name: upload small-tasks evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: small-tasks-dryrun
+          path: out/small-tasks
           retention-days: 14
 
   host-compile:

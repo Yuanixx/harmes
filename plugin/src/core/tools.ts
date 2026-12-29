@@ -33,7 +33,12 @@ export function renderView(view: TeamView, teamID: string): string {
   if (view.you) lines.push(`You: ${view.you.name} (${view.you.id}), role ${view.you.role}`)
   lines.push(
     `Members: ${view.members
-      .map((m) => `${m.id}=${m.name} [${m.status}${m.currentTask ? `:${m.currentTask}` : ""}]`)
+      .map(
+        (m) =>
+          `${m.id}=${m.name} [${m.status}${m.currentTask ? `:${m.currentTask}` : ""}]${
+            m.usage ? ` tokens=${m.usage.tokensObserved}` : ""
+          }${m.unread > 0 ? ` unread=${m.unread}` : ""}`,
+      )
       .join(", ")}`,
   )
   if (view.tasks.length === 0) {
@@ -50,17 +55,34 @@ export function renderView(view: TeamView, teamID: string): string {
       if (t.verifyEvidence) lines.push(`    verification: ${t.verifyEvidence}`)
     }
   }
+  const observedNote = view.budget.usage ? "real session usage growth, includes cache reads" : "host reports no usage"
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · tokens ${Math.max(
-      view.budget.tokensSpent,
-      view.budget.tokensObserved,
-    )}/${view.budget.tokenBudget}`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · message-size estimate ${view.budget.messageUnits} units (audit only, not tokens)`,
   )
+  const held = view.you ? view.tasks.find((t) => t.owner === view.you!.id && t.status === "claimed") : undefined
+  if (held) {
+    lines.push(
+      `You currently own ${held.id} [${held.status}]. When the work is done, call team_complete with a summary and evidence; another member must then call team_verify.`,
+    )
+  }
+  if (view.read) {
+    lines.push(
+      `Marked read: ${view.read.count}${view.read.count > 0 ? ` (${view.read.messageIDs.join(", ")})` : ""}`,
+    )
+  }
+  if (view.unread.count > 0) {
+    lines.push(
+      `Unread for you: ${view.unread.count} (${view.unread.messageIDs.join(", ")}) — call team_observe with markRead:true to read and acknowledge them.`,
+    )
+  }
   if (view.recentMessages.length > 0) {
     lines.push("Recent messages:")
     for (const m of view.recentMessages) {
       const refs = m.refs.length > 0 ? ` refs=[${m.refs.join(",")}]` : ""
-      lines.push(`- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}: ${m.text.replace(/\s+/g, " ").slice(0, 160)}`)
+      const readBy = m.readBy.length > 0 ? ` readBy=[${m.readBy.join(",")}]` : ""
+      lines.push(
+        `- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}${readBy}: ${m.text.replace(/\s+/g, " ").slice(0, 160)}`,
+      )
     }
   }
   return lines.join("\n")
@@ -73,12 +95,12 @@ export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
     {
       name: "observe",
       description:
-        "Read the shared team state: goal and acceptance criteria, members and their current tasks, all tasks, remaining budget, recent messages. Call this first and whenever you need to re-orient.",
-      input: object({ afterSeq: optional(S.number()) }),
+        "Read the shared team state: goal and acceptance criteria, members and their current tasks, all tasks, remaining budget, recent messages, and how many messages addressed to you are still unread. Call this first and whenever you need to re-orient. Pass markRead:true to record read receipts for your unread messages (does not cost message budget).",
+      input: object({ afterSeq: optional(S.number()), markRead: optional(S.boolean()) }),
       output: S.any(),
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
-        const view = await runtime.observe(teamID, memberID, { afterSeq: input.afterSeq })
+        const view = await runtime.observe(teamID, memberID, { afterSeq: input.afterSeq, markRead: input.markRead })
         return { output: { view }, content: renderView(view, teamID) }
       },
     },
@@ -162,7 +184,10 @@ export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
         const { task } = await runtime.claim(teamID, memberID, input.task)
-        return { output: { taskID: task.id, status: task.status }, content: `You own ${task.id}: ${task.title}` }
+        return {
+          output: { taskID: task.id, status: task.status },
+          content: `You own ${task.id}: ${task.title}. Do the work, then call team_complete with a summary and evidence; another member must call team_verify before the team can finish.`,
+        }
       },
     },
     {
@@ -197,7 +222,10 @@ export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
           summary: input.summary,
           evidence: input.evidence,
         })
-        return { output: { taskID: task.id, status: task.status }, content: `${task.id} marked done and waiting for another member to verify it.` }
+        return {
+          output: { taskID: task.id, status: task.status },
+          content: `${task.id} marked done and waiting for another member to verify it. Ask a teammate to run team_verify with concrete evidence.`,
+        }
       },
     },
     {

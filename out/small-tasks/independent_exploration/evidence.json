@@ -1,0 +1,259 @@
+{
+  "schema": "harmes.small-task.evidence.v1",
+  "generatedAt": "2026-12-29T13:55:10.915Z",
+  "mode": "dryrun",
+  "runID": "dryrun-team_pftkwx69",
+  "driver": "FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)",
+  "models": null,
+  "task": {
+    "id": "independent_exploration",
+    "title": "独立探索：三份数据文件的异常记录",
+    "objective": "工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。",
+    "acceptance": [
+      "answer.json 存在于工作目录根部且是合法 JSON，包含 flagged 数组。",
+      "flagged 恰好包含 data/part-a.txt、part-b.txt、part-c.txt 三个文件中 flag=1 记录的文件名与 code，无遗漏、无多余。",
+      "每轮数据的 code 随机生成，写死答案无法通过。"
+    ],
+    "constraints": [
+      "只读取 data/ 下的文件；答案写入工作目录根部的 answer.json。",
+      "每个文件由一名成员独立检查；汇总成员只根据其他人的发现写 answer.json。",
+      "完成任务后由另一名成员验证，不得自己验证自己的任务。"
+    ],
+    "deliverable": "answer.json"
+  },
+  "status": "completed",
+  "reward": 1,
+  "reason": "all tasks verified",
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "messageUnits": 27,
+    "maxMessages": 40,
+    "messagesSpent": 3,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798552510858,
+      "syncedAt": 1798552510890,
+      "syncs": 27
+    }
+  },
+  "usage": {
+    "mode": "delta-v1",
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "tokenSemantics": {
+      "source": "OpenCode Session.Info.tokens = input + output + reasoning + cache.read + cache.write",
+      "includesCacheRead": true,
+      "counting": "per-member session-lifetime cumulative growth since baseline; team total = sum of positive member deltas",
+      "unit": "tokens (count, not currency)"
+    },
+    "costControl": {
+      "enforced": false,
+      "currency": "USD",
+      "reason": "no reliable monetary cost figure (aihub cost is 0); token counts are not converted to money"
+    },
+    "samples": 1,
+    "members": [
+      {
+        "id": "A",
+        "sessionID": "ses_1",
+        "baseline": 0,
+        "lastObserved": 1160,
+        "tokensObserved": 1160,
+        "lastError": null
+      },
+      {
+        "id": "B",
+        "sessionID": "ses_2",
+        "baseline": 0,
+        "lastObserved": 1470,
+        "tokensObserved": 1470,
+        "lastError": null
+      },
+      {
+        "id": "C",
+        "sessionID": "ses_3",
+        "baseline": 0,
+        "lastObserved": 1030,
+        "tokensObserved": 1030,
+        "lastError": null
+      }
+    ]
+  },
+  "timing": {
+    "startedAt": 1798552510857,
+    "finishedAt": 1798552510901,
+    "wallMs": 44
+  },
+  "counts": {
+    "events": 29,
+    "messages": 3,
+    "tasks": 4
+  },
+  "result": {
+    "teamStatus": "completed",
+    "reward": 1,
+    "acceptanceOk": true,
+    "acceptanceChecks": [
+      {
+        "id": "answer_file",
+        "ok": true
+      },
+      {
+        "id": "flagged_exact",
+        "ok": true
+      }
+    ],
+    "tasks": 4,
+    "verifiedTasks": 4,
+    "tokensObserved": 3660,
+    "tokenBudget": 50000,
+    "messagesSpent": 3,
+    "maxMessages": 40
+  },
+  "collaboration": {
+    "members": 3,
+    "distinctActiveMembers": 3,
+    "tasksByStatus": {
+      "verified": 4
+    },
+    "taskOwners": [
+      {
+        "id": "t1",
+        "title": "检查 data/part-a.txt 并报告 flag=1 的记录",
+        "status": "verified",
+        "owner": "B",
+        "verifiedBy": "A"
+      },
+      {
+        "id": "t2",
+        "title": "检查 data/part-b.txt 并报告 flag=1 的记录",
+        "status": "verified",
+        "owner": "C",
+        "verifiedBy": "B"
+      },
+      {
+        "id": "t3",
+        "title": "检查 data/part-c.txt 并报告 flag=1 的记录",
+        "status": "verified",
+        "owner": "A",
+        "verifiedBy": "C"
+      },
+      {
+        "id": "t4",
+        "title": "合并三条发现，写入 answer.json 并验证",
+        "status": "verified",
+        "owner": "A",
+        "verifiedBy": "C"
+      }
+    ],
+    "nonAuthorVerifications": 4,
+    "messages": 3,
+    "messagesByPerformative": {
+      "finding": 3
+    },
+    "messagesBySender": {
+      "B": 1,
+      "C": 1,
+      "A": 1
+    },
+    "deliveryFailures": 0,
+    "readReceipts": 6,
+    "readsByMember": {
+      "A": 2,
+      "C": 2,
+      "B": 2
+    },
+    "messagesFullyRead": 3,
+    "unreadMessages": 0,
+    "handoffs": 0,
+    "helpMessages": 0
+  },
+  "acceptance": {
+    "ok": true,
+    "checks": [
+      {
+        "id": "answer_file",
+        "title": "answer.json 存在且结构合法",
+        "ok": true,
+        "detail": "合法 JSON，flagged 数组 3 项"
+      },
+      {
+        "id": "flagged_exact",
+        "title": "三个 flag=1 记录全部命中且无多余",
+        "ok": true,
+        "detail": "命中 3/3 条"
+      }
+    ],
+    "expected": {
+      "flagged": [
+        {
+          "file": "part-a.txt",
+          "code": "33647229"
+        },
+        {
+          "file": "part-b.txt",
+          "code": "2d5a0f2c"
+        },
+        {
+          "file": "part-c.txt",
+          "code": "a7080c73"
+        }
+      ]
+    },
+    "observed": [
+      {
+        "file": "part-a.txt",
+        "code": "33647229"
+      },
+      {
+        "file": "part-b.txt",
+        "code": "2d5a0f2c"
+      },
+      {
+        "file": "part-c.txt",
+        "code": "a7080c73"
+      }
+    ]
+  },
+  "workspace": {
+    "dir": "E:\\hermes\\out\\small-tasks\\independent_exploration\\workspace",
+    "files": 4,
+    "bytes": 727,
+    "truncated": false,
+    "manifest": [
+      {
+        "path": "answer.json",
+        "size": 220
+      },
+      {
+        "path": "data/part-a.txt",
+        "size": 169
+      },
+      {
+        "path": "data/part-b.txt",
+        "size": 169
+      },
+      {
+        "path": "data/part-c.txt",
+        "size": 169
+      }
+    ]
+  },
+  "notes": [
+    "这是任务契约、验收器与轨迹记录的演练，不是真实模型实验：决策者是脚本，不得当作 Live Verified 或协作收益证据。",
+    "负向对照：不完整答案被独立验收拒绝 = true（见 negative-acceptance.json）。",
+    "真实模型实验复用同一份 contracts.ts / accept.ts；只需把脚本成员替换为真实 Session 与模型。",
+    "私有信息隔离目前是任务约束（只读自己的 private/<id>.txt），运行时尚未强制按成员隔离文件读取。"
+  ],
+  "evidenceFiles": [
+    "state.json",
+    "events.jsonl",
+    "messages.jsonl",
+    "usage-samples.jsonl",
+    "acceptance.json",
+    "evidence.json",
+    "SUMMARY.md"
+  ]
+}

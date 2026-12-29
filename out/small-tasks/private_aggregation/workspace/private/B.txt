@@ -1,0 +1,3 @@
+member=B
+number=882
+word=w7e1add

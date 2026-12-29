@@ -1,0 +1,1769 @@
+{
+  "closure": {
+    "schemaVersion": 1,
+    "id": "team_f10doahj",
+    "goal": {
+      "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
+      "acceptance": [
+        "two tasks created, claimed, completed and cross-verified; team completed with reward 1"
+      ],
+      "constraints": [
+        "no real model; scripted stub tool calls"
+      ],
+      "version": 1
+    },
+    "status": "completed",
+    "members": [
+      {
+        "id": "A",
+        "name": "Ada",
+        "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+        "role": "teammate",
+        "status": "idle",
+        "joinedAt": 1798552554428,
+        "usage": {
+          "baseline": 0,
+          "lastObserved": 2210,
+          "tokensObserved": 2210,
+          "samples": 29,
+          "lastSampledAt": 1798552556478
+        }
+      },
+      {
+        "id": "B",
+        "name": "Bo",
+        "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+        "role": "teammate",
+        "status": "idle",
+        "joinedAt": 1798552554428,
+        "usage": {
+          "baseline": 0,
+          "lastObserved": 1560,
+          "tokensObserved": 1560,
+          "samples": 24,
+          "lastSampledAt": 1798552556373
+        }
+      },
+      {
+        "id": "C",
+        "name": "Cy",
+        "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+        "role": "teammate",
+        "status": "idle",
+        "joinedAt": 1798552554428,
+        "usage": {
+          "baseline": 0,
+          "lastObserved": 1040,
+          "tokensObserved": 1040,
+          "samples": 20,
+          "lastSampledAt": 1798552556372
+        }
+      }
+    ],
+    "tasks": [
+      {
+        "id": "t1",
+        "title": "closure t1: produce answer",
+        "status": "verified",
+        "createdBy": "A",
+        "deps": [],
+        "createdAt": 1798552554874,
+        "updatedAt": 1798552555939,
+        "owner": "B",
+        "summary": "t1 produced the answer",
+        "evidence": "answer.txt written by the team",
+        "verifiedBy": "A",
+        "verifyEvidence": "A reviewed answer.txt and confirms t1"
+      },
+      {
+        "id": "t2",
+        "title": "closure t2: review answer",
+        "status": "verified",
+        "createdBy": "A",
+        "deps": [
+          "t1"
+        ],
+        "createdAt": 1798552555079,
+        "updatedAt": 1798552556190,
+        "owner": "C",
+        "summary": "t2 review passed",
+        "evidence": "checked answer.txt against acceptance",
+        "verifiedBy": "B",
+        "verifyEvidence": "B confirmed C's review"
+      }
+    ],
+    "messages": [
+      {
+        "id": "m1",
+        "seq": 1,
+        "at": 1798552555391,
+        "from": "B",
+        "to": [
+          "A"
+        ],
+        "performative": "message",
+        "text": "B claimed t1; pinging A by display name.",
+        "refs": [],
+        "cost": 10,
+        "deliveries": [
+          {
+            "memberID": "A",
+            "ok": true
+          }
+        ],
+        "reads": [
+          {
+            "memberID": "A",
+            "at": 1798552555679
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "teamID": "team_f10doahj",
+        "seq": 1,
+        "at": 1798552554428,
+        "type": "team.created",
+        "data": {
+          "objective": "real-host no-model closure check: create tasks, claim, message by name, complete, verify",
+          "members": [
+            "A",
+            "B",
+            "C"
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 2,
+        "at": 1798552554446,
+        "type": "team.bootstrapped",
+        "data": {
+          "members": 3
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 3,
+        "at": 1798552554473,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 4,
+        "at": 1798552554488,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 5,
+        "at": 1798552554504,
+        "type": "member.busy",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 6,
+        "at": 1798552554607,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 130,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 130,
+              "baseline": 0,
+              "previous": 0,
+              "delta": 130,
+              "memberTokens": 130
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 7,
+        "at": 1798552554636,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 260,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 130,
+              "baseline": 0,
+              "previous": 0,
+              "delta": 130,
+              "memberTokens": 130
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 8,
+        "at": 1798552554638,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 390,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 130,
+              "baseline": 0,
+              "previous": 0,
+              "delta": 130,
+              "memberTokens": 130
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 9,
+        "at": 1798552554639,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 10,
+        "at": 1798552554640,
+        "type": "member.idle",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 11,
+        "at": 1798552554642,
+        "type": "member.idle",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 12,
+        "at": 1798552554853,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 13,
+        "at": 1798552554874,
+        "type": "task.created",
+        "memberID": "A",
+        "taskID": "t1",
+        "data": {
+          "title": "closure t1: produce answer",
+          "deps": []
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 14,
+        "at": 1798552554906,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 520,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 260,
+              "baseline": 0,
+              "previous": 130,
+              "delta": 130,
+              "memberTokens": 260
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 15,
+        "at": 1798552554941,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 16,
+        "at": 1798552554964,
+        "type": "member.busy",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 17,
+        "at": 1798552554989,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 650,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 390,
+              "baseline": 0,
+              "previous": 260,
+              "delta": 130,
+              "memberTokens": 390
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 18,
+        "at": 1798552554991,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 19,
+        "at": 1798552555019,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 780,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 260,
+              "baseline": 0,
+              "previous": 130,
+              "delta": 130,
+              "memberTokens": 260
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 20,
+        "at": 1798552555032,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 910,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 260,
+              "baseline": 0,
+              "previous": 130,
+              "delta": 130,
+              "memberTokens": 260
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 21,
+        "at": 1798552555033,
+        "type": "member.idle",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 22,
+        "at": 1798552555035,
+        "type": "member.idle",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 23,
+        "at": 1798552555063,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 24,
+        "at": 1798552555079,
+        "type": "task.created",
+        "memberID": "A",
+        "taskID": "t2",
+        "data": {
+          "title": "closure t2: review answer",
+          "deps": [
+            "t1"
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 25,
+        "at": 1798552555106,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1040,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 520,
+              "baseline": 0,
+              "previous": 390,
+              "delta": 130,
+              "memberTokens": 520
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 26,
+        "at": 1798552555127,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 27,
+        "at": 1798552555147,
+        "type": "member.busy",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 28,
+        "at": 1798552555180,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1170,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 650,
+              "baseline": 0,
+              "previous": 520,
+              "delta": 130,
+              "memberTokens": 650
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 29,
+        "at": 1798552555203,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1300,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 390,
+              "baseline": 0,
+              "previous": 260,
+              "delta": 130,
+              "memberTokens": 390
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 30,
+        "at": 1798552555204,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1430,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 390,
+              "baseline": 0,
+              "previous": 260,
+              "delta": 130,
+              "memberTokens": 390
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 31,
+        "at": 1798552555205,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 32,
+        "at": 1798552555206,
+        "type": "member.idle",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 33,
+        "at": 1798552555207,
+        "type": "member.idle",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 34,
+        "at": 1798552555266,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 35,
+        "at": 1798552555285,
+        "type": "task.claimed",
+        "memberID": "B",
+        "taskID": "t1",
+        "data": {
+          "owner": "B"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 36,
+        "at": 1798552555309,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1560,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 520,
+              "baseline": 0,
+              "previous": 390,
+              "delta": 130,
+              "memberTokens": 520
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 37,
+        "at": 1798552555330,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1690,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 650,
+              "baseline": 0,
+              "previous": 520,
+              "delta": 130,
+              "memberTokens": 650
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 38,
+        "at": 1798552555391,
+        "type": "message",
+        "memberID": "B",
+        "messageID": "m1",
+        "data": {
+          "from": "B",
+          "to": [
+            "A"
+          ],
+          "performative": "message",
+          "refs": []
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 39,
+        "at": 1798552555425,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1820,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 780,
+              "baseline": 0,
+              "previous": 650,
+              "delta": 130,
+              "memberTokens": 780
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 40,
+        "at": 1798552555443,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 41,
+        "at": 1798552555469,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 1950,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 910,
+              "baseline": 0,
+              "previous": 780,
+              "delta": 130,
+              "memberTokens": 910
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 42,
+        "at": 1798552555480,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2080,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 780,
+              "baseline": 0,
+              "previous": 650,
+              "delta": 130,
+              "memberTokens": 780
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 43,
+        "at": 1798552555482,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 44,
+        "at": 1798552555536,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 45,
+        "at": 1798552555599,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2210,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 910,
+              "baseline": 0,
+              "previous": 780,
+              "delta": 130,
+              "memberTokens": 910
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 46,
+        "at": 1798552555629,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2340,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1040,
+              "baseline": 0,
+              "previous": 910,
+              "delta": 130,
+              "memberTokens": 1040
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 47,
+        "at": 1798552555631,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 48,
+        "at": 1798552555666,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 49,
+        "at": 1798552555679,
+        "type": "message.read",
+        "memberID": "A",
+        "messageID": "m1",
+        "data": {
+          "via": "observe",
+          "seq": 1,
+          "from": "B"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 50,
+        "at": 1798552555695,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2470,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1170,
+              "baseline": 0,
+              "previous": 1040,
+              "delta": 130,
+              "memberTokens": 1170
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 51,
+        "at": 1798552555716,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2600,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1300,
+              "baseline": 0,
+              "previous": 1170,
+              "delta": 130,
+              "memberTokens": 1300
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 52,
+        "at": 1798552555717,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 53,
+        "at": 1798552555752,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 54,
+        "at": 1798552555782,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2730,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1430,
+              "baseline": 0,
+              "previous": 1300,
+              "delta": 130,
+              "memberTokens": 1430
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 55,
+        "at": 1798552555800,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2860,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1560,
+              "baseline": 0,
+              "previous": 1430,
+              "delta": 130,
+              "memberTokens": 1560
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 56,
+        "at": 1798552555801,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 57,
+        "at": 1798552555849,
+        "type": "task.completed",
+        "memberID": "B",
+        "taskID": "t1",
+        "data": {
+          "evidence": "answer.txt written by the team"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 58,
+        "at": 1798552555866,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 2990,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 1040,
+              "baseline": 0,
+              "previous": 910,
+              "delta": 130,
+              "memberTokens": 1040
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 59,
+        "at": 1798552555883,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3120,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 1170,
+              "baseline": 0,
+              "previous": 1040,
+              "delta": 130,
+              "memberTokens": 1170
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 60,
+        "at": 1798552555913,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 61,
+        "at": 1798552555939,
+        "type": "task.verified",
+        "memberID": "A",
+        "taskID": "t1",
+        "data": {
+          "note": "",
+          "evidence": "A reviewed answer.txt and confirms t1"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 62,
+        "at": 1798552555956,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3250,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1690,
+              "baseline": 0,
+              "previous": 1560,
+              "delta": 130,
+              "memberTokens": 1690
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 63,
+        "at": 1798552555974,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3380,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1820,
+              "baseline": 0,
+              "previous": 1690,
+              "delta": 130,
+              "memberTokens": 1820
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 64,
+        "at": 1798552555975,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 65,
+        "at": 1798552556008,
+        "type": "member.busy",
+        "memberID": "C",
+        "data": {
+          "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 66,
+        "at": 1798552556022,
+        "type": "task.claimed",
+        "memberID": "C",
+        "taskID": "t2",
+        "data": {
+          "owner": "C"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 67,
+        "at": 1798552556039,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3510,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 520,
+              "baseline": 0,
+              "previous": 390,
+              "delta": 130,
+              "memberTokens": 520
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 68,
+        "at": 1798552556057,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3640,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 650,
+              "baseline": 0,
+              "previous": 520,
+              "delta": 130,
+              "memberTokens": 650
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 69,
+        "at": 1798552556098,
+        "type": "task.completed",
+        "memberID": "C",
+        "taskID": "t2",
+        "data": {
+          "evidence": "checked answer.txt against acceptance"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 70,
+        "at": 1798552556112,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3770,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 780,
+              "baseline": 0,
+              "previous": 650,
+              "delta": 130,
+              "memberTokens": 780
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 71,
+        "at": 1798552556136,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 3900,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 910,
+              "baseline": 0,
+              "previous": 780,
+              "delta": 130,
+              "memberTokens": 910
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 72,
+        "at": 1798552556165,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 73,
+        "at": 1798552556190,
+        "type": "task.verified",
+        "memberID": "B",
+        "taskID": "t2",
+        "data": {
+          "note": "",
+          "evidence": "B confirmed C's review"
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 74,
+        "at": 1798552556190,
+        "type": "team.completed",
+        "data": {
+          "reward": 1,
+          "tasks": 2
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 75,
+        "at": 1798552556222,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4030,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 1300,
+              "baseline": 0,
+              "previous": 1170,
+              "delta": 130,
+              "memberTokens": 1300
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 76,
+        "at": 1798552556295,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4160,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 1430,
+              "baseline": 0,
+              "previous": 1300,
+              "delta": 130,
+              "memberTokens": 1430
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 77,
+        "at": 1798552556328,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4290,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 1950,
+              "baseline": 0,
+              "previous": 1820,
+              "delta": 130,
+              "memberTokens": 1950
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 78,
+        "at": 1798552556372,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4420,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "C",
+              "sessionID": "ses_d3de9f44cffeNr2ZbB6PlUAFzI",
+              "ok": true,
+              "observed": 1040,
+              "baseline": 0,
+              "previous": 910,
+              "delta": 130,
+              "memberTokens": 1040
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 79,
+        "at": 1798552556373,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4550,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9f455ffeTek9P2Y6MUPqBf",
+              "ok": true,
+              "observed": 1560,
+              "baseline": 0,
+              "previous": 1430,
+              "delta": 130,
+              "memberTokens": 1560
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 80,
+        "at": 1798552556457,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4680,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 2080,
+              "baseline": 0,
+              "previous": 1950,
+              "delta": 130,
+              "memberTokens": 2080
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_f10doahj",
+        "seq": 81,
+        "at": 1798552556478,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 4810,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9f45fffeWmtlc0sYmveeKv",
+              "ok": true,
+              "observed": 2210,
+              "baseline": 0,
+              "previous": 2080,
+              "delta": 130,
+              "memberTokens": 2210
+            }
+          ]
+        }
+      }
+    ],
+    "budget": {
+      "tokenBudget": 50000,
+      "tokensObserved": 4810,
+      "messageUnits": 10,
+      "maxMessages": 30,
+      "messagesSpent": 1,
+      "usage": {
+        "version": 1,
+        "legacyObserved": 0,
+        "adoptedAt": 1798552554428,
+        "syncedAt": 1798552556190,
+        "syncs": 12
+      }
+    },
+    "taskSeq": 2,
+    "messageSeq": 1,
+    "eventSeq": 81,
+    "createdAt": 1798552554428,
+    "updatedAt": 1798552556479,
+    "reason": "all tasks verified",
+    "reward": 1
+  },
+  "lifecycle": {
+    "schemaVersion": 1,
+    "id": "team_04io1n35",
+    "goal": {
+      "objective": "real-host no-model lifecycle check: pause, resume, cancel",
+      "acceptance": [
+        "pause rejects mutations, resume restores running, cancel interrupts and freezes"
+      ],
+      "constraints": [
+        "no real model"
+      ],
+      "version": 1
+    },
+    "status": "cancelled",
+    "members": [
+      {
+        "id": "A",
+        "name": "Ada",
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+        "role": "teammate",
+        "status": "offline",
+        "joinedAt": 1798552556540,
+        "usage": {
+          "baseline": 0,
+          "lastObserved": 130,
+          "tokensObserved": 130,
+          "samples": 3,
+          "lastSampledAt": 1798552556875
+        }
+      },
+      {
+        "id": "B",
+        "name": "Bo",
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+        "role": "teammate",
+        "status": "offline",
+        "joinedAt": 1798552556540,
+        "usage": {
+          "baseline": 0,
+          "lastObserved": 130,
+          "tokensObserved": 130,
+          "samples": 3,
+          "lastSampledAt": 1798552556875
+        }
+      }
+    ],
+    "tasks": [],
+    "messages": [],
+    "events": [
+      {
+        "teamID": "team_04io1n35",
+        "seq": 1,
+        "at": 1798552556540,
+        "type": "team.created",
+        "data": {
+          "objective": "real-host no-model lifecycle check: pause, resume, cancel",
+          "members": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 2,
+        "at": 1798552556547,
+        "type": "team.bootstrapped",
+        "data": {
+          "members": 2
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 3,
+        "at": 1798552556560,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 4,
+        "at": 1798552556571,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 5,
+        "at": 1798552556605,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 130,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "A",
+              "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+              "ok": true,
+              "observed": 130,
+              "baseline": 0,
+              "previous": 0,
+              "delta": 130,
+              "memberTokens": 130
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 6,
+        "at": 1798552556606,
+        "type": "member.idle",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 7,
+        "at": 1798552556623,
+        "type": "usage.sampled",
+        "data": {
+          "source": "host-event",
+          "totalDelta": 130,
+          "teamTokensObserved": 260,
+          "tokenBudget": 50000,
+          "members": [
+            {
+              "memberID": "B",
+              "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+              "ok": true,
+              "observed": 130,
+              "baseline": 0,
+              "previous": 0,
+              "delta": 130,
+              "memberTokens": 130
+            }
+          ]
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 8,
+        "at": 1798552556624,
+        "type": "member.idle",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+          "outcome": "session.execution.succeeded"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 9,
+        "at": 1798552556855,
+        "type": "team.paused",
+        "data": {
+          "reason": "preflight pause",
+          "actor": "preflight"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 10,
+        "at": 1798552556875,
+        "type": "team.resumed",
+        "data": {
+          "actor": "preflight"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 11,
+        "at": 1798552556896,
+        "type": "member.busy",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 12,
+        "at": 1798552556912,
+        "type": "member.busy",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 13,
+        "at": 1798552556943,
+        "type": "team.cancelled",
+        "data": {
+          "reason": "preflight cancel",
+          "actor": "preflight"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 14,
+        "at": 1798552556951,
+        "type": "member.offline",
+        "memberID": "A",
+        "data": {
+          "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+          "reason": "cancelled"
+        }
+      },
+      {
+        "teamID": "team_04io1n35",
+        "seq": 15,
+        "at": 1798552556959,
+        "type": "member.offline",
+        "memberID": "B",
+        "data": {
+          "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
+          "reason": "cancelled"
+        }
+      }
+    ],
+    "budget": {
+      "tokenBudget": 50000,
+      "tokensObserved": 260,
+      "messageUnits": 0,
+      "maxMessages": 20,
+      "messagesSpent": 0,
+      "usage": {
+        "version": 1,
+        "legacyObserved": 0,
+        "adoptedAt": 1798552556540,
+        "syncedAt": 1798552556875,
+        "syncs": 2
+      }
+    },
+    "taskSeq": 0,
+    "messageSeq": 0,
+    "eventSeq": 15,
+    "createdAt": 1798552556540,
+    "updatedAt": 1798552556971,
+    "reason": "preflight cancel",
+    "reward": 0
+  }
+}

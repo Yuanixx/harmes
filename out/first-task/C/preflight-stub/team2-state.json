@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "id": "team_tni6gmal",
+  "goal": {
+    "objective": "real-host no-model stub check",
+    "acceptance": [
+      "stub returns OK"
+    ],
+    "constraints": [
+      "no real model"
+    ],
+    "version": 1
+  },
+  "status": "budget_exhausted",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798548400735,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 130,
+        "tokensObserved": 130,
+        "samples": 1,
+        "lastSampledAt": 1798548400841
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_d3e2955a8ffeNkDq5pUDtCmXtI",
+      "role": "teammate",
+      "status": "offline",
+      "joinedAt": 1798548400735,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 0,
+        "tokensObserved": 0,
+        "samples": 0
+      }
+    }
+  ],
+  "tasks": [],
+  "messages": [],
+  "events": [
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 1,
+      "at": 1798548400735,
+      "type": "team.created",
+      "data": {
+        "objective": "real-host no-model stub check",
+        "members": [
+          "A",
+          "B"
+        ]
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 2,
+      "at": 1798548400743,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 2
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 3,
+      "at": 1798548400761,
+      "type": "member.busy",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me"
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 4,
+      "at": 1798548400777,
+      "type": "member.busy",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e2955a8ffeNkDq5pUDtCmXtI"
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 5,
+      "at": 1798548400841,
+      "type": "usage.sampled",
+      "data": {
+        "source": "host-event",
+        "totalDelta": 130,
+        "teamTokensObserved": 130,
+        "tokenBudget": 100,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me",
+            "ok": true,
+            "observed": 130,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 130,
+            "memberTokens": 130
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 6,
+      "at": 1798548400841,
+      "type": "budget.exhausted",
+      "data": {
+        "tokenBudget": 100,
+        "tokensObserved": 130,
+        "messageUnits": 0,
+        "maxMessages": 20,
+        "messagesSpent": 0,
+        "usage": {
+          "version": 1,
+          "legacyObserved": 0,
+          "adoptedAt": 1798548400735,
+          "syncedAt": 1798548400735,
+          "syncs": 0
+        },
+        "reason": "observed token usage reached the team budget",
+        "trigger": "observed_tokens",
+        "observed": 130,
+        "budget": 100,
+        "members": [
+          {
+            "id": "A",
+            "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me",
+            "baseline": 0,
+            "lastObserved": 130,
+            "tokensObserved": 130
+          },
+          {
+            "id": "B",
+            "sessionID": "ses_d3e2955a8ffeNkDq5pUDtCmXtI",
+            "baseline": 0,
+            "lastObserved": 0,
+            "tokensObserved": 0
+          }
+        ]
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 7,
+      "at": 1798548400843,
+      "type": "member.offline",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3e2955b0ffeucv37WoG01Z7Me",
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "teamID": "team_tni6gmal",
+      "seq": 8,
+      "at": 1798548400844,
+      "type": "member.offline",
+      "memberID": "B",
+      "data": {
+        "sessionID": "ses_d3e2955a8ffeNkDq5pUDtCmXtI",
+        "reason": "budget_exhausted"
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 100,
+    "tokensObserved": 130,
+    "messageUnits": 0,
+    "maxMessages": 20,
+    "messagesSpent": 0,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798548400735,
+      "syncedAt": 1798548400735,
+      "syncs": 0
+    }
+  },
+  "taskSeq": 0,
+  "messageSeq": 0,
+  "eventSeq": 8,
+  "createdAt": 1798548400735,
+  "updatedAt": 1798548403588,
+  "reason": "observed token usage reached the team budget",
+  "reward": 0
+}

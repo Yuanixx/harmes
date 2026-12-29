@@ -32,6 +32,33 @@ export interface TeamGoal {
   version: number
 }
 
+/**
+ * Per-member token usage ledger (delta accounting, ADR-0006).
+ *
+ * OpenCode's `Session.Info.tokens` is a session-lifetime cumulative total (verified against
+ * v2.7.0 `packages/core/src/session/projector.ts::applyUsage`: every `session.step.ended` /
+ * `session.usage.recorded` ADDS the step usage to the session row). The team budget must only
+ * count usage that happened during this team run, so each member keeps:
+ *   - baseline      session total at the moment the member joined (excluded from the team budget)
+ *   - lastObserved  high-water mark of the session total seen so far
+ *   - tokensObserved sum of positive deltas above the baseline
+ */
+export interface MemberUsage {
+  /** Session-lifetime cumulative tokens when the baseline was taken; null until first readable. */
+  baseline: number | null
+  /** Highest session-lifetime total observed so far (never lowered, so a rollback cannot double count). */
+  lastObserved: number | null
+  /** Team-attributable tokens counted for this member: sum of positive deltas since baseline. */
+  tokensObserved: number
+  /** Successful usage readings applied to this ledger. */
+  samples?: number
+  lastSampledAt?: number
+  /** Last read error while the session was unreadable; cleared by the next successful reading. */
+  lastError?: string
+  /** Set when a reading went below the high-water mark; cleared once usage passes it again. */
+  rollbackAt?: number
+}
+
 export interface TeamMember {
   id: string
   name: string
@@ -39,6 +66,8 @@ export interface TeamMember {
   role: string
   status: MemberStatus
   joinedAt: number
+  /** Present when the host reports session usage (OpenCode does). Absent in legacy states. */
+  usage?: MemberUsage
 }
 
 export interface TeamTask {
@@ -62,6 +91,12 @@ export interface DeliveryResult {
   error?: string
 }
 
+/** Read receipt: an addressed member acknowledged the message (via `team_observe { markRead: true }`). */
+export interface MessageRead {
+  memberID: string
+  at: number
+}
+
 export interface TeamMessage {
   id: string
   seq: number
@@ -72,19 +107,47 @@ export interface TeamMessage {
   text: string
   refs: string[]
   evidence?: string
-  /** Budget units charged for this message (placeholder estimate until real token usage is wired). */
+  /** Message-size estimate in message units (ceil(text.length / 4)). NOT a real token count. */
   cost: number
   deliveries: DeliveryResult[]
+  /**
+   * Read receipts, one per addressed member that has explicitly read the message.
+   * Absent on legacy messages (written before ADR-0009): those count as unread for every recipient.
+   */
+  reads?: MessageRead[]
+}
+
+export interface TeamUsageLedger {
+  version: 1
+  /** tokensObserved already present in a legacy state before the delta ledger was adopted (0 for new teams). */
+  legacyObserved: number
+  adoptedAt: number
+  /** Last time usage was synced from the host (ms). */
+  syncedAt?: number
+  /** Number of sync passes (observe / mutation / host event). */
+  syncs?: number
 }
 
 export interface TeamBudget {
+  /** Hard cap on real observed token usage (team-attributable deltas, see MemberUsage). */
   tokenBudget: number
-  /** Charged by Harmes itself (message estimate). Placeholder until real usage is the hard limit. */
-  tokensSpent: number
-  /** Sum of real per-session token usage observed via the host, when the host reports it. */
+  /**
+   * Real token usage observed from member sessions and attributed to this team run
+   * (sum of per-member positive deltas above baseline). This is the only quantity compared
+   * against tokenBudget. It is a token count, NOT a currency amount.
+   */
   tokensObserved: number
+  /**
+   * Message-size estimate in "message units" (ceil(text.length / 4) per message), audit only.
+   * It is NOT a real token count and is NOT compared against tokenBudget.
+   */
+  messageUnits: number
+  /** @deprecated Legacy name of `messageUnits` (states written before ADR-0006). Migrated on first write. */
+  tokensSpent?: number
   maxMessages: number
   messagesSpent: number
+  /** Delta ledger metadata; present once usage accounting is active (host reports usage). */
+  usage?: TeamUsageLedger
 }
 
 export interface TeamEvent {

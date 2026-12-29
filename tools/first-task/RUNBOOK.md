@@ -1,7 +1,9 @@
 # 首任务 RUNBOOK（ADR-0003 / ADR-0005）
 
-> 状态：离线演练通过（`dryrun.ts`）；**2026-12-29 已在真实 OpenCode v2.7.0 + `aihub/deepseek-v4.1-flash` 上执行模式 C 两轮**（见 §5）。
+> 状态：离线演练通过（`dryrun.ts`）；**2026-12-29 已在真实 OpenCode v2.7.0 + `aihub/deepseek-v4.1-flash` 上执行模式 C 两轮**（见 §5，均为旧预算口径）。
 > 模式 A（同目标单 Agent 对照）与 B（主 Agent + subagent）**尚未执行**；§5 只记录真的跑过的命令与结果，未执行项仍标 `[未执行]`。
+> **预算账本已改为按成员增量（ADR-0006），闭环最小修复见 ADR-0007，消息已读回执见 ADR-0009**：本地测试 31 + 5 通过；**真实宿主 + 本地 stub provider 无模型预检已通过（J12）**；**真实宿主无模型预检（闭环/生命周期/工具暴露/重启持久化/未读已读）35/35 + 5/5 通过（J19、J21，`node tools/preflight-stub/run.mjs`）**；
+> C 组 run-3 复跑步骤与授权闸门见 §6，状态 `[未执行 / 等待预算授权]`（费用上限未启用：aihub `cost` 恒为 0，见 ADR-0006 决定 6）。
 
 ## 0. 冻结的契约
 
@@ -55,14 +57,16 @@ curl -sS -X POST "$OPENCODE/api/rpc/harmes.team/get" \
 # 2.4 独立验收（成员不可改；每次随机 nonce）
 node tools/first-task/accept.ts out/first-task/C/workspace --out out/first-task/C/acceptance.json
 
-# 2.5 证据包（state.json / events.jsonl / messages.jsonl / acceptance.json / evidence.json / SUMMARY.md）
+# 2.5 证据包（state.json / events.jsonl / messages.jsonl / usage-samples.jsonl / acceptance.json / evidence.json / SUMMARY.md 共 7 文件）
+#     usage-samples.jsonl 来自 state.events 里的 usage.sampled 事件（seq / at / totalDelta / teamTokensObserved / tokenBudget / members[]）
+#     evidence.json 新增 usage 段（mode: "delta-v1" | "legacy"、baseline/lastObserved/tokensObserved、samples、members[].usage）与 budget.messageUnits
 node tools/first-task/record.ts \
-  --state out/first-task/C/state.json \
-  --acceptance out/first-task/C/acceptance.json \
-  --deliverable out/first-task/C/workspace \
-  --out out/first-task/C/evidence \
-  --mode C --driver "OpenCode + default model + Harmes team plugin" \
-  --models '[{"providerID":"<...>","modelID":"<...>"}]'
+  --state out/first-task/C/run-3/state.json \
+  --acceptance out/first-task/C/run-3/acceptance.json \
+  --deliverable out/first-task/C/run-3/workspace \
+  --out out/first-task/C/run-3/evidence \
+  --mode C --run-id run-3 --driver "OpenCode + default model + Harmes team plugin" \
+  --models '[{"providerID":"aihub","modelID":"deepseek-v4.1-flash"}]'
 ```
 
 **停止条件 / 超时**：团队长时间无进展时按 ADR-0003 预算与 `maxMessages` 熔断，或人工 `pause`/`cancel`；
@@ -101,5 +105,69 @@ cwd = `out/first-task/C/workspace`（先放 `.opencode/skills/team-collaboration
 | 原版单 Agent 回归 | 同一服务上 `POST /api/session`（无 `metadata.harmes`、`location=%TEMP%\harmes-baseline\work`、model aihub/deepseek）→ `POST /api/session/:id/prompt` → `POST /api/experimental/session/:id/wait` | 7.6s `succeeded`；2 条 assistant；写出 `baseline.txt`=`OK\n`；累计 31294 tokens；`/api/agent` 仍为默认 7 个（EVIDENCE I7） |
 | A / B 对照 | — | **[未执行]**：A（同目标单 Agent）未跑；B（主 Agent + subagent）未跑；A/B transcript/token 导出脚本仍未实现 |
 
-**遗留**：① 团队从未 `completed`，根因是 `tokensObserved` 逐轮累加三会话的累计上下文用量把预算击穿（口径待定）；② 成员是否读入 `SKILL.md` 未验证；
-③ `session.get` 的 `tokens` 是否含 title/compaction 等辅助调用未拆分；④ 未观测到 `member.idle` 真实事件。
+**遗留**：① 团队从未 `completed`，直接原因是旧预算口径按三会话累计 token（含 cache.read，占 90.5%）之和计量且只在 observe 时结算，run-2 在 10 条消息内击穿 1M 预算；账本已按 ADR-0006 改为按成员增量并在 `session.usage.updated` / 变更前同步，**run-3 尚未验证**；
+② 成员是否读入 `SKILL.md` 未验证；
+③ `session.get` 的 `tokens` 是否含 title/compaction 等辅助调用未拆分（源码显示 title/generate/compaction 的 usage 也累加进同一 `Session.Info.tokens`，因此账本会把它们计入，无法单独排除）；
+④ 未观测到 `member.idle` 真实事件；`session.execution.*` 不进入 state.events（只在宿主事件流中可见）；
+⑤ run-2 协作复核（`docs/EVIDENCE.md` J9）：`t1/t2/t3` 从未被 claim、`t4` 被 A claim 后验收已通过却未 `team_complete`，全队 0 次 `team_complete`/`team_verify`；预算修复不解决协作闭环问题。
+
+## 6. C 组 run-3 复跑准备（[未执行 / 等待预算授权]）
+
+> 状态：`Blocked` —— 预算账本改动已 `Implemented / Unit Tested`，但**授权状态不明确**（任务书要求此时停止所有新模型调用）。
+> 未获明确授权前**不得**启动任何新模型会话；下列步骤仅在用户明确「授权 + 上限 + 模型未变」后执行。
+
+### 6.1 启动前闸门（缺一不启动）
+
+1. **预算修复全绿**：`cd plugin && node --test test/*.test.ts` 31 pass（plugin 16 + budget 15）；`node --test tools/first-task/*.test.ts` 6 pass；`node --test tools/small-tasks/*.test.ts` 4 pass；`python -m unittest discover -s tests` 26 pass；`node tools/first-task/dryrun.ts` OK；`node tools/small-tasks/run.ts` 两任务 OK；`node --check plugin/src/entry.ts` OK。
+   **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）；一键编排 `node tools/preflight-stub/run.mjs` 覆盖插件 active、14/14 `team_*` 工具暴露、闭环（通知/认领/姓名寻址/投递/完成/非作者验证/`completed`+`reward=1`/完成后拒绝且状态不变）、消息未读/已读回执（`markRead:true` → `reads` + `message.read`，ADR-0009）、生命周期（pause/resume/cancel）与重启持久化：verify 35/35 + persist 5/5（EVIDENCE J19、J21，证据 `out/first-task/C/preflight-stub-closure/`）。
+   **验收器隔离**：`accept.ts` 在临时副本内运行（不写原交付目录），nonce 只写正文（ADR-0008、EVIDENCE J16）；run-2 交付物复跑仍 6/6。
+   **CI 闸门**：PR #1（`fix/budget-closure`）四批改动均已验证——run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15、J19、J21）。
+2. **预算授权明确**：用户明确本轮允许真实模型调用，并给出**修正后语义下的有限上限**（`tokenBudget` = 增量 observed tokens 上限，**包含 cache.read**；`maxMessages` = 消息条数上限）。
+   不因 run-1/run-2 失败自动扩大；不无限追加；预算耗尽即停，不自动开第二轮。**费用上限未启用**（aihub `cost` 恒 0，不能作为计费依据）；若用户要求按金额控制，需先提供可靠价格/计费数据，另立 `costBudget`（USD）方案。
+3. **Provider / 模型未变**：仍为 `aihub/deepseek-v4.1-flash`（`opencode.json` 的 `providers.aihub`，隔离配置目录 `%TEMP%\harmes-live`）；不得调用新 Provider 或切换模型。
+4. **契约未变**：`contract.ts` 的 `OBJECTIVE / ACCEPTANCE / CONSTRAINTS / MEMBER_SPECS` 保持 ADR-0003 / ADR-0005 原值；`accept.ts` 标准不放宽。
+5. **新目录干净**：`out/first-task/C/run-3/workspace` 为新建空目录（仅放 `.opencode/skills/team-collaboration/SKILL.md`），若 `run-3` 已存在取下一个可用编号；不覆盖 run-1 / run-2 任何文件；不读取 dry-run fixture 或旧交付物。
+6. **无隐藏会话**：3 名成员各自一个独立根 Session（`parentID:null`），不额外开模型会话；独立验收器不调用模型。
+7. **可安全中止**：RPC `pause` / `cancel` 可用，`OPENCODE` 服务为刚启动的新进程，确认 `/api/plugin` 中 `harmes.team` 为 `active` 且加载的是**本轮修改后的插件代码**。
+
+### 6.2 执行与记录
+
+```bash
+# 6.2.1 新目录 + skill
+mkdir -p out/first-task/C/run-3/workspace/.opencode/skills/team-collaboration
+cp .opencode/skills/team-collaboration/SKILL.md out/first-task/C/run-3/workspace/.opencode/skills/team-collaboration/
+
+# 6.2.2 启动（或复用已运行）隔离的 OpenCode 服务，cwd = out/first-task/C/run-3/workspace
+# 6.2.3 create：members 显式 model=aihub/deepseek-v4.1-flash，tokenBudget / maxMessages 取用户本轮授权值
+#       记录：teamID、3 个 sessionID、模型 ID、起止时间
+# 6.2.4 轮询 get，直到 status ∈ {completed, cancelled, budget_exhausted, failed}
+#       每次 poll 同时落一份 usage 采样（state.budget.usage / members[].usage）
+# 6.2.5 无论结果：保存 state.json → accept.ts 独立验收 → record.ts 生成 7 文件证据包
+node tools/first-task/accept.ts out/first-task/C/run-3/workspace --out out/first-task/C/run-3/acceptance.json
+node tools/first-task/record.ts --state out/first-task/C/run-3/state.json \
+  --acceptance out/first-task/C/run-3/acceptance.json --deliverable out/first-task/C/run-3/workspace \
+  --out out/first-task/C/run-3/evidence --mode C --run-id run-3 \
+  --driver "OpenCode + aihub/deepseek-v4.1-flash + Harmes team plugin" \
+  --models '[{"providerID":"aihub","modelID":"deepseek-v4.1-flash"}]'
+```
+
+### 6.3 复跑后必须回答
+
+- 账本：各成员 `baseline / lastObserved / tokensObserved`、每次 `usage.sampled` 的 `totalDelta`、团队累计是否等于各成员增量之和、有无 `usage.rollback / sample_failed`、`budget.exhausted` 的 `trigger` 与快照。
+- 分离：`budget.tokensObserved`（真实增量）与 `budget.messageUnits`（估算审计）不得混写；不得把 token 数量写成金额。
+- 协作：是否有 ≥2 名成员实质贡献交付物、是否存在重复实现/竞争、消息是否改变计划、是否有非作者验证、任务状态与文件是否一致、`t1/t2/t3` 是否被 claim、是否出现 `team_complete` / `team_verify`。
+- 结论口径：仅当团队真实达到 `completed`（任务非空且全部 `verified`）且独立验收通过，才写「闭环成功 / `reward=1`」；交付物 6/6 但团队未完成，只能写「交付物通过验收 / 团队协作闭环未通过」，且 `budget_exhausted` 不得改写成 `completed`。
+- 熔断即停：不自动提高预算、不立即新开第二次模型运行；保存证据、分析消耗轨迹、独立验收已有交付物，验收结果与团队状态分别报告。
+
+### 6.4 已知限制（复跑前须知）
+
+- 预算计量的是**会话累计 usage 的增量**，含 `cache.read`（run-2 实测约 90.5%）与 title/compaction 等辅助调用，不等于「新内容 token」；不是金额。
+- **费用上限未启用**：aihub 的 `session_v2.cost` 恒为 0.0（run-1/run-2/stub 均如此），不能区分免费与未计价；报告不得把 token 折算成货币。
+- 子会话（subagent）用量不计入成员根会话；若模型自行开 subagent，实际消耗会高于账本。
+- `session.usage.updated` 是 ephemeral 事件，断线可能丢；仍有 observe / 变更前同步 / resume 兜底；重复/乱序事件按幂等/stale 处理。
+- **熔断后冻结**：`budget_exhausted` 后账本不再变化（`observe`/迟到事件均忽略），但被中断的 in-flight 步骤仍可能增加宿主 Session 累计（run-2 差 84811；stub 实测 130 vs 260）；复核以 `budget.exhausted` 快照为准并另查宿主会话。
+- 证据包记录 `state.events`，而 `session.execution.*` 与工具调用明细不在其中；工具调用需从 OpenCode 的 SQLite（`%TEMP%/harmes-live/data/opencode/opencode.db` 的 `session_message` / `session_part`）只读复核。
+- 互斥锁是进程内的；单服务进程下有效，多进程共用同一 KV 不保证。
+- 闭环最小修复（ADR-0007：任务创建通知、id/姓名寻址、`member.offline`、持有任务提示）只在假宿主与 stub 宿主验证机制生效，是否改变真实模型行为需 run-3 验证。
+- 验收器已修（ADR-0008、J16）：检查在临时副本内运行，不写原交付目录；nonce 只写正文，只按文件名匹配的实现会被拒。run-2 交付物复跑 6/6（8633 ms）。
+- 文档与代码状态标注：预算账本与闭环修复为 `Implemented / Unit Tested / Real-host stub-verified`；两批改动均已 `CI Passed`（run `52524993274` 与 `52526419987`，PR #1）；`Live Verified` 需 run-3 之后才能写。

@@ -2,8 +2,10 @@
 /**
  * Independent acceptance harness for the ADR-0003 "local personal knowledge base" task.
  *
- * Six fixed checks (ADR-0005), a fresh random nonce per run, a throwaway temp home for the CLI,
- * and a sandboxed copy of nothing: the harness only runs commands against the delivered directory.
+ * Six fixed checks (ADR-0005), a fresh random nonce per run (written only into document bodies,
+ * never into file names), a throwaway temp home for the CLI, and a throwaway copy of the delivered
+ * directory: the harness never runs commands inside the original deliverable, so acceptance
+ * cannot mutate the evidence directory it is judging.
  *
  *   node tools/first-task/accept.ts <deliverable-dir> [--out report.json]
  *
@@ -12,9 +14,9 @@
  */
 
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, relative, resolve } from "node:path"
+import { basename, join, relative, resolve } from "node:path"
 import { randomBytes } from "node:crypto"
 import { fileURLToPath } from "node:url"
 
@@ -41,6 +43,8 @@ export interface AcceptanceReport {
   schema: "harmes.first-task.acceptance.v1"
   ok: boolean
   dir: string
+  /** True when checks ran on a throwaway copy of `dir` instead of inside `dir` itself. */
+  isolated: boolean
   at: string
   durationMs: number
   nonce: string
@@ -64,6 +68,8 @@ const SKIP_DIRS = new Set([
   "dist",
   "build",
 ])
+/** Not copied into the acceptance sandbox: VCS metadata and prior run data must not leak in. */
+const COPY_SKIP = new Set([".git", ".kb", "__pycache__", ".pytest_cache", ".mypy_cache"])
 
 interface ExecResult {
   ok: boolean
@@ -203,12 +209,24 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
   const started = Date.now()
   const dir = resolve(deliverableDir)
   const nonce = randomBytes(6).toString("hex")
+  const fileTag = randomBytes(6).toString("hex")
   const commands: CommandLogEntry[] = []
   const tempRoot = mkdtempSync(join(tmpdir(), "harmes-accept-"))
   const sandboxHome = join(tempRoot, "home")
   const docsDir = join(tempRoot, "docs")
+  const workDir = join(tempRoot, "deliverable")
   mkdirSync(sandboxHome, { recursive: true })
   mkdirSync(docsDir, { recursive: true })
+  const dirOk = existsSync(dir) && statSync(dir).isDirectory()
+  if (dirOk) {
+    // Copy the deliverable once and run every check inside the copy. Implementations that store
+    // data under the current directory or next to their entry file then write into the copy, so
+    // the delivered directory (kept as evidence) is never mutated by acceptance.
+    cpSync(dir, workDir, {
+      recursive: true,
+      filter: (src) => !COPY_SKIP.has(basename(src)),
+    })
+  }
   // Isolate any data an implementation would put in the user's home directory.
   // PATH stays inherited: test launchers such as npm.cmd and node must remain resolvable.
   const sandboxEnv: Record<string, string> = {
@@ -238,7 +256,6 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
   }
 
   const result = (id: string, title: string, ok: boolean, detail: string): CheckResult => ({ id, title, ok, detail })
-  const dirOk = existsSync(dir) && statSync(dir).isDirectory()
 
   // ---------------------------------------------------------------- 1) own tests (pristine tree)
   const testCommands: string[] = []
@@ -249,7 +266,7 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
     const failures: string[] = []
     const detectPlans = (): Array<{ label: string; execute: () => ExecResult }> => {
       const plans: Array<{ label: string; execute: () => ExecResult }> = []
-      const pkgPath = join(dir, "package.json")
+      const pkgPath = join(workDir, "package.json")
       let pkg: { scripts?: Record<string, string> } | undefined
       if (existsSync(pkgPath)) {
         try {
@@ -261,18 +278,18 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
       if (pkg?.scripts?.test) {
         plans.push({
           label: "npm test",
-          execute: () => log(runShell("npm test", dir, sandboxEnv, 180_000)),
+          execute: () => log(runShell("npm test", workDir, sandboxEnv, 180_000)),
         })
         return plans
       }
-      const files = walkFiles(dir)
+      const files = walkFiles(workDir)
       const pyTests = files.filter((f) => /(^|\/)(test_[^/]+|[^/]+_test)\.py$/.test(f))
       if (pyTests.length > 0) {
-        const probe = spawnSync(PYTHON, ["-c", "import pytest"], { cwd: dir, encoding: "utf8", windowsHide: true })
+        const probe = spawnSync(PYTHON, ["-c", "import pytest"], { cwd: workDir, encoding: "utf8", windowsHide: true })
         if (probe.status === 0) {
           plans.push({
             label: "python -m pytest -q",
-            execute: () => log(run(PYTHON, ["-m", "pytest", "-q"], dir, sandboxEnv, 180_000)),
+            execute: () => log(run(PYTHON, ["-m", "pytest", "-q"], workDir, sandboxEnv, 180_000)),
           })
         } else {
           // unittest discovery: start from the directory that holds the tests (or the project root).
@@ -281,23 +298,23 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
           plans.push({
             label: `python -m unittest discover -s ${startDir}`,
             execute: () =>
-              log(run(PYTHON, ["-m", "unittest", "discover", "-s", startDir], dir, sandboxEnv, 180_000)),
+              log(run(PYTHON, ["-m", "unittest", "discover", "-s", startDir], workDir, sandboxEnv, 180_000)),
           })
         }
       }
       const nodeTests = files.filter((f) => /\.test\.(mjs|cjs|js|ts)$/.test(f))
       if (nodeTests.length > 0) {
-        const absolute = nodeTests.slice(0, 50).map((f) => join(dir, f))
+        const absolute = nodeTests.slice(0, 50).map((f) => join(workDir, f))
         plans.push({
           label: `node --test (${nodeTests.length} files)`,
-          execute: () => log(run(NODE, ["--test", ...absolute], dir, sandboxEnv, 180_000)),
+          execute: () => log(run(NODE, ["--test", ...absolute], workDir, sandboxEnv, 180_000)),
         })
       }
-      if (existsSync(join(dir, "Cargo.toml"))) {
-        plans.push({ label: "cargo test", execute: () => log(run("cargo", ["test"], dir, sandboxEnv, 240_000)) })
+      if (existsSync(join(workDir, "Cargo.toml"))) {
+        plans.push({ label: "cargo test", execute: () => log(run("cargo", ["test"], workDir, sandboxEnv, 240_000)) })
       }
-      if (existsSync(join(dir, "go.mod"))) {
-        plans.push({ label: "go test ./...", execute: () => log(run("go", ["test", "./..."], dir, sandboxEnv, 240_000)) })
+      if (existsSync(join(workDir, "go.mod"))) {
+        plans.push({ label: "go test ./...", execute: () => log(run("go", ["test", "./..."], workDir, sandboxEnv, 240_000)) })
       }
       return plans
     }
@@ -332,11 +349,11 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
   if (!dirOk) {
     readmeCheck = result("readme", "README 用法说明", false, `交付目录不存在：${dir}`)
   } else {
-    const readmeName = ["README.md", "readme.md", "Readme.md"].find((name) => existsSync(join(dir, name)))
+    const readmeName = ["README.md", "readme.md", "Readme.md"].find((name) => existsSync(join(workDir, name)))
     if (!readmeName) {
       readmeCheck = result("readme", "README 用法说明", false, "交付目录根部没有 README.md")
     } else {
-      const text = readFileSync(join(dir, readmeName), "utf8")
+      const text = readFileSync(join(workDir, readmeName), "utf8")
       const lower = text.toLowerCase()
       const missing = ["add", "list", "search", "delete"].filter((word) => !lower.includes(word))
       const ok = text.trim().length >= 200 && missing.length === 0
@@ -352,27 +369,29 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
   }
 
   // ---------------------------------------------------------------- 3) CLI checks
-  const cli = dirOk ? detectCli(dir) : null
+  const cli = dirOk ? detectCli(workDir) : null
   const cliMissingDetail = "未找到可执行 CLI 入口（需要交付目录根部有 kb.mjs / kb.py / kb.ts / kb.js / kb.cmd 之一）"
 
   const runCli = (args: string[]): ExecResult | null => {
     if (!cli) return null
-    const entryPath = join(dir, cli.entry)
-    if (cli.kind === "node") return log(run(NODE, [entryPath, ...args], dir, sandboxEnv, 30_000, `kb ${args.join(" ")}`))
-    if (cli.kind === "python") return log(run(PYTHON, [entryPath, ...args], dir, sandboxEnv, 30_000, `kb ${args.join(" ")}`))
-    return log(runShell([cli.entry, ...args.map(quoteWin)].join(" "), dir, sandboxEnv, 30_000))
+    const entryPath = join(workDir, cli.entry)
+    if (cli.kind === "node") return log(run(NODE, [entryPath, ...args], workDir, sandboxEnv, 30_000, `kb ${args.join(" ")}`))
+    if (cli.kind === "python") return log(run(PYTHON, [entryPath, ...args], workDir, sandboxEnv, 30_000, `kb ${args.join(" ")}`))
+    return log(runShell([cli.entry, ...args.map(quoteWin)].join(" "), workDir, sandboxEnv, 30_000))
   }
 
+  // `nonce` goes into document bodies only; `fileTag` makes file names unpredictable without
+  // ever putting the content nonce into a name. search(nonce) must therefore hit body text.
   const docA = {
-    name: `notes-${nonce}.md`,
+    name: `notes-${fileTag}.md`,
     text: `# 深度学习笔记 ${nonce}\n\n${nonce} 反向传播 与 梯度下降。\n`,
   }
   const docB = {
-    name: `recipes-${nonce}.md`,
+    name: `recipes-${fileTag}.md`,
     text: `# 烘焙食谱 ${nonce}\n\n${nonce} 黄油 与 低筋面粉。\n`,
   }
   const docC = {
-    name: `quantum-${nonce}.md`,
+    name: `quantum-${fileTag}.md`,
     text: `# 量子笔记 ${nonce}\n\n${nonce} 量子纠缠 与 贝尔不等式。\n`,
   }
   const writeDoc = (doc: { name: string; text: string }): string => {
@@ -455,17 +474,18 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
       )
     }
 
-    // ---- no hardcoded data: the nonce existed only in this run's temp documents
+    // ---- no hardcoded data: the nonce existed only in this run's temp document bodies
     {
       const found = nonceSearch
       const names = [docA.name, docB.name, docC.name]
       const allHit = !!found && found.ok && names.every((name) => found!.stdout.includes(name))
-      const ok = allHit && names.every((name) => name.includes(nonce))
+      const contentOnly = names.every((name) => !name.includes(nonce))
+      const ok = allHit && contentOnly
       hardcodeCheck = result(
         "no_hardcoded_data",
         "无硬编码假数据",
         ok,
-        `随机 nonce=${nonce} 只出现在本次临时文档中；search(nonce) ${allHit ? "命中全部 3 篇" : "未命中全部文档"}（写死数据的实现无法命中随机 nonce）`,
+        `随机 nonce=${nonce} 仅写入三篇文档正文（文件名用独立随机标签 ${fileTag}，不含 nonce）；search(nonce) ${allHit ? "命中全部 3 篇" : "未命中全部文档"}（仅按文件名匹配或写死数据的实现无法通过）`,
       )
     }
   }
@@ -475,6 +495,7 @@ export function runAcceptance(deliverableDir: string, options: { keepTemp?: bool
     schema: "harmes.first-task.acceptance.v1",
     ok: checks.every((check) => check.ok),
     dir,
+    isolated: dirOk,
     at: new Date().toISOString(),
     durationMs: Date.now() - started,
     nonce,

@@ -1,78 +1,59 @@
 # Harmes 路线图与下一步
 
-> 更新：2026-12-29 · 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
-> 版本号只是里程碑标签，**不代替验收结果**；状态口径同 `docs/CURRENT-STATUS.md`。
+> 更新：2026-12-29 深夜 · 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
+> 分层与边界见 `docs/ARCHITECTURE.md`；状态口径同 `docs/CURRENT-STATUS.md`（`Implemented` / `Unit Tested` / `Real-host stub-verified` / `Live Verified` / `CI Passed` / `Blocked`）。
+> 版本号只是里程碑标签，**不代替验收结果**；不把 dry-run / stub 验证写成 `Live Verified`。
 
-## 一、版本位置
+## 一、当前进度（截至 2026-12-29）
 
-| 版本 | 目标 | 核心验收 | 状态 |
-|---|---|---|---|
-| v0.2 | Python 协作模拟器 | 26 测试全绿；2 场景 × 4 模式 × 3 种子 benchmark；交互回放 | **已完成（Simulated）** |
-| v0.3 | OpenCode 真实多会话 + 插件团队运行时 | 3 个独立 Session、共享目标、对等通信、自主任务、统一取消/预算；**真实模型跑通一次自主协作** | **进行中**：插件侧 Implemented + Unit Tested（假宿主 11 用例）；真实模型部分 **Blocked**（离线验收/证据链路已就绪并在 dryrun 跑通） |
-| v0.4 | 自主团队运行时 | 动态任务图、成员生命周期、状态机、事件回放 | Planned |
-| v0.5 | 动态团队协作 | 支援/交接/证据质疑/返工/动态协调 | Planned（v0.2 仅在模拟器里验证过机制） |
-| v0.6 | 可靠并发执行 | 文件租约落到真实写入路径、worktree 隔离、预算预留结算、故障恢复 | Planned |
-| v0.7 | 可交互产品 | CLI `opencode harmes`、TUI 团队面板、实时状态与用户干预 | Planned |
-| v0.8 | 多模型与长期记忆 | 真实 Provider 混合编队、四层记忆 | Planned |
-| v0.9 | 完整评估 | 真实模型 benchmark（A/B/C + 消融） | Blocked（付费授权） |
-| v1.0 | 首个正式版本 | 用户可直接使用；上游可持续同步 | Planned |
+| 版本/阶段 | 目标 | 现状 |
+|---|---|---|
+| v0.2 | Python 协作模拟器 | **已完成（Simulated）**：26 测试；2 场景 × 4 模式 benchmark；回放 |
+| v0.3 | OpenCode 真实多会话 + 插件团队运行时 | **进行中**：插件 14 工具 + 9 RPC + KV + SSE；本地 30 用例通过；真实宿主加载 `active`；真实 DeepSeek 模式 C 两轮均 `budget_exhausted`（run-2 交付物独立验收 6/6，`reward=0`）；**从未到达 `completed`** |
+| v0.4 | 团队运行时可靠性与闭环 | **部分**：预算增量账本（ADR-0006）、熔断冻结/离线事件、任务创建通知、id/姓名寻址、view JSON 安全（ADR-0007）；真实宿主 + 本地 stub provider 无模型验证通过（EVIDENCE J12/J13）；**真实宿主无模型预检**覆盖插件加载、14/14 工具暴露、闭环（建任务→通知→认领→按姓名发消息→完成→非作者验证→`completed/reward=1`→完成后拒绝且状态不变）、生命周期（pause/resume/cancel）与重启持久化：verify **35/35** + persist 5/5（含消息未读/已读回执检查，EVIDENCE J19/J21）；消息已读/未读与读取回执（`TeamMessage.reads`、`team_observe {markRead:true}`、`message.read` 事件，ADR-0009）；**CI 验证通过**（PR #1 / runs `52524993274`、`52526419987`，`repo` + `host-compile` 均绿，EVIDENCE J15；预检提交 `0ee2170` 由 run `52528040229` 验证两 job success，J19；已读回执提交 `78ee039` 由 run `52535611847` 验证两 job success，J21） |
+| v0.5 | Skills 与策略资源 | **Planned/部分**：外部 `SKILL.md` 存在；Skill 发现/加载/版本记录与 learned policy 接口未实现 |
+| v0.6 | 评估器与数据导出 | **部分**：accept.ts（6 项 + 随机 nonce 只写正文 + 临时副本隔离 + 负向控制，ADR-0008）+ record.ts（7 文件证据包）；小型任务证据包已把结果/协作指标分表（`result` / `collaboration`），协作段已含消息读取回执（`readReceipts`/`readsByMember`/`messagesFullyRead`/`unreadMessages`，ADR-0009）；仍无 Skill 加载事件、无脱敏训练轨迹 |
+| v0.7 | 可交互产品（CLI/TUI/回放） | Planned |
+| v0.8 | 多模型与长期记忆 | Planned |
+| v0.9 | 完整评估（A/B/C/D 匹配预算） | **Blocked**：需真实模型预算授权、有效费用数据（aihub `cost` 恒 0）与 Git/CI 授权 |
+| v1.0 | 首个正式版本 | Planned |
 
-## 二、阶段状态（M0–M18）
+## 二、分层与当前状态（详见 `docs/ARCHITECTURE.md`）
 
-| 阶段 | 内容 | 状态 | 备注 |
-|---|---|---|---|
-| M0 | 仓库与基线 | 部分 | 基线/许可证/28 workflow 清单已核；**Fork/副本/原版构建基线未做（Blocked）** |
-| M1 | 源码级接入研究 | 完成 | `docs/M1-opencode-architecture.md` + `docs/M2-access-points.md` 更正 |
-| M2 | 真实 Agent 最小协作闭环 | 插件侧完成，真实模型未做 | `plugin/`（Promise API 入参已按源码再核，11 用例）；真实模型 **Blocked** |
-| M3 | 完整团队生命周期 | 部分 | `running ↔ paused` 已实现（pause/resume + 通知 + 拒绝变更）；成员 `working/available/offline` 由会话事件驱动；RESUMING/VERIFYING 等仍 Planned |
-| M4 | 完整对等通信 | 部分（最小） | v0.3 已有 11 种 performative + steer/queue；线程/回复/延迟/合并/去重 Planned |
-| M5 | 共享世界状态 | Planned | v0.2 有模拟版；v0.3 只有 goal/members/tasks/messages/budget |
-| M6 | 自主任务管理 | 部分 | v0.3：建/认领/释放/完成/依赖门禁；拆分合并、阻塞标记、重开 Planned |
-| M7 | 动态协调 | Planned | v0.2 模拟过；v0.3 未做 |
-| M8 | 文件并发与冲突 | Planned | v0.3 未接写入路径；v0.2 只有模拟租约 |
-| M9 | 预算与动态编队 | 部分 | v0.3：消息预算 + 观测用量熔断（按 `TokenUsage.Info` 五字段）；预留-结算、编队 Planned |
-| M10 | 多模型混合 | Planned | 会话创建已预留 `model` 字段透传 |
-| M11 | 团队记忆 | Planned | v0.2 模拟策略记忆 |
-| M12 | 失败恢复 | Planned | v0.3 有 KV 恢复与取消；重试/崩溃/停摆未做 |
-| M13 | 验收与统一收益 | 部分 | v0.3：非作者+证据验证、共享 reward；独立验收器（6 项 + 随机 nonce + 负向控制）离线完成（`tools/first-task/`）；接入真实 OpenCode/首跑 Blocked |
-| M14 | CLI/TUI/回放 | Planned | `out/replay.html` 是 v0.2 模拟器回放 |
-| M15 | 真实模型 benchmark | Blocked | 付费授权 + 真实宿主；RUNBOOK 已写 |
-| M16 | 复盘与持续改进 | Planned | v0.2 有模拟器复盘 |
-| M17 | 工程质量与测试 | 部分 | v0.3 假宿主 11 用例 + 首任务工具链 5 用例 + v0.2 26 测试；故障注入/真实集成测试 Planned |
-| M18 | GitHub 与 CI/CD | Blocked | 等仓库授权；工作流适配清单见 `docs/M2-repo-prep.md` |
+| 层 | 职责 | 状态 |
+|---|---|---|
+| L0 OpenCode 宿主 | Provider/Model/Session/Tools/Storage/Events | 只读核实源码；真实 `serve` 加载 `harmes.team` = active |
+| L1 团队运行时 | 目标/验收、Session 生命周期、收件箱与唤醒、任务图、预算、取消/暂停/恢复、事件证据 | Implemented / Unit Tested（31 例）/ Real-host stub-verified（闭环、生命周期、重启持久化、消息读取回执，J19/J21）；真实模型闭环未验证 |
+| L2 协作工具 | 14 个 `team_*` 工具 | Implemented / Unit Tested；真实宿主 14/14 暴露给模型（stub 请求 `tools` 列表取证，J19） |
+| L3 Skills/策略 | 可发现/加载/版本化的 Skill 资源；未来 learned policy 接口 | **部分**：仅外部 SKILL.md；运行时记录与接口未实现 |
+| L4 评估/数据 | 独立验收、结果/协作指标、轨迹导出、脱敏 | **部分**：accept.ts（沙箱副本 + 正文 nonce）+ record.ts；小型任务 `evidence.json` 已分 `result` / `collaboration`，协作段含消息读取回执（ADR-0009）；仍无 Skill 加载事件、工具/文件事件只在 SQLite |
 
-## 三、两道授权闸门
+## 三、下一阶段（与 `docs/ARCHITECTURE.md` §7 对齐）
 
-**闸门 A（仓库）**：目标仓库、本地 OpenCode 副本路径、开发分支、本地→云端推送授权，四项仍待用户确认（`docs/M2-repo-prep.md`）。
-在此之前**不** Fork、不克隆、不建库、不推送。解除后可立即做：把 `plugin/` 按上游结构落盘 → `bun typecheck` →
-真实 OpenCode 进程内跑集成测试 → 原版回归基线 → 首批 PR（PR01 基线/Actions 适配、PR02 团队会话与生命周期）。
+1. **P0 冻结架构边界**：`docs/ARCHITECTURE.md` 已写；明确运行时 / Skills / 评估数据三层职责，OpenCode 核心只做必要适配。
+2. **P1 闭环与状态同步**：
+   - 已完成：任务创建通知（不计消息预算）、id/姓名寻址与重名/未知错误、`member.offline`、持有任务提示、view 无 undefined（真实宿主 observe RPC 500 修复）、预算账本/熔断时序（ADR-0006/0007）；验收器临时副本隔离 + 正文 nonce（ADR-0008、J16）；真实宿主无模型预检（工具暴露/闭环/生命周期/重启持久化，J19）；消息已读/未读与读取回执（`reads`、`team_observe {markRead:true}`、`message.read`、`unread`/`readBy`，ADR-0009、J21）。
+   - 未做（待排优先级）：`session.execution.*` 与失败工具调用进入可复核轨迹；Skill 发现/加载/版本记录。
+3. **P2 可重复低成本实验环境**：用小型任务验证「独立探索」与「必须汇总私有信息」两种协作需求，自动验收并保存完整事件轨迹；先用 fake/stub 宿主跑通（不花模型费用），再决定真实模型实验。
+   - **已完成（fake 宿主 dryrun）**：`tools/small-tasks/` 两任务契约 + 独立验收 + 结果/协作分表证据 + 脚本全链路（EVIDENCE J17，测试 4/4）；限制：脚本成员、无模型调用、私有文件隔离只是任务约束。
+   - **下一步（Blocked）**：真实模型 A/B/C 复用同一 contracts/accept，需预算授权与费用口径。
+4. **P3 GitHub Skills 作为候选任务与示范来源**：逐个确认许可证、测试可执行性、任务难度与数据隔离。
+5. **P4 匹配预算的基线实验**：A 单 Agent / B 多 Agent 无通信 / C 多 Agent 可通信未训练 / D 共享团队奖励训练；先 A/B/C，再决定是否投入 SFT/RL。需真实模型预算授权与可靠费用数据。
 
-**闸门 B（真实模型费用）**：任何付费模型调用需用户明确授权（模型/Provider、总预算上限）。
-在此之前不发起任何模型 API 请求，真实模型闭环相关项全部保持 `Blocked`，文档中如实标注。
-首跑配置已由开发 Agent 自行定死在 `docs/decisions/ADR-0003-first-real-task.md`，开闸即可执行；工程形态、数据层与 v0.3 口径见 ADR-0001/0002/0004。
+## 四、闸门与当前阻塞
 
-## 四、不依赖闸门、现在就能继续做的事
+- **闸门 A（Git/CI）**：PR #1（`fix/budget-closure`）四批改动均已通过 CI：run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检与证据）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile` 均 **pass**（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）。**PR 未合并，`main` 未改动（仍 `02df93a`）**。
+- **闸门 B（真实模型费用）**：run-3 暂缓；需用户给出修正语义下的 `tokenBudget`（含 cache.read 的成员增量上限）与 `maxMessages`，并确认 Provider/模型仍为 `aihub/deepseek-v4.1-flash`。
+- **费用数据缺口**：run-1/run-2 全部会话 `session_v2.cost = 0.0`，无法区分免费与未计价 → 金额上限未启用；如要按金额控制，需先提供可靠价格/计费数据。
 
-已在本轮完成（2026-12-29 晚）：
+## 五、不依赖闸门、现在就能继续做的事
 
-- [x] **插件贴近真实 OpenCode 语义**：按 v2.7.0 源码再核 Promise API——修正 `session.get/interrupt` 对象入参、
-      `location` 只传 `Location.Ref`、`tokens` 五字段求和；接入 `ctx.options` 默认预算；`ctx.event.subscribe`
-      驱动成员 `working/available/offline`；RPC 补 `actor` 审计与 `pause/resume` 状态机。
-      （`docs/M2-promise-api-verified.md`、11 个插件用例）
-- [x] **为真实模型首跑做准备（不花钱）**：ADR-0005 固定 CLI 契约与 6 项机器检查；独立验收器（随机 nonce、
-      临时 HOME 隔离、负向控制）；证据记录器（6 文件 bundle，`harmes.first-task.evidence.v1`）；假宿主全链路演练
-      `out/first-task/dryrun/`；`RUNBOOK.md`。
-- [x] **v0.2 回归**：Python 26 测试仍全绿；未扩展模拟器场景。
+- Skill 资源登记与加载记录（L3 最小实现：版本固定 + `skill.loaded` 事件 + 对照「用/不用 Skill」）。
+- 评估数据层：把 `session.execution.*` / 工具调用纳入可复核轨迹（或明确从宿主 SQLite 导出）；脱敏训练轨迹导出。
+- 小型合成协作任务的真实模型 A/B/C 实验脚本（P2 契约与验收已就绪；私有文件隔离需先明确是任务约束还是运行时强制）。
+- 验收器后续：把小型任务验收接入统一报告格式、结果分级（`PARTIAL_SUCCESS` 等）。
 
-仍待闸门开后（或授权后）才能做：
+## 六、明确不做
 
-1. 真实 OpenCode 内 `bun typecheck` + 集成测试 + 原版回归基线（需要仓库副本授权）。
-2. 把 `plugin/` 按上游结构落盘并提首批 PR（需要仓库授权；清单 `docs/M2-repo-prep.md`）。
-3. 真实模型 A/B/C 首跑（需要费用授权 + 可运行宿主）：C 组按 `tools/first-task/RUNBOOK.md` 执行；
-   A/B 组需要补「transcript/token 导出」脚本（真实宿主字段未验证，尚未实现）。
-4. M3 之后的完整生命周期（RESUMING/VERIFYING）、线程/回执、共享世界状态、文件租约、动态协调/编队、多模型、长期记忆、CLI/TUI。
-
-## 五、明确不做
-
-- 不再以 Python 模拟器为开发重心；不重写 OpenCode 的模型接入/Session/工具/权限系统；不引入重型多 Agent 框架；
-  不建装饰性 UI（真实闭环前）；不在真实模型跑通前写“团队一定更强”的结论。
+- 不以 Python 模拟器为开发重心；不重写 OpenCode 的模型接入/Session/工具/权限系统；不引入重型多 Agent 框架；不建装饰性 UI。
+- 不在真实模型跑通前写「团队一定更强」；不把运行时规则有效或 Skill 提示有效写成「模型学会协作」；不为了 `reward=1` 放宽预算/验收标准/reward 定义。

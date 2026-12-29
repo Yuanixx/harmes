@@ -10,12 +10,15 @@
 
 import type {
   DeliveryResult,
+  MemberUsage,
   Performative,
   TeamEvent,
   TeamMember,
   TeamMessage,
   TeamState,
   TeamTask,
+  TeamUsageLedger,
+  TeamBudget,
 } from "./types.ts"
 
 export class TeamError extends Error {
@@ -57,7 +60,13 @@ export interface TeamHost {
   }): Promise<void>
   interrupt(sessionID: string): Promise<void>
   emit?(event: TeamEvent): void
-  /** Real token usage of a member session (total). Undefined when the host cannot report it. */
+  /**
+   * Session-lifetime cumulative token total of a member session (OpenCode `Session.Info.tokens`
+   * total = input + output + reasoning + cache.read + cache.write). It is CUMULATIVE, not a
+   * per-call delta: v2.7.0 `SessionProjector.applyUsage` adds every step's usage to the session
+   * row. The runtime converts it to team-attributable deltas (see `syncObservedUsage`).
+   * Undefined when the host cannot report it.
+   */
   usage?(sessionID: string): Promise<number | undefined>
 }
 
@@ -88,8 +97,35 @@ export class KeyedMutex {
   }
 }
 
+/**
+ * Message-size estimate in message units (`ceil(chars / 4)`), used only as an audit figure on
+ * messages. It is NOT a real token count (ADR-0006) and is never compared against tokenBudget.
+ */
 export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4))
+}
+
+/** One member's usage reading, as recorded in `usage.sampled` events. */
+export interface UsageSample {
+  memberID: string
+  sessionID: string
+  ok: boolean
+  /** Session-lifetime total reported by the host for this reading. */
+  observed?: number
+  baseline?: number | null
+  /** High-water mark before this reading. */
+  previous?: number | null
+  /** Positive team-attributable delta counted from this reading (never negative). */
+  delta: number
+  /** Member's cumulative team-attributable total after this reading. */
+  memberTokens: number
+  /** True when the reading went below the high-water mark (delta 0, ledger unchanged). */
+  rollback?: boolean
+  /** True when a stale host event (lower than the high-water mark) was ignored without a rollback record. */
+  stale?: boolean
+  /** True when this reading established a deferred baseline (delta 0). */
+  first?: boolean
+  error?: string
 }
 
 export interface SendInput {
@@ -119,7 +155,16 @@ export interface TeamView {
   reward?: number
   goal: TeamState["goal"]
   you?: { id: string; name: string; role: string; sessionID: string }
-  members: Array<{ id: string; name: string; role: string; status: string; currentTask?: string }>
+  members: Array<{
+    id: string
+    name: string
+    role: string
+    status: string
+    currentTask?: string
+    /** Messages addressed to this member that have no read receipt from them yet. */
+    unread: number
+    usage?: { baseline: number | null; lastObserved: number | null; tokensObserved: number }
+  }>
   tasks: Array<{
     id: string
     title: string
@@ -132,7 +177,14 @@ export interface TeamView {
     verifiedBy?: string
     verifyEvidence?: string
   }>
-  budget: { tokenBudget: number; tokensSpent: number; tokensObserved: number; maxMessages: number; messagesSpent: number }
+  budget: {
+    tokenBudget: number
+    tokensObserved: number
+    messageUnits: number
+    maxMessages: number
+    messagesSpent: number
+    usage?: TeamUsageLedger
+  }
   recentMessages: Array<{
     id: string
     seq: number
@@ -143,7 +195,13 @@ export interface TeamView {
     text: string
     refs: string[]
     evidence?: string
+    /** Members that have recorded a read receipt for this message. */
+    readBy: string[]
   }>
+  /** Unread messages addressed to the calling member (empty when no member context). */
+  unread: { count: number; messageIDs: string[] }
+  /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
+  read?: { count: number; messageIDs: string[] }
 }
 
 export function formatTeamMessage(input: {
@@ -179,13 +237,13 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
   lines.push(
     "",
     `You are ${member.name} (${member.id}), role: ${member.role}. Teammates: ${others.length > 0 ? others.join(", ") : "none yet"}.`,
-    `Team budget: ${state.budget.tokenBudget} budget units, at most ${state.budget.maxMessages} messages.`,
+    `Team budget: at most ${state.budget.tokenBudget} observed tokens (sum of member session usage growth during this run, including cached input reads) and at most ${state.budget.maxMessages} messages.`,
     "",
     "You share one goal and one final team reward with every teammate. Nobody assigns you work:",
     "decide for yourself what is most valuable for the team result.",
     "",
     "Tools (namespace team):",
-    "- team_observe: read the shared state (goal, members, tasks, budget).",
+    "- team_observe: read the shared state (goal, members, tasks, budget, unread messages). Pass markRead:true to record read receipts for messages addressed to you.",
     "- team_create_task / team_claim / team_release / team_complete / team_verify: manage work.",
     "- team_message / team_broadcast / team_propose / team_challenge / team_request_help / team_offer_help / team_handoff: talk and coordinate.",
     "- team_goal: read the current shared goal again (it can change while you work).",
@@ -227,6 +285,7 @@ export class HarmesRuntime {
         outbox.push(event)
         return event
       }
+      this.migrateBudget(state, ev)
       let result: T | undefined
       let failure: unknown
       try {
@@ -242,10 +301,57 @@ export class HarmesRuntime {
     })
   }
 
+  /**
+   * Legacy states (written before ADR-0006) carry `budget.tokensSpent` — a message-size estimate —
+   * and no `budget.messageUnits`. Rename it once, keep the value, and record the migration as an
+   * event so the old accounting is not silently dropped.
+   */
+  private migrateBudget(state: TeamState, ev?: (type: string, fields?: Partial<TeamEvent>) => TeamEvent): void {
+    const budget = state.budget as TeamBudget
+    if (typeof budget.messageUnits !== "number") {
+      const legacy = typeof budget.tokensSpent === "number" ? budget.tokensSpent : 0
+      budget.messageUnits = legacy
+      if (typeof budget.tokensSpent === "number") {
+        ev?.("state.migrated", {
+          data: {
+            field: "budget.tokensSpent",
+            to: "budget.messageUnits",
+            value: legacy,
+            note: "message-size estimate renamed; it is not a real token count",
+          },
+        })
+        delete budget.tokensSpent
+      }
+    }
+  }
+
   private member(state: TeamState, memberID: string): TeamMember {
     const found = state.members.find((m) => m.id === memberID)
     if (!found) throw new TeamError("member_not_found", `member ${memberID} is not in team ${state.id}`)
     return found
+  }
+
+  /**
+   * Resolves a member reference for addressing: canonical member id first, then exact
+   * (case-insensitive) display name. Models sometimes address teammates by name ("Bo") instead
+   * of id ("B"); accepting both avoids silent-looking delivery failures, while ambiguous names
+   * still fail with the valid ids listed.
+   */
+  private resolveMemberRef(state: TeamState, ref: string): TeamMember {
+    const raw = ref.trim()
+    const byID = state.members.find((m) => m.id === raw)
+    if (byID) return byID
+    const lowered = raw.toLowerCase()
+    const byName = state.members.filter((m) => m.name.trim().toLowerCase() === lowered)
+    if (byName.length === 1) return byName[0]
+    if (byName.length > 1) {
+      throw new TeamError(
+        "ambiguous_member",
+        `member name "${raw}" matches several members (${byName.map((m) => m.id).join(", ")}); use a member id`,
+      )
+    }
+    const valid = state.members.map((m) => `${m.id} (${m.name})`).join(", ")
+    throw new TeamError("member_not_found", `member "${raw}" is not in team ${state.id}; valid members: ${valid}`)
   }
 
   private task(state: TeamState, taskID: string): TeamTask {
@@ -256,6 +362,20 @@ export class HarmesRuntime {
 
   private currentTaskOf(state: TeamState, memberID: string): TeamTask | undefined {
     return state.tasks.find((t) => t.owner === memberID && t.status === "claimed")
+  }
+
+  /** Messages whose recipient list includes this member (broadcast recipients are expanded at send time). */
+  private addressedTo(state: TeamState, memberID: string): TeamMessage[] {
+    return state.messages.filter((message) => message.to.includes(memberID))
+  }
+
+  private hasRead(message: TeamMessage, memberID: string): boolean {
+    return (message.reads ?? []).some((read) => read.memberID === memberID)
+  }
+
+  /** Messages addressed to a member that carry no read receipt from that member yet. */
+  private unreadFor(state: TeamState, memberID: string): TeamMessage[] {
+    return this.addressedTo(state, memberID).filter((message) => !this.hasRead(message, memberID))
   }
 
   private requireRunning(state: TeamState): void {
@@ -346,6 +466,41 @@ export class HarmesRuntime {
     if (await this.store.load(teamID)) throw new TeamError("team_exists", `team ${teamID} already exists`)
 
     const now = this.host.now()
+    // Baseline = session-lifetime usage at the moment the member joins. Sessions created by the
+    // install adapter are brand new (0); pre-existing sessions keep their earlier history out of
+    // the team budget. When the reading fails the baseline stays null and is taken on the first
+    // successful sample instead (conservative: unknown history is never charged to the team).
+    const members: TeamMember[] = []
+    for (const m of input.members) {
+      let baseline: number | null = null
+      if (this.host.usage) {
+        try {
+          const value = await this.host.usage(m.sessionID)
+          if (typeof value === "number" && Number.isFinite(value) && value >= 0) baseline = value
+        } catch {
+          baseline = null
+        }
+      }
+      members.push({
+        id: m.id,
+        name: m.name,
+        sessionID: m.sessionID,
+        role: m.role ?? "teammate",
+        status: "available",
+        joinedAt: now,
+        ...(this.host.usage ? { usage: { baseline, lastObserved: baseline, tokensObserved: 0, samples: 0 } } : {}),
+      })
+    }
+    const budget: TeamBudget = {
+      tokenBudget: input.tokenBudget,
+      tokensObserved: 0,
+      messageUnits: 0,
+      maxMessages: input.maxMessages,
+      messagesSpent: 0,
+      ...(this.host.usage
+        ? { usage: { version: 1 as const, legacyObserved: 0, adoptedAt: now, syncedAt: now, syncs: 0 } }
+        : {}),
+    }
     const state: TeamState = {
       schemaVersion: 1,
       id: teamID,
@@ -356,24 +511,11 @@ export class HarmesRuntime {
         version: 1,
       },
       status: "running",
-      members: input.members.map((m) => ({
-        id: m.id,
-        name: m.name,
-        sessionID: m.sessionID,
-        role: m.role ?? "teammate",
-        status: "available",
-        joinedAt: now,
-      })),
+      members,
       tasks: [],
       messages: [],
       events: [],
-      budget: {
-        tokenBudget: input.tokenBudget,
-        tokensSpent: 0,
-        tokensObserved: 0,
-        maxMessages: input.maxMessages,
-        messagesSpent: 0,
-      },
+      budget,
       taskSeq: 0,
       messageSeq: 0,
       eventSeq: 0,
@@ -445,6 +587,10 @@ export class HarmesRuntime {
   async get(teamID: string): Promise<TeamState> {
     const state = await this.store.load(teamID)
     if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+    // Read-only normalisation for legacy states: expose the renamed estimate field without writing.
+    if (typeof state.budget.messageUnits !== "number") {
+      state.budget.messageUnits = typeof state.budget.tokensSpent === "number" ? state.budget.tokensSpent : 0
+    }
     return state
   }
 
@@ -462,52 +608,113 @@ export class HarmesRuntime {
     }))
   }
 
-  async observe(teamID: string, memberID: string, options: { afterSeq?: number } = {}): Promise<TeamView> {
+  async observe(
+    teamID: string,
+    memberID: string,
+    options: { afterSeq?: number; markRead?: boolean } = {},
+  ): Promise<TeamView> {
     return this.tx(teamID, async (state, ev) => {
-      await this.syncObservedUsage(state, ev)
+      // Abrupt terminal states (breaker tripped / cancelled) are frozen: reading must never
+      // mutate the ledger after the breaker snapshot was taken. A completed team keeps normal
+      // accounting (no breaker can trip any more) so late evidence stays readable.
+      if (!this.ledgerFrozen(state)) {
+        try {
+          await this.syncObservedUsage(state, ev, "observe")
+        } catch (error) {
+          // Crossing the budget during a read still returns the (now terminal) view; only real
+          // failures propagate.
+          if (!(error instanceof TeamError) || error.code !== "budget_exhausted") throw error
+        }
+      }
       const member = this.member(state, memberID)
-      return this.view(state, member, options)
+      // Read receipts are opt-in: plain observe only reports unread counts; markRead:true records
+      // one receipt per unread message addressed to this member (never charged to the message budget).
+      // Abrupt terminal teams (cancelled / budget_exhausted) stay strictly read-only: no receipts.
+      let read: { count: number; messageIDs: string[] } | undefined
+      if (options.markRead) {
+        const unread = this.ledgerFrozen(state) ? [] : this.unreadFor(state, memberID)
+        const now = this.host.now()
+        for (const message of unread) {
+          if (!message.reads) message.reads = []
+          message.reads.push({ memberID, at: now })
+          ev("message.read", {
+            memberID,
+            messageID: message.id,
+            data: { via: "observe", seq: message.seq, from: message.from },
+          })
+        }
+        read = { count: unread.length, messageIDs: unread.map((message) => message.id) }
+      }
+      return this.view(state, member, { afterSeq: options.afterSeq, ...(read ? { read } : {}) })
     })
   }
 
-  async observeAsSession(sessionID: string, options: { afterSeq?: number } = {}): Promise<TeamView> {
+  async observeAsSession(
+    sessionID: string,
+    options: { afterSeq?: number; markRead?: boolean } = {},
+  ): Promise<TeamView> {
     const caller = await this.resolveCaller(sessionID)
     return this.observe(caller.teamID, caller.memberID, options)
   }
 
-  private view(state: TeamState, member?: TeamMember, options: { afterSeq?: number } = {}): TeamView {
+  private view(
+    state: TeamState,
+    member?: TeamMember,
+    options: { afterSeq?: number; read?: { count: number; messageIDs: string[] } } = {},
+  ): TeamView {
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
     const messages =
       options.afterSeq !== undefined
         ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
         : state.messages.slice(-12)
+    const unread = member ? this.unreadFor(state, member.id) : []
     return {
       teamID: state.id,
       status: state.status,
-      reason: state.reason,
-      reward: state.reward,
+      ...(state.reason !== undefined ? { reason: state.reason } : {}),
+      ...(state.reward !== undefined ? { reward: state.reward } : {}),
       goal: state.goal,
-      you: member ? { id: member.id, name: member.name, role: member.role, sessionID: member.sessionID } : undefined,
-      members: state.members.map((m) => ({
-        id: m.id,
-        name: m.name,
-        role: m.role,
-        status: m.status,
-        currentTask: this.currentTaskOf(state, m.id)?.id,
-      })),
+      ...(member ? { you: { id: member.id, name: member.name, role: member.role, sessionID: member.sessionID } } : {}),
+      members: state.members.map((m) => {
+        const currentTask = this.currentTaskOf(state, m.id)?.id
+        return {
+          id: m.id,
+          name: m.name,
+          role: m.role,
+          status: m.status,
+          ...(currentTask !== undefined ? { currentTask } : {}),
+          unread: this.unreadFor(state, m.id).length,
+          ...(m.usage
+            ? {
+                usage: {
+                  baseline: m.usage.baseline,
+                  lastObserved: m.usage.lastObserved,
+                  tokensObserved: m.usage.tokensObserved,
+                },
+              }
+            : {}),
+        }
+      }),
       tasks: state.tasks.map((t) => ({
         id: t.id,
         title: t.title,
         status: t.status,
-        owner: t.owner,
+        ...(t.owner !== undefined ? { owner: t.owner } : {}),
         createdBy: t.createdBy,
         deps: t.deps,
-        summary: t.summary,
-        evidence: t.evidence,
-        verifiedBy: t.verifiedBy,
-        verifyEvidence: t.verifyEvidence,
+        ...(t.summary !== undefined ? { summary: t.summary } : {}),
+        ...(t.evidence !== undefined ? { evidence: t.evidence } : {}),
+        ...(t.verifiedBy !== undefined ? { verifiedBy: t.verifiedBy } : {}),
+        ...(t.verifyEvidence !== undefined ? { verifyEvidence: t.verifyEvidence } : {}),
       })),
-      budget: { ...state.budget },
+      budget: {
+        tokenBudget: state.budget.tokenBudget,
+        tokensObserved: state.budget.tokensObserved,
+        messageUnits: state.budget.messageUnits ?? state.budget.tokensSpent ?? 0,
+        maxMessages: state.budget.maxMessages,
+        messagesSpent: state.budget.messagesSpent,
+        ...(state.budget.usage ? { usage: { ...state.budget.usage } } : {}),
+      },
       recentMessages: messages.map((m) => ({
         id: m.id,
         seq: m.seq,
@@ -517,37 +724,292 @@ export class HarmesRuntime {
         performative: m.performative,
         text: m.text,
         refs: m.refs,
-        evidence: m.evidence,
+        ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
+        readBy: (m.reads ?? []).map((read) => read.memberID),
       })),
+      unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
+      ...(options.read ? { read: options.read } : {}),
+    }
+  }
+
+  // ------------------------------------------------------------------ token usage ledger (ADR-0006)
+
+  /** Ensures the team has a delta ledger; legacy states adopt one without losing their old total. */
+  private usageLedger(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): TeamUsageLedger {
+    let ledger = state.budget.usage
+    if (!ledger) {
+      const legacyObserved = state.budget.tokensObserved
+      ledger = {
+        version: 1,
+        legacyObserved,
+        adoptedAt: this.host.now(),
+        syncedAt: this.host.now(),
+        syncs: 0,
+      }
+      state.budget.usage = ledger
+      for (const member of state.members) {
+        if (!member.usage) member.usage = { baseline: null, lastObserved: null, tokensObserved: 0, samples: 0 }
+      }
+      ev("usage.ledger_adopted", {
+        data: {
+          legacyObserved,
+          members: state.members.map((m) => ({ id: m.id, baseline: m.usage?.baseline ?? null })),
+          note: "per-member delta ledger adopted; existing tokensObserved kept as legacyObserved",
+        },
+      })
+    }
+    for (const member of state.members) {
+      if (!member.usage) member.usage = { baseline: null, lastObserved: null, tokensObserved: 0, samples: 0 }
+    }
+    return ledger
+  }
+
+  /** Abrupt terminal states keep the ledger frozen at their final snapshot. */
+  private ledgerFrozen(state: TeamState): boolean {
+    return state.status === "budget_exhausted" || state.status === "cancelled"
+  }
+
+  /**
+   * Applies one session-lifetime reading to a member ledger:
+   *   delta = max(0, current - lastObserved); lastObserved = max(lastObserved, current)
+   * A reading below the high-water mark yields delta 0, never lowers the ledger and never claws
+   * back team usage; growth counts again only after the session total passes the previous
+   * high-water mark. A failed read leaves the ledger untouched.
+   *
+   * `kind` distinguishes an explicit sample (`session.get` via observe/mutation/resume) from a
+   * pushed `session.usage.updated` event. Ephemeral host events can arrive stale or out of order
+   * (the projector reads the session row when publishing, so a later event may carry an earlier
+   * snapshot); a lower event total is treated as stale and ignored silently, NOT as a rollback,
+   * so it never fabricates a `usage.rollback` diagnostic. Genuine backwards readings are still
+   * caught by the next explicit sample.
+   */
+  private applyUsageReading(
+    state: TeamState,
+    member: TeamMember,
+    current: number | undefined,
+    error: string | undefined,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    kind: "sample" | "event" = "sample",
+  ): UsageSample {
+    const now = this.host.now()
+    const usage: MemberUsage =
+      member.usage ?? (member.usage = { baseline: null, lastObserved: null, tokensObserved: 0, samples: 0 })
+    if (typeof current !== "number" || !Number.isFinite(current) || current < 0) {
+      const message = error ?? "host reported no usage for this session"
+      if (usage.lastError === undefined) {
+        usage.lastError = message
+        ev("usage.sample_failed", {
+          memberID: member.id,
+          data: {
+            sessionID: member.sessionID,
+            error: message,
+            note: "ledger for this member is unchanged; unknown usage is not treated as zero",
+          },
+        })
+      }
+      return { memberID: member.id, sessionID: member.sessionID, ok: false, delta: 0, memberTokens: usage.tokensObserved, error: message }
+    }
+    if (usage.lastError !== undefined) {
+      const previousError = usage.lastError
+      delete usage.lastError
+      ev("usage.sample_recovered", {
+        memberID: member.id,
+        data: { sessionID: member.sessionID, observed: current, previousError },
+      })
+    }
+    usage.samples = (usage.samples ?? 0) + 1
+    usage.lastSampledAt = now
+    if (usage.baseline === null || usage.lastObserved === null) {
+      usage.baseline = current
+      usage.lastObserved = current
+      ev("usage.baseline_established", {
+        memberID: member.id,
+        data: { sessionID: member.sessionID, baseline: current, deferred: true },
+      })
+      return {
+        memberID: member.id,
+        sessionID: member.sessionID,
+        ok: true,
+        observed: current,
+        baseline: current,
+        previous: null,
+        delta: 0,
+        memberTokens: usage.tokensObserved,
+        first: true,
+      }
+    }
+    if (current > usage.lastObserved) {
+      const previous = usage.lastObserved
+      const delta = current - previous
+      usage.lastObserved = current
+      usage.tokensObserved += delta
+      state.budget.tokensObserved += delta
+      if (usage.rollbackAt !== undefined) delete usage.rollbackAt
+      return {
+        memberID: member.id,
+        sessionID: member.sessionID,
+        ok: true,
+        observed: current,
+        baseline: usage.baseline,
+        previous,
+        delta,
+        memberTokens: usage.tokensObserved,
+      }
+    }
+    if (current < usage.lastObserved) {
+      if (kind === "event") {
+        return {
+          memberID: member.id,
+          sessionID: member.sessionID,
+          ok: true,
+          observed: current,
+          baseline: usage.baseline,
+          previous: usage.lastObserved,
+          delta: 0,
+          memberTokens: usage.tokensObserved,
+          stale: true,
+        }
+      }
+      if (usage.rollbackAt === undefined) {
+        usage.rollbackAt = now
+        ev("usage.rollback", {
+          memberID: member.id,
+          data: {
+            sessionID: member.sessionID,
+            observed: current,
+            lastObserved: usage.lastObserved,
+            note: "session usage went backwards; no negative delta, team total unchanged, high-water mark kept",
+          },
+        })
+      }
+      return {
+        memberID: member.id,
+        sessionID: member.sessionID,
+        ok: true,
+        observed: current,
+        baseline: usage.baseline,
+        previous: usage.lastObserved,
+        delta: 0,
+        memberTokens: usage.tokensObserved,
+        rollback: true,
+      }
+    }
+    return {
+      memberID: member.id,
+      sessionID: member.sessionID,
+      ok: true,
+      observed: current,
+      baseline: usage.baseline,
+      previous: usage.lastObserved,
+      delta: 0,
+      memberTokens: usage.tokensObserved,
     }
   }
 
   private async syncObservedUsage(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    source: "observe" | "mutation" | "host-event" | "resume" = "observe",
   ): Promise<void> {
     if (!this.host.usage) return
-    let sum = 0
-    let reported = false
+    // budget_exhausted / cancelled are frozen: the breaker snapshot is final evidence, not a live counter.
+    if (this.ledgerFrozen(state)) return
+    const ledger = this.usageLedger(state, ev)
+    const samples: UsageSample[] = []
+    let totalDelta = 0
+    let noteworthy = false
     for (const member of state.members) {
+      let current: number | undefined
+      let error: string | undefined
       try {
-        const total = await this.host.usage(member.sessionID)
-        if (typeof total === "number" && Number.isFinite(total)) {
-          sum += total
-          reported = true
+        current = await this.host.usage(member.sessionID)
+        if (typeof current !== "number" || !Number.isFinite(current)) {
+          current = undefined
+          error = "host returned no usage for this session"
         }
-      } catch {
-        // usage is best effort; never fail a read because a session disappeared
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause)
       }
+      const sample = this.applyUsageReading(state, member, current, error, ev)
+      if (sample.delta > 0) totalDelta += sample.delta
+      if (sample.delta > 0 || sample.rollback || sample.first || !sample.ok) noteworthy = true
+      samples.push(sample)
     }
-    if (!reported) return
-    state.budget.tokensObserved = Math.max(state.budget.tokensObserved, sum)
+    ledger.syncedAt = this.host.now()
+    ledger.syncs = (ledger.syncs ?? 0) + 1
+    if (noteworthy) {
+      ev("usage.sampled", {
+        data: {
+          source,
+          totalDelta,
+          teamTokensObserved: state.budget.tokensObserved,
+          tokenBudget: state.budget.tokenBudget,
+          members: samples,
+        },
+      })
+    }
     if (state.status === "running" && state.budget.tokensObserved >= state.budget.tokenBudget) {
-      try {
-        await this.exhaust(state, ev, "observed token usage reached the team budget")
-      } catch {
-        // State is already marked budget_exhausted; a read should still return the view.
-      }
+      await this.exhaust(state, ev, "observed token usage reached the team budget", {
+        trigger: "observed_tokens",
+        observed: state.budget.tokensObserved,
+        budget: state.budget.tokenBudget,
+      })
+    }
+  }
+
+  /** Syncs observed usage before a mutation so a spent budget blocks new changes and messages. */
+  private async guardBudget(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    if (state.status === "running" || state.status === "paused") {
+      await this.syncObservedUsage(state, ev, "mutation")
+    }
+  }
+
+  /**
+   * Live usage from the host's `session.usage.updated` event (v2.7.0 publishes it after every
+   * `session.step.ended` / `session.usage.recorded` with the session's cumulative tokens).
+   * Best effort: the event stream is volatile, so observe/mutation syncs remain the source of truth.
+   */
+  async noteUsage(sessionID: string, total: number): Promise<void> {
+    if (!this.host.usage) return
+    if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return
+    const teams = await this.store.list()
+    for (const state of teams) {
+      const member = state.members.find((m) => m.sessionID === sessionID)
+      if (!member) continue
+      await this.tx(state.id, async (current, ev) => {
+        // Frozen states ignore late events: an in-flight step finishing after the interrupt
+        // must not move the ledger, re-trip the breaker or emit more events.
+        if (this.ledgerFrozen(current)) return
+        this.usageLedger(current, ev)
+        const target = current.members.find((m) => m.id === member.id)
+        if (!target) return
+        const sample = this.applyUsageReading(current, target, total, undefined, ev, "event")
+        if (sample.delta > 0 || sample.first || !sample.ok) {
+          ev("usage.sampled", {
+            data: {
+              source: "host-event",
+              totalDelta: sample.delta,
+              teamTokensObserved: current.budget.tokensObserved,
+              tokenBudget: current.budget.tokenBudget,
+              members: [sample],
+            },
+          })
+        }
+        if (current.status === "running" && current.budget.tokensObserved >= current.budget.tokenBudget) {
+          await this.exhaust(current, ev, "observed token usage reached the team budget", {
+            trigger: "observed_tokens",
+            observed: current.budget.tokensObserved,
+            budget: current.budget.tokenBudget,
+          })
+        }
+      })
+      return
     }
   }
 
@@ -558,7 +1020,8 @@ export class HarmesRuntime {
     memberID: string,
     input: { title: string; deps?: string[]; id?: string },
   ): Promise<{ state: TeamState; task: TeamTask }> {
-    return this.tx(teamID, (state, ev) => {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       const title = input.title.trim()
@@ -583,12 +1046,24 @@ export class HarmesRuntime {
       }
       state.tasks.push(task)
       ev("task.created", { memberID, taskID: id, data: { title, deps } })
+      // A new task is pushed to the other members as a runtime notice (not charged to the
+      // message budget): in run-2 members observed once before tasks existed and never saw them.
+      const creator = this.member(state, memberID)
+      await this.notice(
+        state,
+        ev,
+        `[Harmes · team ${state.id} · new task ${id}]\n` +
+          `${creator.name} (${creator.id}) created task ${id}: ${title}${deps.length > 0 ? ` (deps: ${deps.join(", ")})` : ""}.\n` +
+          `Call team_observe to see the full task table, then team_claim ${id} if it serves the shared goal.`,
+        { excludeMemberID: memberID, taskID: id },
+      )
       return { state, task }
     })
   }
 
   async claim(teamID: string, memberID: string, taskID: string): Promise<{ state: TeamState; task: TeamTask }> {
-    return this.tx(teamID, (state, ev) => {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       const task = this.task(state, taskID)
@@ -619,7 +1094,8 @@ export class HarmesRuntime {
     memberID: string,
     input: { taskID?: string; reason?: string } = {},
   ): Promise<{ state: TeamState; taskID: string }> {
-    return this.tx(teamID, (state, ev) => {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       const taskID = input.taskID ?? this.currentTaskOf(state, memberID)?.id
@@ -642,29 +1118,30 @@ export class HarmesRuntime {
     memberID: string,
     input: { taskID: string; to: string; note: string },
   ): Promise<{ state: TeamState; message: TeamMessage; task: TeamTask }> {
-    if (memberID === input.to) throw new TeamError("invalid_handoff", "you cannot hand a task to yourself")
     return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
+      const recipient = this.resolveMemberRef(state, input.to)
+      if (recipient.id === memberID) throw new TeamError("invalid_handoff", "you cannot hand a task to yourself")
       const task = this.task(state, input.taskID)
       if (task.owner !== memberID || task.status !== "claimed") {
         throw new TeamError("not_owner", `task ${input.taskID} is not claimed by you`)
       }
-      this.member(state, input.to)
-      if (this.currentTaskOf(state, input.to)) {
-        throw new TeamError("recipient_busy", `${input.to} already holds ${this.currentTaskOf(state, input.to)?.id}`)
+      if (this.currentTaskOf(state, recipient.id)) {
+        throw new TeamError("recipient_busy", `${recipient.id} already holds ${this.currentTaskOf(state, recipient.id)?.id}`)
       }
       const handoffText = `You now own task ${task.id} (${task.title}). Handoff note: ${input.note}`
       // Charge-check before mutating ownership so a budget rejection cannot leave a half-applied handoff.
-      await this.ensureBudget(state, ev, estimateTokens(handoffText))
-      task.owner = input.to
+      await this.ensureBudget(state, ev)
+      task.owner = recipient.id
       task.updatedAt = this.host.now()
       this.member(state, memberID).status = "available"
-      this.member(state, input.to).status = "working"
-      ev("task.handoff", { memberID, taskID: task.id, data: { from: memberID, to: input.to } })
+      this.member(state, recipient.id).status = "working"
+      ev("task.handoff", { memberID, taskID: task.id, data: { from: memberID, to: recipient.id } })
       const { message } = await this.sendLocked(state, ev, memberID, {
         performative: "handoff",
-        to: input.to,
+        to: recipient.id,
         text: handoffText,
         refs: [task.id],
       })
@@ -678,6 +1155,7 @@ export class HarmesRuntime {
     input: { taskID: string; summary: string; evidence?: string },
   ): Promise<{ state: TeamState; task: TeamTask }> {
     return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       const task = this.task(state, input.taskID)
@@ -702,6 +1180,7 @@ export class HarmesRuntime {
     input: { taskID: string; evidence: string; note?: string },
   ): Promise<{ state: TeamState; task: TeamTask }> {
     return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       const task = this.task(state, input.taskID)
@@ -741,6 +1220,7 @@ export class HarmesRuntime {
 
   async send(teamID: string, memberID: string, input: SendInput): Promise<{ state: TeamState; message: TeamMessage }> {
     return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.member(state, memberID)
       return this.sendLocked(state, ev, memberID, input)
@@ -753,6 +1233,7 @@ export class HarmesRuntime {
     input: { to: string; text: string; performative?: Performative; actor?: string },
   ): Promise<{ state: TeamState; message: TeamMessage }> {
     return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
       this.requireRunning(state)
       return this.sendLocked(state, ev, "user", {
         performative: input.performative ?? (input.to === "ALL" ? "broadcast" : "message"),
@@ -785,17 +1266,18 @@ export class HarmesRuntime {
     if (input.to === undefined || input.to === "ALL") {
       recipients = state.members.filter((m) => m.id !== fromID)
     } else {
-      if (input.to === fromID) throw new TeamError("cannot_message_self", "use team_observe or team_create_task instead of messaging yourself")
-      recipients = [this.member(state, input.to)]
+      const target = this.resolveMemberRef(state, input.to)
+      if (target.id === fromID) throw new TeamError("cannot_message_self", "use team_observe or team_create_task instead of messaging yourself")
+      recipients = [target]
     }
     if (recipients.length === 0) throw new TeamError("no_recipients", "there is no teammate to send this message to")
 
     const refs = [...new Set(input.refs ?? [])]
     const cost = estimateTokens(text)
-    await this.ensureBudget(state, ev, cost)
+    await this.ensureBudget(state, ev)
 
     state.budget.messagesSpent += 1
-    state.budget.tokensSpent += cost
+    state.budget.messageUnits = (state.budget.messageUnits ?? 0) + cost
     const seq = ++state.messageSeq
     const message: TeamMessage = {
       id: `m${seq}`,
@@ -852,18 +1334,21 @@ export class HarmesRuntime {
 
   // ------------------------------------------------------------------ budget / lifecycle
 
+  /**
+   * Message-count cap only. The message-size estimate (`messageUnits`) is audit data, NOT real
+   * tokens; the real token cap is enforced from observed session usage (syncObservedUsage).
+   */
   private async ensureBudget(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
-    cost: number,
   ): Promise<void> {
     const nextMessages = state.budget.messagesSpent + 1
-    const nextTokens = state.budget.tokensSpent + cost
-    if (nextMessages <= state.budget.maxMessages && nextTokens <= state.budget.tokenBudget) return
+    if (nextMessages <= state.budget.maxMessages) return
     await this.exhaust(
       state,
       ev,
-      `message budget exceeded (messages ${nextMessages}/${state.budget.maxMessages}, tokens ${nextTokens}/${state.budget.tokenBudget})`,
+      `message budget exceeded (messages ${nextMessages}/${state.budget.maxMessages})`,
+      { trigger: "message_count", messages: nextMessages, maxMessages: state.budget.maxMessages },
     )
   }
 
@@ -871,11 +1356,26 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     reason: string,
+    extra: Record<string, unknown> = {},
   ): Promise<never> {
     state.status = "budget_exhausted"
     state.reason = reason
     state.reward = 0
-    ev("budget.exhausted", { data: { ...state.budget, reason } })
+    ev("budget.exhausted", {
+      data: {
+        ...state.budget,
+        reason,
+        ...extra,
+        // Snapshot of the ledger at the moment the breaker trips, so the evidence is self-contained.
+        members: state.members.map((m) => ({
+          id: m.id,
+          sessionID: m.sessionID,
+          baseline: m.usage?.baseline ?? null,
+          lastObserved: m.usage?.lastObserved ?? null,
+          tokensObserved: m.usage?.tokensObserved ?? 0,
+        })),
+      },
+    })
     await this.interruptAll(state, ev, "budget_exhausted")
     throw new TeamError("budget_exhausted", `team budget exhausted: ${reason}`)
   }
@@ -893,6 +1393,7 @@ export class HarmesRuntime {
         ev("member.interrupt_failed", { memberID: member.id, data: { error: String(error), why } })
       }
       member.status = "offline"
+      ev("member.offline", { memberID: member.id, data: { sessionID: member.sessionID, reason: why } })
     }
   }
 
@@ -900,15 +1401,23 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     text: string,
+    options: { excludeMemberID?: string; taskID?: string } = {},
   ): Promise<void> {
     for (const member of state.members) {
       if (member.status === "offline") continue
+      if (options.excludeMemberID && member.id === options.excludeMemberID) continue
       try {
         await this.host.deliver({
           sessionID: member.sessionID,
           text,
           description: `Harmes team ${state.id}: notice`,
-          metadata: { harmes: { teamID: state.id, kind: "notice" } },
+          metadata: {
+            harmes: {
+              teamID: state.id,
+              kind: "notice",
+              ...(options.taskID ? { taskID: options.taskID } : {}),
+            },
+          },
           delivery: "queue",
         })
       } catch (error) {
@@ -963,6 +1472,8 @@ export class HarmesRuntime {
       }
       state.status = "running"
       state.reason = undefined
+      // Do not wake the team again if the observed usage is already at/over budget.
+      await this.syncObservedUsage(state, ev, "resume")
       ev("team.resumed", { data: { actor: actor ?? "user" } })
       await this.notice(
         state,

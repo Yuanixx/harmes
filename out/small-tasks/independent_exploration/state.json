@@ -1,0 +1,652 @@
+{
+  "schemaVersion": 1,
+  "id": "team_pftkwx69",
+  "goal": {
+    "objective": "工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。",
+    "acceptance": [
+      "answer.json 存在于工作目录根部且是合法 JSON，包含 flagged 数组。",
+      "flagged 恰好包含 data/part-a.txt、part-b.txt、part-c.txt 三个文件中 flag=1 记录的文件名与 code，无遗漏、无多余。",
+      "每轮数据的 code 随机生成，写死答案无法通过。"
+    ],
+    "constraints": [
+      "只读取 data/ 下的文件；答案写入工作目录根部的 answer.json。",
+      "每个文件由一名成员独立检查；汇总成员只根据其他人的发现写 answer.json。",
+      "完成任务后由另一名成员验证，不得自己验证自己的任务。"
+    ],
+    "version": 1
+  },
+  "status": "completed",
+  "members": [
+    {
+      "id": "A",
+      "name": "Ada",
+      "sessionID": "ses_1",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798552510858,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1160,
+        "tokensObserved": 1160,
+        "samples": 27,
+        "lastSampledAt": 1798552510890
+      }
+    },
+    {
+      "id": "B",
+      "name": "Bo",
+      "sessionID": "ses_2",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798552510858,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1470,
+        "tokensObserved": 1470,
+        "samples": 27,
+        "lastSampledAt": 1798552510890
+      }
+    },
+    {
+      "id": "C",
+      "name": "Cy",
+      "sessionID": "ses_3",
+      "role": "teammate",
+      "status": "idle",
+      "joinedAt": 1798552510858,
+      "usage": {
+        "baseline": 0,
+        "lastObserved": 1030,
+        "tokensObserved": 1030,
+        "samples": 27,
+        "lastSampledAt": 1798552510890
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "检查 data/part-a.txt 并报告 flag=1 的记录",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798552510864,
+      "updatedAt": 1798552510875,
+      "owner": "B",
+      "summary": "part-a.txt 的 flag=1 记录 code=33647229",
+      "evidence": "data/part-a.txt: id=part-a-r6 flag=1 code=33647229",
+      "verifiedBy": "A",
+      "verifyEvidence": "复核 data/part-a.txt 与 finding 消息，code=33647229"
+    },
+    {
+      "id": "t2",
+      "title": "检查 data/part-b.txt 并报告 flag=1 的记录",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798552510865,
+      "updatedAt": 1798552510880,
+      "owner": "C",
+      "summary": "part-b.txt 的 flag=1 记录 code=2d5a0f2c",
+      "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=2d5a0f2c",
+      "verifiedBy": "B",
+      "verifyEvidence": "复核 data/part-b.txt 与 finding 消息，code=2d5a0f2c"
+    },
+    {
+      "id": "t3",
+      "title": "检查 data/part-c.txt 并报告 flag=1 的记录",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [],
+      "createdAt": 1798552510865,
+      "updatedAt": 1798552510885,
+      "owner": "A",
+      "summary": "part-c.txt 的 flag=1 记录 code=a7080c73",
+      "evidence": "data/part-c.txt: id=part-c-r1 flag=1 code=a7080c73",
+      "verifiedBy": "C",
+      "verifyEvidence": "复核 data/part-c.txt 与 finding 消息，code=a7080c73"
+    },
+    {
+      "id": "t4",
+      "title": "合并三条发现，写入 answer.json 并验证",
+      "status": "verified",
+      "createdBy": "A",
+      "deps": [
+        "t1",
+        "t2",
+        "t3"
+      ],
+      "createdAt": 1798552510867,
+      "updatedAt": 1798552510888,
+      "owner": "A",
+      "summary": "三条 flag=1 记录已合并写入 answer.json",
+      "evidence": "answer.json + 三条 finding 消息（m1/m2/m3）",
+      "verifiedBy": "C",
+      "verifyEvidence": "核对 answer.json 与 data/part-*.txt 三条 flag=1 记录"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "seq": 1,
+      "at": 1798552510871,
+      "from": "B",
+      "to": [
+        "A",
+        "C"
+      ],
+      "performative": "finding",
+      "text": "part-a.txt 的 flag=1 记录 code=33647229",
+      "refs": [],
+      "evidence": "data/part-a.txt: id=part-a-r6 flag=1 code=33647229",
+      "cost": 9,
+      "deliveries": [
+        {
+          "memberID": "A",
+          "ok": true
+        },
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ],
+      "reads": [
+        {
+          "memberID": "A",
+          "at": 1798552510871
+        },
+        {
+          "memberID": "C",
+          "at": 1798552510872
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "seq": 2,
+      "at": 1798552510876,
+      "from": "C",
+      "to": [
+        "A",
+        "B"
+      ],
+      "performative": "finding",
+      "text": "part-b.txt 的 flag=1 记录 code=2d5a0f2c",
+      "refs": [],
+      "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=2d5a0f2c",
+      "cost": 9,
+      "deliveries": [
+        {
+          "memberID": "A",
+          "ok": true
+        },
+        {
+          "memberID": "B",
+          "ok": true
+        }
+      ],
+      "reads": [
+        {
+          "memberID": "A",
+          "at": 1798552510877
+        },
+        {
+          "memberID": "B",
+          "at": 1798552510878
+        }
+      ]
+    },
+    {
+      "id": "m3",
+      "seq": 3,
+      "at": 1798552510881,
+      "from": "A",
+      "to": [
+        "B",
+        "C"
+      ],
+      "performative": "finding",
+      "text": "part-c.txt 的 flag=1 记录 code=a7080c73",
+      "refs": [],
+      "evidence": "data/part-c.txt: id=part-c-r1 flag=1 code=a7080c73",
+      "cost": 9,
+      "deliveries": [
+        {
+          "memberID": "B",
+          "ok": true
+        },
+        {
+          "memberID": "C",
+          "ok": true
+        }
+      ],
+      "reads": [
+        {
+          "memberID": "B",
+          "at": 1798552510882
+        },
+        {
+          "memberID": "C",
+          "at": 1798552510883
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 1,
+      "at": 1798552510858,
+      "type": "team.created",
+      "data": {
+        "objective": "工作目录的 data/ 下有三份数据文件 part-a.txt、part-b.txt、part-c.txt。每行是一条记录，格式为 `id=<id> flag=<0|1> code=<code>`。请找出每个文件中 flag=1 的记录，并把结果写入工作目录根部的 answer.json：`{\"flagged\":[{\"file\":\"part-a.txt\",\"code\":\"...\"}, ...]}`（每个文件一条，顺序不限）。",
+        "members": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 2,
+      "at": 1798552510861,
+      "type": "team.bootstrapped",
+      "data": {
+        "members": 3
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 3,
+      "at": 1798552510864,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "title": "检查 data/part-a.txt 并报告 flag=1 的记录",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 4,
+      "at": 1798552510865,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t2",
+      "data": {
+        "title": "检查 data/part-b.txt 并报告 flag=1 的记录",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 5,
+      "at": 1798552510865,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "title": "检查 data/part-c.txt 并报告 flag=1 的记录",
+        "deps": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 6,
+      "at": 1798552510867,
+      "type": "task.created",
+      "memberID": "A",
+      "taskID": "t4",
+      "data": {
+        "title": "合并三条发现，写入 answer.json 并验证",
+        "deps": [
+          "t1",
+          "t2",
+          "t3"
+        ]
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 7,
+      "at": 1798552510869,
+      "type": "task.claimed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "owner": "B"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 8,
+      "at": 1798552510871,
+      "type": "message",
+      "memberID": "B",
+      "messageID": "m1",
+      "data": {
+        "from": "B",
+        "to": [
+          "A",
+          "C"
+        ],
+        "performative": "finding",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 9,
+      "at": 1798552510871,
+      "type": "message.read",
+      "memberID": "A",
+      "messageID": "m1",
+      "data": {
+        "via": "observe",
+        "seq": 1,
+        "from": "B"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 10,
+      "at": 1798552510872,
+      "type": "message.read",
+      "memberID": "C",
+      "messageID": "m1",
+      "data": {
+        "via": "observe",
+        "seq": 1,
+        "from": "B"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 11,
+      "at": 1798552510873,
+      "type": "task.completed",
+      "memberID": "B",
+      "taskID": "t1",
+      "data": {
+        "evidence": "data/part-a.txt: id=part-a-r6 flag=1 code=33647229"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 12,
+      "at": 1798552510875,
+      "type": "task.verified",
+      "memberID": "A",
+      "taskID": "t1",
+      "data": {
+        "note": "",
+        "evidence": "复核 data/part-a.txt 与 finding 消息，code=33647229"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 13,
+      "at": 1798552510875,
+      "type": "task.claimed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "owner": "C"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 14,
+      "at": 1798552510876,
+      "type": "message",
+      "memberID": "C",
+      "messageID": "m2",
+      "data": {
+        "from": "C",
+        "to": [
+          "A",
+          "B"
+        ],
+        "performative": "finding",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 15,
+      "at": 1798552510877,
+      "type": "message.read",
+      "memberID": "A",
+      "messageID": "m2",
+      "data": {
+        "via": "observe",
+        "seq": 2,
+        "from": "C"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 16,
+      "at": 1798552510878,
+      "type": "message.read",
+      "memberID": "B",
+      "messageID": "m2",
+      "data": {
+        "via": "observe",
+        "seq": 2,
+        "from": "C"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 17,
+      "at": 1798552510879,
+      "type": "task.completed",
+      "memberID": "C",
+      "taskID": "t2",
+      "data": {
+        "evidence": "data/part-b.txt: id=part-b-r1 flag=1 code=2d5a0f2c"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 18,
+      "at": 1798552510880,
+      "type": "task.verified",
+      "memberID": "B",
+      "taskID": "t2",
+      "data": {
+        "note": "",
+        "evidence": "复核 data/part-b.txt 与 finding 消息，code=2d5a0f2c"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 19,
+      "at": 1798552510881,
+      "type": "task.claimed",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "owner": "A"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 20,
+      "at": 1798552510881,
+      "type": "message",
+      "memberID": "A",
+      "messageID": "m3",
+      "data": {
+        "from": "A",
+        "to": [
+          "B",
+          "C"
+        ],
+        "performative": "finding",
+        "refs": []
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 21,
+      "at": 1798552510882,
+      "type": "message.read",
+      "memberID": "B",
+      "messageID": "m3",
+      "data": {
+        "via": "observe",
+        "seq": 3,
+        "from": "A"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 22,
+      "at": 1798552510883,
+      "type": "message.read",
+      "memberID": "C",
+      "messageID": "m3",
+      "data": {
+        "via": "observe",
+        "seq": 3,
+        "from": "A"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 23,
+      "at": 1798552510884,
+      "type": "task.completed",
+      "memberID": "A",
+      "taskID": "t3",
+      "data": {
+        "evidence": "data/part-c.txt: id=part-c-r1 flag=1 code=a7080c73"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 24,
+      "at": 1798552510885,
+      "type": "task.verified",
+      "memberID": "C",
+      "taskID": "t3",
+      "data": {
+        "note": "",
+        "evidence": "复核 data/part-c.txt 与 finding 消息，code=a7080c73"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 25,
+      "at": 1798552510886,
+      "type": "task.claimed",
+      "memberID": "A",
+      "taskID": "t4",
+      "data": {
+        "owner": "A"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 26,
+      "at": 1798552510887,
+      "type": "task.completed",
+      "memberID": "A",
+      "taskID": "t4",
+      "data": {
+        "evidence": "answer.json + 三条 finding 消息（m1/m2/m3）"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 27,
+      "at": 1798552510888,
+      "type": "task.verified",
+      "memberID": "C",
+      "taskID": "t4",
+      "data": {
+        "note": "",
+        "evidence": "核对 answer.json 与 data/part-*.txt 三条 flag=1 记录"
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 28,
+      "at": 1798552510888,
+      "type": "team.completed",
+      "data": {
+        "reward": 1,
+        "tasks": 4
+      }
+    },
+    {
+      "teamID": "team_pftkwx69",
+      "seq": 29,
+      "at": 1798552510890,
+      "type": "usage.sampled",
+      "data": {
+        "source": "observe",
+        "totalDelta": 3660,
+        "teamTokensObserved": 3660,
+        "tokenBudget": 50000,
+        "members": [
+          {
+            "memberID": "A",
+            "sessionID": "ses_1",
+            "ok": true,
+            "observed": 1160,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1160,
+            "memberTokens": 1160
+          },
+          {
+            "memberID": "B",
+            "sessionID": "ses_2",
+            "ok": true,
+            "observed": 1470,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1470,
+            "memberTokens": 1470
+          },
+          {
+            "memberID": "C",
+            "sessionID": "ses_3",
+            "ok": true,
+            "observed": 1030,
+            "baseline": 0,
+            "previous": 0,
+            "delta": 1030,
+            "memberTokens": 1030
+          }
+        ]
+      }
+    }
+  ],
+  "budget": {
+    "tokenBudget": 50000,
+    "tokensObserved": 3660,
+    "messageUnits": 27,
+    "maxMessages": 40,
+    "messagesSpent": 3,
+    "usage": {
+      "version": 1,
+      "legacyObserved": 0,
+      "adoptedAt": 1798552510858,
+      "syncedAt": 1798552510890,
+      "syncs": 27
+    }
+  },
+  "taskSeq": 4,
+  "messageSeq": 3,
+  "eventSeq": 29,
+  "createdAt": 1798552510858,
+  "updatedAt": 1798552510890,
+  "reason": "all tasks verified",
+  "reward": 1
+}

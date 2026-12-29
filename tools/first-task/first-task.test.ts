@@ -53,6 +53,8 @@ test("acceptance: the fixture deliverable passes all six checks and is detected 
     assert.deepEqual(report.cli, { entry: "kb.mjs", kind: "node" })
     assert.ok(report.testCommands.length >= 1)
     assert.match(report.nonce, /^[0-9a-f]{12}$/)
+    assert.equal(report.isolated, true)
+    assert.equal(existsSync(join(deliverable, ".kb")), false, "acceptance must not write into the deliverable directory")
   })
 })
 
@@ -108,7 +110,29 @@ test("acceptance: a hard-coded fake CLI with passing tests and README is still r
   })
 })
 
-test("record: the evidence bundle contains the six files and a consistent summary", () => {
+test("acceptance: a CLI that searches file names only fails chinese_search and no_hardcoded_data", () => {
+  withTempDir((dir) => {
+    const deliverable = join(dir, "filename-only")
+    cpSync(fixtureDir, deliverable, { recursive: true })
+    const kbPath = join(deliverable, "kb.mjs")
+    const original = readFileSync(kbPath, "utf8")
+    const patched = original.replace(
+      "if (norm(doc.text).includes(query) || norm(doc.name).includes(query))",
+      "if (norm(doc.name).includes(query))",
+    )
+    assert.notEqual(patched, original, "fixture search branch must be patched")
+    writeFileSync(kbPath, patched, "utf8")
+    const report = runAcceptance(deliverable)
+    assert.equal(report.ok, false)
+    const byId = Object.fromEntries(report.checks.map((check) => [check.id, check]))
+    assert.equal(byId.chinese_search.ok, false, "Chinese queries only exist in document bodies")
+    assert.equal(byId.no_hardcoded_data.ok, false, "the content nonce is never in file names")
+    assert.equal(byId.storage.ok, true, "add/list still work; the failure is specifically about content search")
+    assert.equal(existsSync(join(deliverable, ".kb")), false, "acceptance sandbox leaves the deliverable untouched")
+  })
+})
+
+test("record: the evidence bundle contains the seven files and a consistent summary", () => {
   withTempDir((dir) => {
     const deliverable = join(dir, "deliverable")
     cpSync(fixtureDir, deliverable, { recursive: true })
@@ -123,11 +147,26 @@ test("record: the evidence bundle contains the six files and a consistent summar
       members: [{ id: "A", name: "Ada", sessionID: "ses_1", role: "teammate", status: "idle", joinedAt: now }],
       tasks: [],
       messages: [],
-      events: [{ teamID: "team_test", seq: 1, at: now, type: "team.created", data: {} }],
-      budget: { tokenBudget: 100, tokensSpent: 0, tokensObserved: 12, maxMessages: 5, messagesSpent: 0 },
+      events: [
+        { teamID: "team_test", seq: 1, at: now, type: "team.created", data: {} },
+        {
+          teamID: "team_test",
+          seq: 2,
+          at: now + 10,
+          type: "usage.sampled",
+          data: {
+            source: "observe",
+            totalDelta: 12,
+            teamTokensObserved: 12,
+            tokenBudget: 100,
+            members: [{ memberID: "A", sessionID: "ses_1", ok: true, observed: 12, baseline: 0, previous: 0, delta: 12, memberTokens: 12 }],
+          },
+        },
+      ],
+      budget: { tokenBudget: 100, tokensObserved: 12, messageUnits: 0, maxMessages: 5, messagesSpent: 0 },
       taskSeq: 0,
       messageSeq: 0,
-      eventSeq: 1,
+      eventSeq: 2,
       createdAt: now,
       updatedAt: now + 1000,
     }
@@ -139,7 +178,7 @@ test("record: the evidence bundle contains the six files and a consistent summar
       deliverableDir: deliverable,
       meta: { mode: "dryrun", driver: "unit-test", runID: "run-1", notes: ["n1"] },
     })
-    for (const file of ["state.json", "events.jsonl", "messages.jsonl", "acceptance.json", "evidence.json", "SUMMARY.md"]) {
+    for (const file of ["state.json", "events.jsonl", "messages.jsonl", "usage-samples.jsonl", "acceptance.json", "evidence.json", "SUMMARY.md"]) {
       assert.ok(existsSync(join(outDir, file)), `${file} must exist`)
     }
     const evidence = JSON.parse(readFileSync(join(outDir, "evidence.json"), "utf8"))
@@ -149,8 +188,21 @@ test("record: the evidence bundle contains the six files and a consistent summar
     assert.equal(evidence.timing.wallMs, 1000)
     assert.equal(evidence.acceptance.ok, true)
     assert.ok(evidence.deliverable.files >= 3)
-    assert.equal(evidence.counts.events, 1)
-    assert.equal(bundle.files.length, 6)
+    assert.equal(evidence.counts.events, 2)
+    assert.equal(evidence.budget.messageUnits, 0, "messageUnits is exposed separately from observed tokens")
+    assert.equal(evidence.usage.mode, "legacy", "no ledger metadata -> labelled legacy")
+    assert.equal(evidence.usage.samples, 1)
+    assert.equal(evidence.usage.tokenSemantics.includesCacheRead, true, "token ceiling includes cache reads")
+    assert.equal(evidence.usage.tokenSemantics.unit, "tokens (count, not currency)")
+    assert.equal(evidence.usage.costControl.enforced, false, "no cost cap is claimed while cost data is unreliable")
+    const usageLines = readFileSync(join(outDir, "usage-samples.jsonl"), "utf8").trim().split("\n")
+    assert.equal(usageLines.length, 1)
+    const sample = JSON.parse(usageLines[0])
+    assert.equal(sample.seq, 2)
+    assert.equal(sample.totalDelta, 12)
+    assert.equal(sample.members[0].memberID, "A")
+    assert.equal(bundle.files.length, 7)
     assert.match(readFileSync(join(outDir, "SUMMARY.md"), "utf8"), /dryrun/)
+    assert.match(readFileSync(join(outDir, "SUMMARY.md"), "utf8"), /observed tokens 12\/100/)
   })
 })

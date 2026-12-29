@@ -6,7 +6,7 @@
 | 文件 | 作用 |
 |---|---|
 | `contract.ts` | 冻结的目标、6 条验收标准、约束、3 名成员与预算（ADR-0003/0005） |
-| `accept.ts` | 独立验收器：6 项检查，每次运行随机 nonce，临时 HOME 隔离 |
+| `accept.ts` | 独立验收器：6 项检查，每次运行随机 nonce（只写正文），在临时副本内运行不写原交付目录 |
 | `record.ts` | 证据记录器：把团队状态 + 验收报告 + 交付目录打成证据包 |
 | `dryrun.ts` | 全链路演练：FakeOpenCode + 脚本化成员 + `fixture/` 交付物 → 证据包 |
 | `fixture/` | 演练用小型知识库（`kb.mjs` + 测试 + README），仅用于验证验收器与记录器 |
@@ -18,7 +18,7 @@
 
 ```bash
 cd E:/hermes
-node --test tools/first-task/*.test.ts     # 5 tests, pass 5
+node --test tools/first-task/*.test.ts     # 6 tests, pass 6
 node tools/first-task/dryrun.ts            # 全链路演练，产物在 out/first-task/dryrun/
 node tools/first-task/accept.ts <dir> --out acceptance.json   # 单独验收任意交付目录
 node tools/first-task/record.ts --state state.json --acceptance acceptance.json \
@@ -31,7 +31,7 @@ node tools/first-task/record.ts --state state.json --acceptance acceptance.json 
 2. `chinese_search` 中文搜索：独有中文词只命中对应文档；无命中输出为空且退出码 0
 3. `cli_roundtrip` CLI 往返：add → list → search → delete → list
 4. `automated_tests` 自带测试通过（npm test / node --test / pytest / unittest / cargo / go 自动识别）
-5. `no_hardcoded_data` 无硬编码假数据：查询随机 nonce，写死答案必失败
+5. `no_hardcoded_data` 无硬编码假数据：随机 nonce 只写正文（文件名用独立随机标签），`search(nonce)` 必须命中三篇；写死数据或只按文件名匹配必失败
 6. `readme` README.md ≥200 字符且说明四个子命令
 
 **局限**：验收器按约定 CLI 契约工作（见 `contract.ts` 的 `CONSTRAINTS`）；它检查的是可观察行为，不检查实现质量、
