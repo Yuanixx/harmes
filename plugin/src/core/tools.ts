@@ -37,7 +37,7 @@ export function renderView(view: TeamView, teamID: string): string {
         (m) =>
           `${m.id}=${m.name} [${m.status}${m.currentTask ? `:${m.currentTask}` : ""}]${
             m.usage ? ` tokens=${m.usage.tokensObserved}` : ""
-          }`,
+          }${m.unread > 0 ? ` unread=${m.unread}` : ""}`,
       )
       .join(", ")}`,
   )
@@ -65,11 +65,24 @@ export function renderView(view: TeamView, teamID: string): string {
       `You currently own ${held.id} [${held.status}]. When the work is done, call team_complete with a summary and evidence; another member must then call team_verify.`,
     )
   }
+  if (view.read) {
+    lines.push(
+      `Marked read: ${view.read.count}${view.read.count > 0 ? ` (${view.read.messageIDs.join(", ")})` : ""}`,
+    )
+  }
+  if (view.unread.count > 0) {
+    lines.push(
+      `Unread for you: ${view.unread.count} (${view.unread.messageIDs.join(", ")}) — call team_observe with markRead:true to read and acknowledge them.`,
+    )
+  }
   if (view.recentMessages.length > 0) {
     lines.push("Recent messages:")
     for (const m of view.recentMessages) {
       const refs = m.refs.length > 0 ? ` refs=[${m.refs.join(",")}]` : ""
-      lines.push(`- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}: ${m.text.replace(/\s+/g, " ").slice(0, 160)}`)
+      const readBy = m.readBy.length > 0 ? ` readBy=[${m.readBy.join(",")}]` : ""
+      lines.push(
+        `- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}${readBy}: ${m.text.replace(/\s+/g, " ").slice(0, 160)}`,
+      )
     }
   }
   return lines.join("\n")
@@ -82,12 +95,12 @@ export function buildToolSpecs(runtime: HarmesRuntime): ToolSpec[] {
     {
       name: "observe",
       description:
-        "Read the shared team state: goal and acceptance criteria, members and their current tasks, all tasks, remaining budget, recent messages. Call this first and whenever you need to re-orient.",
-      input: object({ afterSeq: optional(S.number()) }),
+        "Read the shared team state: goal and acceptance criteria, members and their current tasks, all tasks, remaining budget, recent messages, and how many messages addressed to you are still unread. Call this first and whenever you need to re-orient. Pass markRead:true to record read receipts for your unread messages (does not cost message budget).",
+      input: object({ afterSeq: optional(S.number()), markRead: optional(S.boolean()) }),
       output: S.any(),
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
-        const view = await runtime.observe(teamID, memberID, { afterSeq: input.afterSeq })
+        const view = await runtime.observe(teamID, memberID, { afterSeq: input.afterSeq, markRead: input.markRead })
         return { output: { view }, content: renderView(view, teamID) }
       },
     },

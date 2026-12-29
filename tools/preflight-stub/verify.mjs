@@ -226,6 +226,51 @@ const deliveredMessage = syntheticA2.find(
 check("A session received the message addressed by name", !!deliveredMessage, `A synthetic items=${syntheticA2.length}`)
 check("message sent by tool returned messageID and resolved recipient", sent.status === "completed" && /^Sent m1 to A\./.test(sent.text), sent.text.slice(0, 120))
 
+// Read receipts (ADR-0009): plain observe reports unread without marking; markRead records receipts + events.
+const observeUnread = await promptTool(cSession("A"), "team_observe", {})
+check(
+  "A observe reports 1 unread message without marking it read",
+  observeUnread.status === "completed" && observeUnread.text.includes("Unread for you: 1 (m1)"),
+  observeUnread.text.split("\n").filter((line) => /Unread|Marked read|#1/.test(line)).join(" | ").slice(0, 220),
+)
+const s2Unread = await rpc("get", { teamID: closureID })
+const m1BeforeRead = s2Unread.messages.find((message) => message.id === "m1")
+check(
+  "plain observe did not record a read receipt",
+  (m1BeforeRead?.reads ?? []).length === 0 && !s2Unread.events.some((event) => event.type === "message.read"),
+  `reads=${JSON.stringify(m1BeforeRead?.reads ?? [])}`,
+)
+const readByTool = await promptTool(cSession("A"), "team_observe", { markRead: true })
+const s2Read = await rpc("get", { teamID: closureID })
+const m1AfterRead = s2Read.messages.find((message) => message.id === "m1")
+const readEvents = s2Read.events.filter((event) => event.type === "message.read")
+check(
+  "team_observe markRead records a read receipt for m1 by A",
+  readByTool.status === "completed" &&
+    readByTool.text.includes("Marked read: 1 (m1)") &&
+    (m1AfterRead?.reads ?? []).some((read) => read.memberID === "A"),
+  `reads=${JSON.stringify(m1AfterRead?.reads ?? [])}`,
+)
+check(
+  "message.read event records member, message and via=observe",
+  readEvents.length === 1 &&
+    readEvents[0].memberID === "A" &&
+    readEvents[0].messageID === "m1" &&
+    readEvents[0].data?.via === "observe",
+  JSON.stringify(readEvents),
+)
+const readAgain = await promptTool(cSession("A"), "team_observe", { markRead: true })
+const s2ReadAgain = await rpc("get", { teamID: closureID })
+check(
+  "markRead is idempotent and read receipts are not charged to the message budget",
+  readAgain.status === "completed" &&
+    readAgain.text.includes("Marked read: 0") &&
+    (s2ReadAgain.messages.find((message) => message.id === "m1")?.reads?.length ?? 0) === 1 &&
+    s2ReadAgain.events.filter((event) => event.type === "message.read").length === 1 &&
+    s2ReadAgain.budget.messagesSpent === 1,
+  `reads=${JSON.stringify(s2ReadAgain.messages.find((message) => message.id === "m1")?.reads ?? [])} events=${s2ReadAgain.events.filter((event) => event.type === "message.read").length} messagesSpent=${s2ReadAgain.budget.messagesSpent}`,
+)
+
 // 3) B completes t1; A verifies t1 (non-author)
 const completed1 = await promptTool(cSession("B"), "team_complete", { task: "t1", summary: "t1 produced the answer", evidence: "answer.txt written by the team" })
 check("tool team_complete executed by B", completed1.status === "completed", completed1.text.slice(0, 120))
@@ -247,6 +292,7 @@ const eventTypes = closureFinal.events.map((event) => event.type)
 check("team reached completed with reward=1", closureFinal.status === "completed" && closureFinal.reward === 1, `status=${closureFinal.status} reward=${closureFinal.reward}`)
 check("both tasks verified, non-author verifiers", closureFinal.tasks.length === 2 && closureFinal.tasks.every((task) => task.status === "verified" && task.verifiedBy && task.verifiedBy !== task.owner), JSON.stringify(closureFinal.tasks.map((task) => [task.id, task.owner, task.verifiedBy])))
 check("event sequence records task lifecycle and completion", ["task.created", "task.claimed", "task.completed", "task.verified", "team.completed"].every((type) => eventTypes.includes(type)), JSON.stringify(eventTypes))
+check("event sequence records the message read receipt", eventTypes.includes("message.read") && closureFinal.messages.every((message) => message.reads?.some((read) => read.memberID === "A")), JSON.stringify(closureFinal.messages.map((message) => ({ id: message.id, reads: message.reads ?? [] }))))
 
 // 5) post-completion mutation must be rejected and not change team state.
 // The rejected call still runs a session turn, so session-activity events (member.busy /

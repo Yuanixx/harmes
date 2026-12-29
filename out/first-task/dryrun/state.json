@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_ub5npucv",
+  "id": "team_1wpt74wg",
   "goal": {
     "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
     "acceptance": [
@@ -28,13 +28,13 @@
       "sessionID": "ses_1",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798549279156,
+      "joinedAt": 1798552511809,
       "usage": {
         "baseline": 0,
         "lastObserved": 1450,
         "tokensObserved": 1450,
         "samples": 18,
-        "lastSampledAt": 1798549279176
+        "lastSampledAt": 1798552511826
       }
     },
     {
@@ -43,13 +43,13 @@
       "sessionID": "ses_2",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798549279156,
+      "joinedAt": 1798552511809,
       "usage": {
         "baseline": 0,
         "lastObserved": 1370,
         "tokensObserved": 1370,
         "samples": 18,
-        "lastSampledAt": 1798549279176
+        "lastSampledAt": 1798552511826
       }
     },
     {
@@ -58,13 +58,13 @@
       "sessionID": "ses_3",
       "role": "teammate",
       "status": "idle",
-      "joinedAt": 1798549279156,
+      "joinedAt": 1798552511809,
       "usage": {
         "baseline": 0,
         "lastObserved": 1110,
         "tokensObserved": 1110,
         "samples": 18,
-        "lastSampledAt": 1798549279176
+        "lastSampledAt": 1798552511826
       }
     }
   ],
@@ -75,8 +75,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798549279161,
-      "updatedAt": 1798549279171,
+      "createdAt": 1798552511813,
+      "updatedAt": 1798552511821,
       "owner": "B",
       "summary": "kb.mjs 用本地 JSON 文件持久化文档，实现 add/list，重复 add 同一路径视为更新。",
       "evidence": "fixture/kb.mjs + fixture/test/kb.test.mjs",
@@ -89,8 +89,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798549279161,
-      "updatedAt": 1798549279173,
+      "createdAt": 1798552511813,
+      "updatedAt": 1798552511823,
       "owner": "C",
       "summary": "search 按子串匹配正文与文件名，中文可用；无命中输出为空且退出码 0。",
       "evidence": "fixture/kb.mjs search 分支（toLowerCase + includes）",
@@ -103,8 +103,8 @@
       "status": "verified",
       "createdBy": "A",
       "deps": [],
-      "createdAt": 1798549279162,
-      "updatedAt": 1798549279176,
+      "createdAt": 1798552511814,
+      "updatedAt": 1798552511825,
       "owner": "A",
       "summary": "delete 按 add 的同一路径删除；README 写明四个子命令；自带 node --test 自动化测试。",
       "evidence": "fixture/README.md + fixture/test/kb.test.mjs",
@@ -116,7 +116,7 @@
     {
       "id": "m1",
       "seq": 1,
-      "at": 1798549279163,
+      "at": 1798552511815,
       "from": "A",
       "to": [
         "B",
@@ -140,7 +140,7 @@
     {
       "id": "m2",
       "seq": 2,
-      "at": 1798549279165,
+      "at": 1798552511816,
       "from": "B",
       "to": [
         "A",
@@ -165,7 +165,7 @@
     {
       "id": "m3",
       "seq": 3,
-      "at": 1798549279166,
+      "at": 1798552511817,
       "from": "C",
       "to": [
         "A",
@@ -192,7 +192,7 @@
     {
       "id": "m4",
       "seq": 4,
-      "at": 1798549279167,
+      "at": 1798552511818,
       "from": "A",
       "to": [
         "C"
@@ -211,9 +211,9 @@
   ],
   "events": [
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 1,
-      "at": 1798549279156,
+      "at": 1798552511809,
       "type": "team.created",
       "data": {
         "objective": "从零实现一个本地个人知识库 CLI（在当前工作目录内交付）：支持添加、列出、搜索、删除文档，其中搜索必须对中文可用；自带自动化测试与一份 README。",
@@ -225,18 +225,18 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 2,
-      "at": 1798549279157,
+      "at": 1798552511810,
       "type": "team.bootstrapped",
       "data": {
         "members": 3
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 3,
-      "at": 1798549279161,
+      "at": 1798552511813,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t1",
@@ -246,9 +246,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 4,
-      "at": 1798549279161,
+      "at": 1798552511813,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t2",
@@ -258,9 +258,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 5,
-      "at": 1798549279162,
+      "at": 1798552511814,
       "type": "task.created",
       "memberID": "A",
       "taskID": "t3",
@@ -270,9 +270,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 6,
-      "at": 1798549279163,
+      "at": 1798552511815,
       "type": "message",
       "memberID": "A",
       "messageID": "m1",
@@ -287,9 +287,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 7,
-      "at": 1798549279165,
+      "at": 1798552511816,
       "type": "message",
       "memberID": "B",
       "messageID": "m2",
@@ -304,9 +304,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 8,
-      "at": 1798549279166,
+      "at": 1798552511817,
       "type": "message",
       "memberID": "C",
       "messageID": "m3",
@@ -323,9 +323,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 9,
-      "at": 1798549279167,
+      "at": 1798552511818,
       "type": "message",
       "memberID": "A",
       "messageID": "m4",
@@ -339,9 +339,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 10,
-      "at": 1798549279168,
+      "at": 1798552511819,
       "type": "task.claimed",
       "memberID": "B",
       "taskID": "t1",
@@ -350,9 +350,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 11,
-      "at": 1798549279170,
+      "at": 1798552511820,
       "type": "task.completed",
       "memberID": "B",
       "taskID": "t1",
@@ -361,9 +361,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 12,
-      "at": 1798549279171,
+      "at": 1798552511821,
       "type": "task.verified",
       "memberID": "A",
       "taskID": "t1",
@@ -373,9 +373,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 13,
-      "at": 1798549279172,
+      "at": 1798552511821,
       "type": "task.claimed",
       "memberID": "C",
       "taskID": "t2",
@@ -384,9 +384,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 14,
-      "at": 1798549279172,
+      "at": 1798552511822,
       "type": "task.completed",
       "memberID": "C",
       "taskID": "t2",
@@ -395,9 +395,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 15,
-      "at": 1798549279173,
+      "at": 1798552511823,
       "type": "task.verified",
       "memberID": "B",
       "taskID": "t2",
@@ -407,9 +407,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 16,
-      "at": 1798549279174,
+      "at": 1798552511823,
       "type": "task.claimed",
       "memberID": "A",
       "taskID": "t3",
@@ -418,9 +418,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 17,
-      "at": 1798549279175,
+      "at": 1798552511824,
       "type": "task.completed",
       "memberID": "A",
       "taskID": "t3",
@@ -429,9 +429,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 18,
-      "at": 1798549279176,
+      "at": 1798552511825,
       "type": "task.verified",
       "memberID": "C",
       "taskID": "t3",
@@ -441,9 +441,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 19,
-      "at": 1798549279176,
+      "at": 1798552511825,
       "type": "team.completed",
       "data": {
         "reward": 1,
@@ -451,9 +451,9 @@
       }
     },
     {
-      "teamID": "team_ub5npucv",
+      "teamID": "team_1wpt74wg",
       "seq": 20,
-      "at": 1798549279176,
+      "at": 1798552511826,
       "type": "usage.sampled",
       "data": {
         "source": "observe",
@@ -504,16 +504,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798549279156,
-      "syncedAt": 1798549279176,
+      "adoptedAt": 1798552511809,
+      "syncedAt": 1798552511826,
       "syncs": 18
     }
   },
   "taskSeq": 3,
   "messageSeq": 4,
   "eventSeq": 20,
-  "createdAt": 1798549279156,
-  "updatedAt": 1798549279177,
+  "createdAt": 1798552511809,
+  "updatedAt": 1798552511826,
   "reason": "all tasks verified",
   "reward": 1
 }

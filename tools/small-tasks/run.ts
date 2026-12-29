@@ -110,6 +110,8 @@ export async function runSmallTask(taskID: SmallTaskID, options: { outDir?: stri
       text: `part-a.txt 的 flag=1 记录 code=${foundA.code}`,
       evidence: `data/part-a.txt: ${foundA.line}`,
     })
+    await call("A", "observe", { markRead: true })
+    await call("C", "observe", { markRead: true })
     await call("B", "complete", {
       task: t1,
       summary: `part-a.txt 的 flag=1 记录 code=${foundA.code}`,
@@ -123,6 +125,8 @@ export async function runSmallTask(taskID: SmallTaskID, options: { outDir?: stri
       text: `part-b.txt 的 flag=1 记录 code=${foundB.code}`,
       evidence: `data/part-b.txt: ${foundB.line}`,
     })
+    await call("A", "observe", { markRead: true })
+    await call("B", "observe", { markRead: true })
     await call("C", "complete", {
       task: t2,
       summary: `part-b.txt 的 flag=1 记录 code=${foundB.code}`,
@@ -136,6 +140,8 @@ export async function runSmallTask(taskID: SmallTaskID, options: { outDir?: stri
       text: `part-c.txt 的 flag=1 记录 code=${foundC.code}`,
       evidence: `data/part-c.txt: ${foundC.line}`,
     })
+    await call("B", "observe", { markRead: true })
+    await call("C", "observe", { markRead: true })
     await call("A", "complete", {
       task: t3,
       summary: `part-c.txt 的 flag=1 记录 code=${foundC.code}`,
@@ -177,6 +183,8 @@ export async function runSmallTask(taskID: SmallTaskID, options: { outDir?: stri
 
     await call("A", "message", { to: "B", text: `我的私有线索：number=${clueA.number} word=${clueA.word}` })
     await call("C", "message", { to: "B", text: `我的私有线索：number=${clueC.number} word=${clueC.word}` })
+    // B explicitly reads the clues before using them (read receipts are opt-in, ADR-0009).
+    await call("B", "observe", { markRead: true })
 
     await call("B", "claim", { task: t1 })
     const sum = clueA.number + clueB.number + clueC.number

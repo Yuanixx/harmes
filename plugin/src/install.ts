@@ -312,7 +312,8 @@ export async function installHarmes(
     create: createTeam,
     get: (input) => runtime.get(input.teamID),
     list: async () => ({ teams: await runtime.listSummaries() }),
-    observe: (input) => runtime.observe(input.teamID, input.memberID, { afterSeq: input.afterSeq }),
+    observe: (input) =>
+      runtime.observe(input.teamID, input.memberID, { afterSeq: input.afterSeq, markRead: input.markRead }),
     cancel: async (input) => {
       const state = await runtime.cancel(input.teamID, input.reason, input.actor)
       return { teamID: state.id, status: state.status, reward: state.reward ?? null }

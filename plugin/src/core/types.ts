@@ -91,6 +91,12 @@ export interface DeliveryResult {
   error?: string
 }
 
+/** Read receipt: an addressed member acknowledged the message (via `team_observe { markRead: true }`). */
+export interface MessageRead {
+  memberID: string
+  at: number
+}
+
 export interface TeamMessage {
   id: string
   seq: number
@@ -104,6 +110,11 @@ export interface TeamMessage {
   /** Message-size estimate in message units (ceil(text.length / 4)). NOT a real token count. */
   cost: number
   deliveries: DeliveryResult[]
+  /**
+   * Read receipts, one per addressed member that has explicitly read the message.
+   * Absent on legacy messages (written before ADR-0009): those count as unread for every recipient.
+   */
+  reads?: MessageRead[]
 }
 
 export interface TeamUsageLedger {

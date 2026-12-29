@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "team_876sffij",
+  "id": "team_04io1n35",
   "goal": {
     "objective": "real-host no-model lifecycle check: pause, resume, cancel",
     "acceptance": [
@@ -16,31 +16,31 @@
     {
       "id": "A",
       "name": "Ada",
-      "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+      "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
       "role": "teammate",
       "status": "offline",
-      "joinedAt": 1798549833824,
+      "joinedAt": 1798552556540,
       "usage": {
         "baseline": 0,
         "lastObserved": 130,
         "tokensObserved": 130,
         "samples": 3,
-        "lastSampledAt": 1798549834159
+        "lastSampledAt": 1798552556875
       }
     },
     {
       "id": "B",
       "name": "Bo",
-      "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+      "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
       "role": "teammate",
       "status": "offline",
-      "joinedAt": 1798549833824,
+      "joinedAt": 1798552556540,
       "usage": {
         "baseline": 0,
         "lastObserved": 130,
         "tokensObserved": 130,
         "samples": 3,
-        "lastSampledAt": 1798549834160
+        "lastSampledAt": 1798552556875
       }
     }
   ],
@@ -48,9 +48,9 @@
   "messages": [],
   "events": [
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 1,
-      "at": 1798549833824,
+      "at": 1798552556540,
       "type": "team.created",
       "data": {
         "objective": "real-host no-model lifecycle check: pause, resume, cancel",
@@ -61,38 +61,38 @@
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 2,
-      "at": 1798549833836,
+      "at": 1798552556547,
       "type": "team.bootstrapped",
       "data": {
         "members": 2
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 3,
-      "at": 1798549833850,
+      "at": 1798552556560,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 4,
-      "at": 1798549833862,
+      "at": 1798552556571,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 5,
-      "at": 1798549833913,
+      "at": 1798552556605,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -102,7 +102,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+            "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -114,9 +114,20 @@
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 6,
-      "at": 1798549833914,
+      "at": 1798552556606,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "teamID": "team_04io1n35",
+      "seq": 7,
+      "at": 1798552556623,
       "type": "usage.sampled",
       "data": {
         "source": "host-event",
@@ -126,7 +137,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+            "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -138,31 +149,20 @@
       }
     },
     {
-      "teamID": "team_876sffij",
-      "seq": 7,
-      "at": 1798549833915,
-      "type": "member.idle",
-      "memberID": "A",
-      "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
-        "outcome": "session.execution.succeeded"
-      }
-    },
-    {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 8,
-      "at": 1798549833916,
+      "at": 1798552556624,
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
         "outcome": "session.execution.succeeded"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 9,
-      "at": 1798549834138,
+      "at": 1798552556855,
       "type": "team.paused",
       "data": {
         "reason": "preflight pause",
@@ -170,38 +170,38 @@
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 10,
-      "at": 1798549834160,
+      "at": 1798552556875,
       "type": "team.resumed",
       "data": {
         "actor": "preflight"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 11,
-      "at": 1798549834186,
+      "at": 1798552556896,
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 12,
-      "at": 1798549834203,
+      "at": 1798552556912,
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 13,
-      "at": 1798549834236,
+      "at": 1798552556943,
       "type": "team.cancelled",
       "data": {
         "reason": "preflight cancel",
@@ -209,24 +209,24 @@
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 14,
-      "at": 1798549834246,
+      "at": 1798552556951,
       "type": "member.offline",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
         "reason": "cancelled"
       }
     },
     {
-      "teamID": "team_876sffij",
+      "teamID": "team_04io1n35",
       "seq": 15,
-      "at": 1798549834254,
+      "at": 1798552556959,
       "type": "member.offline",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
         "reason": "cancelled"
       }
     }
@@ -240,16 +240,16 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798549833824,
-      "syncedAt": 1798549834160,
+      "adoptedAt": 1798552556540,
+      "syncedAt": 1798552556875,
       "syncs": 2
     }
   },
   "taskSeq": 0,
   "messageSeq": 0,
   "eventSeq": 15,
-  "createdAt": 1798549833824,
-  "updatedAt": 1798549834267,
+  "createdAt": 1798552556540,
+  "updatedAt": 1798552556971,
   "reason": "preflight cancel",
   "reward": 0
 }

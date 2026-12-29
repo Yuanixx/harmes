@@ -1,8 +1,8 @@
 {
   "schema": "harmes.first-task.evidence.v1",
-  "generatedAt": "2026-12-29T13:01:23.218Z",
+  "generatedAt": "2026-12-29T13:55:15.707Z",
   "mode": "dryrun",
-  "runID": "dryrun-team_ub5npucv",
+  "runID": "dryrun-team_1wpt74wg",
   "driver": "FakeOpenCode + scripted member actions (no LLM called; deliverable is a copy of fixture/)",
   "models": null,
   "status": "completed",
@@ -36,8 +36,8 @@
     "usage": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798549279156,
-      "syncedAt": 1798549279176,
+      "adoptedAt": 1798552511809,
+      "syncedAt": 1798552511826,
       "syncs": 18
     }
   },
@@ -60,8 +60,8 @@
     "ledger": {
       "version": 1,
       "legacyObserved": 0,
-      "adoptedAt": 1798549279156,
-      "syncedAt": 1798549279176,
+      "adoptedAt": 1798552511809,
+      "syncedAt": 1798552511826,
       "syncs": 18
     },
     "samples": 1,
@@ -93,9 +93,9 @@
     ]
   },
   "timing": {
-    "startedAt": 1798549279156,
-    "finishedAt": 1798549279177,
-    "wallMs": 21
+    "startedAt": 1798552511809,
+    "finishedAt": 1798552511826,
+    "wallMs": 17
   },
   "counts": {
     "events": 20,
@@ -243,7 +243,7 @@
         "id": "no_hardcoded_data",
         "title": "无硬编码假数据",
         "ok": true,
-        "detail": "随机 nonce=c971b6424b8b 仅写入三篇文档正文（文件名用独立随机标签 a59d76275ea2，不含 nonce）；search(nonce) 命中全部 3 篇（仅按文件名匹配或写死数据的实现无法通过）"
+        "detail": "随机 nonce=9d70cb91cdc4 仅写入三篇文档正文（文件名用独立随机标签 c3f7a139d033，不含 nonce）；search(nonce) 命中全部 3 篇（仅按文件名匹配或写死数据的实现无法通过）"
       },
       {
         "id": "readme",
@@ -259,8 +259,8 @@
     "testCommands": [
       "node --test (1 files)"
     ],
-    "nonce": "c971b6424b8b",
-    "durationMs": 3710
+    "nonce": "9d70cb91cdc4",
+    "durationMs": 3554
   },
   "notes": [
     "这是记录链路演练，不是真实模型验收：决策者是脚本，交付物是 fixture 拷贝（不得当作 Live Verified）。",

@@ -1,7 +1,7 @@
 # Harmes 小型协作任务证据 · 私有信息汇总：三条线索缺一不可 · dryrun
 
-- 任务：`private_aggregation` · runID：`dryrun-team_pics07q9`
-- 生成时间：2026-12-29T13:01:24.181Z
+- 任务：`private_aggregation` · runID：`dryrun-team_xc40domb`
+- 生成时间：2026-12-29T13:55:11.246Z
 - 驱动方式：FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)
 - 模型：（未记录 / dry-run 未调用模型）
 - 团队状态：**completed** · reward=1 · all tasks verified
@@ -21,8 +21,8 @@
 | 检查 | 结果 | 详情 |
 |---|---|---|
 | answer_file answer.json 存在且结构合法 | PASS | 合法 JSON 对象 |
-| sum_exact sum 等于三条私有整数之和 | PASS | sum=1068 |
-| words_exact words 恰好是三个私有词且按字典序升序 | PASS | words=w01717e,wb5da85,wf478f3 |
+| sum_exact sum 等于三条私有整数之和 | PASS | sum=2473 |
+| words_exact words 恰好是三个私有词且按字典序升序 | PASS | words=w7e1add,wb276c2,wdd7306 |
 
 ## 协作指标
 
@@ -31,6 +31,7 @@
 - 消息 2 条：{"message":2}
 - 按发送者：{"A":1,"C":1}
 - 投递失败：0 · 交接：0 · 求助/支援：0
+- 消息已读：回执 2 条（按成员 {"B":2}）· 全部收件人已读 2/2 · 有未读收件人的消息 0
 
 | 任务 | 状态 | 负责人 | 验证人 |
 |---|---|---|---|
@@ -39,7 +40,7 @@
 
 ## 事件与消息
 
-- 事件 14 条，完整见 events.jsonl 与 messages.jsonl
+- 事件 16 条，完整见 events.jsonl 与 messages.jsonl
 - 工作区文件 4 个，179 字节
 
 ## 备注

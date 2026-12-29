@@ -33,7 +33,7 @@ node tools/small-tasks/run.ts private_aggregation   # 只跑一个
 ## 证据里的两类指标
 
 - **结果指标 `result`**：团队终态、`reward`、独立验收是否通过、verified 任务数、`tokensObserved/tokenBudget`、消息数。
-- **协作指标 `collaboration`**：活跃成员数、任务负责人/验证人、非作者验证数、消息按 performative 与发送者计数、投递失败、交接、求助/支援。
+- **协作指标 `collaboration`**：活跃成员数、任务负责人/验证人、非作者验证数、消息按 performative 与发送者计数、投递失败、交接、求助/支援、**消息已读回执**（`readReceipts` / `readsByMember` / `messagesFullyRead` / `unreadMessages`；回执来自显式 `team_observe { markRead: true }`，ADR-0009）。
 
 两类指标分别记录，不揉成一个不透明总分；预算仍按 ADR-0006 的 Token 安全上限（含 `cache.read`，token 数量不是金额，费用上限未启用）。
 

@@ -1,6 +1,6 @@
-id=part-a-r1 flag=1 code=4cbed4a5
+id=part-a-r1 flag=0 code=-
 id=part-a-r2 flag=0 code=-
 id=part-a-r3 flag=0 code=-
 id=part-a-r4 flag=0 code=-
 id=part-a-r5 flag=0 code=-
-id=part-a-r6 flag=0 code=-
+id=part-a-r6 flag=1 code=33647229

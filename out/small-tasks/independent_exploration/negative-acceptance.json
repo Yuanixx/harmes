@@ -2,8 +2,8 @@
   "schema": "harmes.small-task.acceptance.v1",
   "taskID": "independent_exploration",
   "ok": false,
-  "workspace": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-small-neg-s4ypfi",
-  "at": "2026-12-29T13:01:23.838Z",
+  "workspace": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-small-neg-nVw8is",
+  "at": "2026-12-29T13:55:10.895Z",
   "checks": [
     {
       "id": "answer_file",
@@ -22,26 +22,26 @@
     "flagged": [
       {
         "file": "part-a.txt",
-        "code": "4cbed4a5"
+        "code": "33647229"
       },
       {
         "file": "part-b.txt",
-        "code": "fa7523f4"
+        "code": "2d5a0f2c"
       },
       {
         "file": "part-c.txt",
-        "code": "be3a4222"
+        "code": "a7080c73"
       }
     ]
   },
   "observed": [
     {
       "file": "part-a.txt",
-      "code": "4cbed4a5"
+      "code": "33647229"
     },
     {
       "file": "part-b.txt",
-      "code": "fa7523f4"
+      "code": "2d5a0f2c"
     }
   ]
 }

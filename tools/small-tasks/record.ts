@@ -69,6 +69,14 @@ export function writeSmallEvidenceBundle(input: WriteSmallEvidenceInput): {
     0,
   )
   const verifiedTasks = state.tasks.filter((task) => task.status === "verified").length
+  const readReceipts = state.messages.reduce((sum, message) => sum + (message.reads?.length ?? 0), 0)
+  const readsByMember = countBy(state.messages.flatMap((message) => (message.reads ?? []).map((read) => read.memberID)))
+  const messagesFullyRead = state.messages.filter((message) =>
+    message.to.every((memberID) => (message.reads ?? []).some((read) => read.memberID === memberID)),
+  ).length
+  const unreadMessages = state.messages.filter((message) =>
+    message.to.some((memberID) => !(message.reads ?? []).some((read) => read.memberID === memberID)),
+  ).length
   const nonAuthorVerifications = state.tasks.filter(
     (task) => task.verifiedBy !== undefined && task.owner !== undefined && task.verifiedBy !== task.owner,
   ).length
@@ -167,6 +175,11 @@ export function writeSmallEvidenceBundle(input: WriteSmallEvidenceInput): {
       messagesByPerformative,
       messagesBySender,
       deliveryFailures,
+      // Read receipts (ADR-0009): delivery != read; receipts come from explicit `team_observe { markRead: true }`.
+      readReceipts,
+      readsByMember,
+      messagesFullyRead,
+      unreadMessages,
       handoffs: state.events.filter((event) => event.type === "task.handoff").length,
       helpMessages: state.messages.filter(
         (message) => message.performative === "request_help" || message.performative === "offer_help",
@@ -257,6 +270,9 @@ function renderSummary(evidence: Record<string, any>): string {
   lines.push(`- 消息 ${evidence.collaboration.messages} 条：${JSON.stringify(evidence.collaboration.messagesByPerformative)}`)
   lines.push(`- 按发送者：${JSON.stringify(evidence.collaboration.messagesBySender)}`)
   lines.push(`- 投递失败：${evidence.collaboration.deliveryFailures} · 交接：${evidence.collaboration.handoffs} · 求助/支援：${evidence.collaboration.helpMessages}`)
+  lines.push(
+    `- 消息已读：回执 ${evidence.collaboration.readReceipts} 条（按成员 ${JSON.stringify(evidence.collaboration.readsByMember)}）· 全部收件人已读 ${evidence.collaboration.messagesFullyRead}/${evidence.collaboration.messages} · 有未读收件人的消息 ${evidence.collaboration.unreadMessages}`,
+  )
   lines.push("")
   lines.push("| 任务 | 状态 | 负责人 | 验证人 |")
   lines.push("|---|---|---|---|")

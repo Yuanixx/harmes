@@ -715,6 +715,102 @@ test("tasks: creating a task notifies the other members as a runtime notice, not
   assert.match(view.content, /team_verify/)
 })
 
+test("read receipts: unread counts, explicit markRead, dedupe, broadcast, handoff and message.read events", async () => {
+  const { host, sessionOf, teamID } = await boot()
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+
+  // A sends a direct message to B and a broadcast to everyone else.
+  await host.callTool("team_message", A, { to: "B", text: "direct to B" })
+  await host.callTool("team_broadcast", A, { text: "broadcast to all", kind: "broadcast" })
+
+  // A authored both, so A has no unread; B has 2 unread (direct + broadcast), C has 1 (broadcast).
+  const viewA = (await host.callTool("team_observe", A)).output.view
+  assert.equal(viewA.unread.count, 0)
+  assert.deepEqual(viewA.unread.messageIDs, [])
+  const memberUnread = Object.fromEntries(viewA.members.map((m: any) => [m.id, m.unread]))
+  assert.deepEqual(memberUnread, { A: 0, B: 2, C: 1 })
+  // Plain observe does not create read receipts.
+  assert.deepEqual(viewA.recentMessages.map((m: any) => m.readBy), [[], []])
+
+  // Plain observe shows unread counts without marking anything read.
+  const beforeReadB = await host.callTool("team_observe", B)
+  assert.equal(beforeReadB.output.view.unread.count, 2)
+  assert.deepEqual(beforeReadB.output.view.unread.messageIDs, ["m1", "m2"])
+  assert.match(beforeReadB.content, /Unread for you: 2 \(m1, m2\)/)
+  assert.equal(beforeReadB.output.view.read, undefined)
+
+  // markRead records receipts for exactly B's unread messages and reports what it marked.
+  const readB = await host.callTool("team_observe", B, { markRead: true })
+  assert.equal(readB.output.ok, true)
+  assert.deepEqual(readB.output.view.read, { count: 2, messageIDs: ["m1", "m2"] })
+  assert.equal(readB.output.view.unread.count, 0)
+  assert.match(readB.content, /Marked read: 2 \(m1, m2\)/)
+
+  // Re-reading is idempotent: no duplicate receipts, no new message.read events.
+  const state1 = await host.callRpc("get", { teamID })
+  assert.equal(state1.events.filter((e: any) => e.type === "message.read").length, 2)
+  assert.deepEqual(state1.messages[0].reads.map((r: any) => r.memberID), ["B"])
+  assert.deepEqual(state1.messages[1].reads.map((r: any) => r.memberID), ["B"])
+  const readAgain = await host.callTool("team_observe", B, { markRead: true })
+  assert.deepEqual(readAgain.output.view.read, { count: 0, messageIDs: [] })
+  const state2 = await host.callRpc("get", { teamID })
+  assert.equal(state2.events.filter((e: any) => e.type === "message.read").length, 2)
+  assert.equal(state2.messages[0].reads.length, 1)
+
+  // C still has only the broadcast unread; reading it marks m2 only.
+  const readC = await host.callTool("team_observe", C, { markRead: true })
+  assert.deepEqual(readC.output.view.read, { count: 1, messageIDs: ["m2"] })
+  // The sender sees who has read each message.
+  const viewA2 = (await host.callTool("team_observe", A)).output.view
+  assert.deepEqual(viewA2.recentMessages.map((m: any) => m.readBy), [["B"], ["B", "C"]])
+  // Read receipts do not consume message budget.
+  const state3 = await host.callRpc("get", { teamID })
+  assert.equal(state3.budget.messagesSpent, 2)
+
+  // Handoff message is addressed to the recipient and tracked like any other message.
+  await host.callTool("team_create_task", A, { title: "hand off me" })
+  await host.callTool("team_claim", B, { task: "t1" })
+  const handed = await host.callTool("team_handoff", B, { task: "t1", to: "C", note: "context for C" })
+  assert.equal(handed.output.ok, true)
+  const unreadC = (await host.callTool("team_observe", C)).output.view
+  assert.deepEqual(unreadC.unread.messageIDs, ["m3"])
+  const readC2 = await host.callTool("team_observe", C, { markRead: true })
+  assert.deepEqual(readC2.output.view.read, { count: 1, messageIDs: ["m3"] })
+  const state4 = await host.callRpc("get", { teamID })
+  const handoffMessage = state4.messages.find((m: any) => m.id === "m3")
+  assert.equal(handoffMessage.performative, "handoff")
+  assert.deepEqual(handoffMessage.reads.map((r: any) => r.memberID), ["C"])
+  assert.ok(
+    state4.events.some(
+      (e: any) => e.type === "message.read" && e.messageID === "m3" && e.memberID === "C" && e.data?.via === "observe",
+    ),
+  )
+
+  // RPC observe accepts markRead too.
+  await host.callTool("team_message", A, { to: "B", text: "rpc read check" })
+  const viaRpc = await host.callRpc("observe", { teamID, memberID: "B", markRead: true })
+  assert.deepEqual(viaRpc.read, { count: 1, messageIDs: ["m4"] })
+  assert.equal(viaRpc.unread.count, 0)
+
+  // Legacy messages (no reads field) count as unread for every recipient.
+  const legacy = await host.callRpc("get", { teamID })
+  delete legacy.messages[0].reads
+  host.storageData.set(`team/${teamID}`, legacy)
+  const legacyView = await host.callTool("team_observe", B)
+  assert.ok(legacyView.output.view.unread.messageIDs.includes("m1"))
+
+  // Frozen teams (cancelled) stay read-only: markRead records nothing and appends no events.
+  await host.callRpc("cancel", { teamID, reason: "test cancel" })
+  const eventsBeforeFrozenRead = (await host.callRpc("get", { teamID })).events.length
+  const frozenRead = await host.callTool("team_observe", B, { markRead: true })
+  assert.deepEqual(frozenRead.output.view.read, { count: 0, messageIDs: [] })
+  const afterFrozenRead = await host.callRpc("get", { teamID })
+  assert.equal(afterFrozenRead.events.length, eventsBeforeFrozenRead)
+  assert.equal(afterFrozenRead.messages[0].reads, undefined)
+})
+
 test("view: observe output contains no undefined property values (real-host RPC JSON encoding rejects undefined)", async () => {
   const { host, sessionOf } = await boot()
   const view = (await host.callTool("team_observe", sessionOf("A"))).output.view

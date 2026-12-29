@@ -32,15 +32,16 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 | `verify.mjs` | 闭环 + 生命周期 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
 | `persist.mjs` | 宿主重启后的持久化检查：团队状态与 synthetic 投递是否原样恢复 |
 
-## 检查项（29 + 5）
+## 检查项（35 + 5）
 
-**verify.mjs（29 项）**
+**verify.mjs（35 项）**
 
 - 宿主加载 `harmes.team` 插件且状态 `active`。
 - 14 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
 - **闭环团队**（A/B/C，预算 50000 / 30 条消息）：
   - A 通过真实 `team_create_task` 建 t1、t2（t2 依赖 t1）；任务创建通知发给 B、C（synthetic `kind:"notice"`，带 `taskID`），不发给创建者 A，不计消息预算（`messagesSpent=0`）。
   - B 通过真实 `team_claim` 认领 t1；`team_message {to:"Ada"}` 按姓名解析为 A（`to:["A"]`）；A 的会话消息中出现 `kind:"message"` 的 synthetic 投递；工具返回 `Sent m1 to A.`。
+  - **已读/未读（ADR-0009）**：A 普通 `team_observe` 显示 `Unread for you: 1 (m1)` 但不落回执；`team_observe {markRead:true}` 返回 `Marked read: 1 (m1)` 并在 `m1.reads` 记录 A、追加一条 `message.read` 事件（`memberID:"A"`、`messageID:"m1"`、`data.via:"observe"`）；重复 `markRead` 幂等（`Marked read: 0`，回执/事件各仍 1 条）且 `messagesSpent` 仍为 1；完成态事件序列含 `message.read`。
   - B `team_complete` t1 → A `team_verify`（非作者）；C 认领 t2（依赖 t1 已完成）→ 完成 → B 验证。
   - 团队 `completed` / `reward=1`；两任务均 `verified` 且验证者非作者；事件含 `task.created/claimed/completed/verified` 与 `team.completed`。
   - 完成后再调 `team_create_task` 被拒（`team_not_running`）；团队结构/消息/`messagesSpent` 不变、无新 `task.created`、`tokensObserved` 只增不减（被拒调用本身仍是一次真实会话轮次，产生 260 tokens 记账）。

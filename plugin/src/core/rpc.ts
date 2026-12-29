@@ -41,6 +41,8 @@ export const observeSchema = object({
   teamID: S.nonEmptyString(),
   memberID: S.nonEmptyString(),
   afterSeq: optional(S.number()),
+  /** Record read receipts for messages addressed to `memberID` (default false: read-only view). */
+  markRead: optional(S.boolean()),
 })
 
 export const cancelSchema = object({

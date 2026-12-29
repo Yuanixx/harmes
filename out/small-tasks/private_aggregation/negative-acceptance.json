@@ -2,8 +2,8 @@
   "schema": "harmes.small-task.acceptance.v1",
   "taskID": "private_aggregation",
   "ok": false,
-  "workspace": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-small-neg-mDZtFc",
-  "at": "2026-12-29T13:01:24.177Z",
+  "workspace": "C:\\Users\\faker\\AppData\\Local\\Temp\\harmes-small-neg-3P2gmO",
+  "at": "2026-12-29T13:55:11.242Z",
   "checks": [
     {
       "id": "answer_file",
@@ -15,27 +15,27 @@
       "id": "sum_exact",
       "title": "sum 等于三条私有整数之和",
       "ok": false,
-      "detail": "期望 1068，实际 255"
+      "detail": "期望 2473，实际 907"
     },
     {
       "id": "words_exact",
       "title": "words 恰好是三个私有词且按字典序升序",
       "ok": false,
-      "detail": "期望 3 个升序词，实际 1 个（w01717e）"
+      "detail": "期望 3 个升序词，实际 1 个（wdd7306）"
     }
   ],
   "expected": {
-    "sum": 1068,
+    "sum": 2473,
     "words": [
-      "w01717e",
-      "wb5da85",
-      "wf478f3"
+      "w7e1add",
+      "wb276c2",
+      "wdd7306"
     ]
   },
   "observed": {
-    "sum": 255,
+    "sum": 907,
     "words": [
-      "w01717e"
+      "wdd7306"
     ]
   }
 }

@@ -1,13 +1,13 @@
 {
-  "teamID": "team_876sffij",
+  "teamID": "team_04io1n35",
   "sessions": [
     {
       "id": "A",
-      "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+      "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
     },
     {
       "id": "B",
-      "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+      "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
     }
   ],
   "events": [
@@ -36,7 +36,7 @@
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
       }
     },
     {
@@ -44,7 +44,7 @@
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
       }
     },
     {
@@ -59,7 +59,7 @@
         "members": [
           {
             "memberID": "A",
-            "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+            "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -72,6 +72,15 @@
     },
     {
       "seq": 6,
+      "type": "member.idle",
+      "memberID": "A",
+      "data": {
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
+        "outcome": "session.execution.succeeded"
+      }
+    },
+    {
+      "seq": 7,
       "type": "usage.sampled",
       "memberID": null,
       "data": {
@@ -82,7 +91,7 @@
         "members": [
           {
             "memberID": "B",
-            "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+            "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
             "ok": true,
             "observed": 130,
             "baseline": 0,
@@ -94,20 +103,11 @@
       }
     },
     {
-      "seq": 7,
-      "type": "member.idle",
-      "memberID": "A",
-      "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
-        "outcome": "session.execution.succeeded"
-      }
-    },
-    {
       "seq": 8,
       "type": "member.idle",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
         "outcome": "session.execution.succeeded"
       }
     },
@@ -133,7 +133,7 @@
       "type": "member.busy",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN"
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq"
       }
     },
     {
@@ -141,7 +141,7 @@
       "type": "member.busy",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR"
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66"
       }
     },
     {
@@ -158,7 +158,7 @@
       "type": "member.offline",
       "memberID": "A",
       "data": {
-        "sessionID": "ses_d3e1377b0ffeK6sWSzMxxIGxRN",
+        "sessionID": "ses_d3de9ec14ffeJ5MWBbImSLaYuq",
         "reason": "cancelled"
       }
     },
@@ -167,7 +167,7 @@
       "type": "member.offline",
       "memberID": "B",
       "data": {
-        "sessionID": "ses_d3e1377a7ffekN4mUDNBgxSMpR",
+        "sessionID": "ses_d3de9ec0cffeyTGXjIofsBxl66",
         "reason": "cancelled"
       }
     }
@@ -176,7 +176,7 @@
     {
       "name": "pause moves team to paused and records team.paused",
       "ok": true,
-      "detail": "status=paused events=member.idle,member.idle,team.paused"
+      "detail": "status=paused events=usage.sampled,member.idle,team.paused"
     },
     {
       "name": "mutation while paused is rejected and not stored",

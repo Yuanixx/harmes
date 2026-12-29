@@ -1,7 +1,7 @@
 # Harmes 小型协作任务证据 · 独立探索：三份数据文件的异常记录 · dryrun
 
-- 任务：`independent_exploration` · runID：`dryrun-team_emh9ty87`
-- 生成时间：2026-12-29T13:01:23.856Z
+- 任务：`independent_exploration` · runID：`dryrun-team_pftkwx69`
+- 生成时间：2026-12-29T13:55:10.915Z
 - 驱动方式：FakeOpenCode + scripted member actions (no LLM called; seed files and answer.json are written by this script)
 - 模型：（未记录 / dry-run 未调用模型）
 - 团队状态：**completed** · reward=1 · all tasks verified
@@ -30,6 +30,7 @@
 - 消息 3 条：{"finding":3}
 - 按发送者：{"B":1,"C":1,"A":1}
 - 投递失败：0 · 交接：0 · 求助/支援：0
+- 消息已读：回执 6 条（按成员 {"A":2,"C":2,"B":2}）· 全部收件人已读 3/3 · 有未读收件人的消息 0
 
 | 任务 | 状态 | 负责人 | 验证人 |
 |---|---|---|---|
@@ -40,7 +41,7 @@
 
 ## 事件与消息
 
-- 事件 23 条，完整见 events.jsonl 与 messages.jsonl
+- 事件 29 条，完整见 events.jsonl 与 messages.jsonl
 - 工作区文件 4 个，727 字节
 
 ## 备注

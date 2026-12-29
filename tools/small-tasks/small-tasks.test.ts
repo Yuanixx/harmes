@@ -170,12 +170,20 @@ test("run: both scripted dry-runs complete, pass acceptance and record result/co
       if (taskID === "independent_exploration") {
         assert.equal(evidence.collaboration.messagesByPerformative.finding, 3)
         assert.ok(evidence.collaboration.messages >= 3)
+        assert.equal(evidence.collaboration.readReceipts, 6, "each finding read by the two other members")
+        assert.equal(evidence.collaboration.messagesFullyRead, 3)
+        assert.equal(evidence.collaboration.unreadMessages, 0)
       } else {
         assert.equal(evidence.collaboration.messages, 2, "A->B and C->B clue messages")
         assert.equal(evidence.collaboration.messagesBySender.A, 1)
         assert.equal(evidence.collaboration.messagesBySender.C, 1)
         assert.equal(evidence.collaboration.messagesBySender.B ?? 0, 0)
+        assert.equal(evidence.collaboration.readReceipts, 2)
+        assert.deepEqual(evidence.collaboration.readsByMember, { B: 2 })
+        assert.equal(evidence.collaboration.messagesFullyRead, 2)
+        assert.equal(evidence.collaboration.unreadMessages, 0)
       }
+      assert.match(readFileSync(join(result.outDir, "SUMMARY.md"), "utf8"), /消息已读/)
     })
   }
 })

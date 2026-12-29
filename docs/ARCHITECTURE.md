@@ -52,10 +52,10 @@ OpenCode（宿主，尽量不改）
 | 层 | 负责 | 不负责 / 非目标 | 当前状态（证据） |
 |---|---|---|---|
 | L0 OpenCode | Provider/Model/Session/Tools/Storage/Events/权限 | 不把 Harmes 逻辑塞进核心；只有插件接口确实不够时才考虑薄适配内建 | 只读核实 v2.7.0 @ `0bca64a`；真实 `serve` 加载 `harmes.team` = active |
-| L1 团队运行时 | 身份、成员、持久化、任务归属、消息投递、预算、生命周期、完成判定 | 不替 Agent 决定方案；没有中心调度器分派工作；不预设主 Agent/程序员/测试员角色 | Implemented / Unit Tested（30 例）/ Real-host stub-verified（EVIDENCE J12；闭环、生命周期、重启持久化 J19）；真实模型闭环未验证（run-3 未执行） |
+| L1 团队运行时 | 身份、成员、持久化、任务归属、消息投递与读取回执、预算、生命周期、完成判定 | 不替 Agent 决定方案；没有中心调度器分派工作；不预设主 Agent/程序员/测试员角色 | Implemented / Unit Tested（31 例）/ Real-host stub-verified（EVIDENCE J12；闭环、生命周期、重启持久化 J19；消息读取回执 ADR-0009/J21）；真实模型闭环未验证（run-3 未执行） |
 | L2 协作工具 | 暴露 observe/通信/任务/目标工具；领域错误可读 | 不自动把消息变成状态修改（除显式 `team_handoff`）；不隐藏任务规则 | Implemented / Unit Tested；真实宿主工具注册 14/14（EVIDENCE I2） |
 | L3 Skills/策略 | 发现/加载/版本固定 Skill；记录加载行为；未来 learned policy 接口 | 不把 Skill 内容写死在插件里；不把 Skill 当 RL；不把提示有效当成模型学会 | **部分**：外部 `.opencode/skills/team-collaboration/SKILL.md` 存在但发现/加载/版本记录**未实现**；learned policy 接口未实现 |
-| L4 评估/数据 | 独立验收、预算与效率指标、轨迹/事件导出、脱敏 | 不把结果与协作揉成不透明单分；不事后改 reward 定义；不把 dry-run 当 Live Verified | **部分**：accept.ts（临时副本隔离 + 正文 nonce）+ record.ts（7 文件）；小型任务证据包已分 `result` / `collaboration`（ADR-0008）；仍无消息已读/未读、无 Skill 加载事件、工具/文件事件只在 SQLite；`cost` 在 aihub 恒 0 |
+| L4 评估/数据 | 独立验收、预算与效率指标、轨迹/事件导出、脱敏 | 不把结果与协作揉成不透明单分；不事后改 reward 定义；不把 dry-run 当 Live Verified | **部分**：accept.ts（临时副本隔离 + 正文 nonce）+ record.ts（7 文件）；小型任务证据包已分 `result` / `collaboration`（ADR-0008），协作段含消息读取回执（ADR-0009）；仍无 Skill 加载事件、工具/文件事件只在 SQLite；`cost` 在 aihub 恒 0 |
 
 ## 3. 必须保持的规则（运行时边界）
 
@@ -80,7 +80,7 @@ OpenCode（宿主，尽量不改）
 
 - 有多少成员对交付产生了可验证贡献（文件/测试/验证）。
 - 是否存在重复实现、竞争写入、冲突交接。
-- 消息是否被读取并影响后续行动（**当前无已读/未读记录，属缺口**）。
+- 消息是否被读取并影响后续行动（已有读取回执 `reads` / `message.read` / `unread` / `readBy`，ADR-0009；「是否影响后续行动」需在轨迹里对照读取时间与后续消息/任务事件）。
 - 是否发生有效交接或支援（`task.handoff` / `request_help` / `offer_help`）。
 - 是否有非作者验证（`verifiedBy != owner`）。
 - 任务状态是否与文件、测试、验收结果一致（run-2 的 t1/t2/t3 open 与文件已存在即反例）。
@@ -119,8 +119,8 @@ OpenCode（宿主，尽量不改）
 | 步骤 | 内容 | 状态 / 阻塞 |
 |---|---|---|
 | P0 冻结架构边界 | 本文档 + `docs/ROADMAP.md` 更新；代码层边界与现有 ADR 对齐 | 本轮完成（文档） |
-| P1 修闭环与状态同步 | 已完成：任务创建通知、id/姓名寻址、`member.offline`、持有任务提示、view JSON 安全、预算/熔断时序（ADR-0007、EVIDENCE J12/J13）；真实宿主无模型预检（工具暴露/闭环/生命周期/重启持久化，J19） | 机制已实现并本地/stub 验证；**真实模型行为待 run-3** |
-| P1 剩余缺口 | 消息已读/未读与读取记录；`session.execution.*`/失败工具调用进入可复核轨迹；Skill 发现/加载/版本记录（`accept.ts` nonce 断言与 `.kb/store.json` 污染已修，见 ADR-0008） | 未实现；需决定优先级 |
+| P1 修闭环与状态同步 | 已完成：任务创建通知、id/姓名寻址、`member.offline`、持有任务提示、view JSON 安全、预算/熔断时序（ADR-0007、EVIDENCE J12/J13）；真实宿主无模型预检（工具暴露/闭环/生命周期/重启持久化，J19）；消息已读/未读与读取回执（ADR-0009、J21） | 机制已实现并本地/stub 验证；**真实模型行为待 run-3** |
+| P1 剩余缺口 | `session.execution.*`/失败工具调用进入可复核轨迹；Skill 发现/加载/版本记录（消息已读/未读与读取回执已实现：ADR-0009；`accept.ts` nonce 断言与 `.kb/store.json` 污染已修，见 ADR-0008） | 未实现；需决定优先级 |
 | P2 可重复低成本实验环境 | 小型任务验证「独立探索」与「必须汇总私有信息」两种协作需求；自动验收 + 完整事件轨迹；无真实模型可用 stub/fake 先跑通 | **fake 宿主 dryrun 已完成**：`tools/small-tasks/` 两任务契约 + 独立验收 + 结果/协作分表证据（EVIDENCE J17，测试 4/4）；限制：脚本成员、无模型、私有文件隔离只是任务约束；真实模型 A/B/C 未跑 |
 | P3 GitHub Skills 作为候选任务/示范来源 | 逐个确认许可证、测试可执行性、任务难度、数据隔离 | 未开始 |
 | P4 匹配预算基线实验 | 先 A/B/C，再决定是否投入 SFT/RL | **Blocked**：需真实模型预算授权 + 有效费用数据；两批改动已过 CI（PR #1 runs `52524993274`、`52526419987`） |

@@ -161,6 +161,8 @@ export interface TeamView {
     role: string
     status: string
     currentTask?: string
+    /** Messages addressed to this member that have no read receipt from them yet. */
+    unread: number
     usage?: { baseline: number | null; lastObserved: number | null; tokensObserved: number }
   }>
   tasks: Array<{
@@ -193,7 +195,13 @@ export interface TeamView {
     text: string
     refs: string[]
     evidence?: string
+    /** Members that have recorded a read receipt for this message. */
+    readBy: string[]
   }>
+  /** Unread messages addressed to the calling member (empty when no member context). */
+  unread: { count: number; messageIDs: string[] }
+  /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
+  read?: { count: number; messageIDs: string[] }
 }
 
 export function formatTeamMessage(input: {
@@ -235,7 +243,7 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
     "decide for yourself what is most valuable for the team result.",
     "",
     "Tools (namespace team):",
-    "- team_observe: read the shared state (goal, members, tasks, budget).",
+    "- team_observe: read the shared state (goal, members, tasks, budget, unread messages). Pass markRead:true to record read receipts for messages addressed to you.",
     "- team_create_task / team_claim / team_release / team_complete / team_verify: manage work.",
     "- team_message / team_broadcast / team_propose / team_challenge / team_request_help / team_offer_help / team_handoff: talk and coordinate.",
     "- team_goal: read the current shared goal again (it can change while you work).",
@@ -354,6 +362,20 @@ export class HarmesRuntime {
 
   private currentTaskOf(state: TeamState, memberID: string): TeamTask | undefined {
     return state.tasks.find((t) => t.owner === memberID && t.status === "claimed")
+  }
+
+  /** Messages whose recipient list includes this member (broadcast recipients are expanded at send time). */
+  private addressedTo(state: TeamState, memberID: string): TeamMessage[] {
+    return state.messages.filter((message) => message.to.includes(memberID))
+  }
+
+  private hasRead(message: TeamMessage, memberID: string): boolean {
+    return (message.reads ?? []).some((read) => read.memberID === memberID)
+  }
+
+  /** Messages addressed to a member that carry no read receipt from that member yet. */
+  private unreadFor(state: TeamState, memberID: string): TeamMessage[] {
+    return this.addressedTo(state, memberID).filter((message) => !this.hasRead(message, memberID))
   }
 
   private requireRunning(state: TeamState): void {
@@ -586,7 +608,11 @@ export class HarmesRuntime {
     }))
   }
 
-  async observe(teamID: string, memberID: string, options: { afterSeq?: number } = {}): Promise<TeamView> {
+  async observe(
+    teamID: string,
+    memberID: string,
+    options: { afterSeq?: number; markRead?: boolean } = {},
+  ): Promise<TeamView> {
     return this.tx(teamID, async (state, ev) => {
       // Abrupt terminal states (breaker tripped / cancelled) are frozen: reading must never
       // mutate the ledger after the breaker snapshot was taken. A completed team keeps normal
@@ -601,21 +627,47 @@ export class HarmesRuntime {
         }
       }
       const member = this.member(state, memberID)
-      return this.view(state, member, options)
+      // Read receipts are opt-in: plain observe only reports unread counts; markRead:true records
+      // one receipt per unread message addressed to this member (never charged to the message budget).
+      // Abrupt terminal teams (cancelled / budget_exhausted) stay strictly read-only: no receipts.
+      let read: { count: number; messageIDs: string[] } | undefined
+      if (options.markRead) {
+        const unread = this.ledgerFrozen(state) ? [] : this.unreadFor(state, memberID)
+        const now = this.host.now()
+        for (const message of unread) {
+          if (!message.reads) message.reads = []
+          message.reads.push({ memberID, at: now })
+          ev("message.read", {
+            memberID,
+            messageID: message.id,
+            data: { via: "observe", seq: message.seq, from: message.from },
+          })
+        }
+        read = { count: unread.length, messageIDs: unread.map((message) => message.id) }
+      }
+      return this.view(state, member, { afterSeq: options.afterSeq, ...(read ? { read } : {}) })
     })
   }
 
-  async observeAsSession(sessionID: string, options: { afterSeq?: number } = {}): Promise<TeamView> {
+  async observeAsSession(
+    sessionID: string,
+    options: { afterSeq?: number; markRead?: boolean } = {},
+  ): Promise<TeamView> {
     const caller = await this.resolveCaller(sessionID)
     return this.observe(caller.teamID, caller.memberID, options)
   }
 
-  private view(state: TeamState, member?: TeamMember, options: { afterSeq?: number } = {}): TeamView {
+  private view(
+    state: TeamState,
+    member?: TeamMember,
+    options: { afterSeq?: number; read?: { count: number; messageIDs: string[] } } = {},
+  ): TeamView {
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
     const messages =
       options.afterSeq !== undefined
         ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
         : state.messages.slice(-12)
+    const unread = member ? this.unreadFor(state, member.id) : []
     return {
       teamID: state.id,
       status: state.status,
@@ -631,6 +683,7 @@ export class HarmesRuntime {
           role: m.role,
           status: m.status,
           ...(currentTask !== undefined ? { currentTask } : {}),
+          unread: this.unreadFor(state, m.id).length,
           ...(m.usage
             ? {
                 usage: {
@@ -672,7 +725,10 @@ export class HarmesRuntime {
         text: m.text,
         refs: m.refs,
         ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
+        readBy: (m.reads ?? []).map((read) => read.memberID),
       })),
+      unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
+      ...(options.read ? { read: options.read } : {}),
     }
   }
 
