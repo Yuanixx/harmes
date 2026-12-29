@@ -3,7 +3,7 @@
 Harmes 团队运行时的**第一个 TypeScript 实现**：一个不修改 OpenCode 核心、只走已验证插件接口的
 团队模式插件原型。核心零三方依赖（自带一个最小 Standard Schema 校验器），可直接用 Node 22 运行和测试。
 
-> 状态：`Implemented / Unit Tested（本地假宿主，31 例）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露/重启持久化/消息读取回执 35+5 项，EVIDENCE J19、J21）/ CI Passed（PR #1 runs 52524993274、52526419987、52528040229、52535611847：真实 @opencode/plugin 类型 tsc --noEmit + 负向控制）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）与消息已读回执（ADR-0009）已实现、未 Live Verified`。
+> 状态：`Implemented / Unit Tested（本地假宿主，31 例）/ Real-host stub-verified（真实 OpenCode + 本地桩 provider，无真实模型；闭环/生命周期/工具暴露/重启持久化/消息读取回执 35+5 项，EVIDENCE J19、J21）/ CI Passed（PR #1 已合入 `main`，merge commit `090e9d3`；runs 52524993274、52526419987、52528040229、52535611847、52536149058：真实 @opencode/plugin 类型 tsc --noEmit + 负向控制）/ 真实 DeepSeek 试跑两轮（旧预算口径）/ 预算增量账本（ADR-0006）、闭环最小修复（ADR-0007）与消息已读回执（ADR-0009）已实现、未 Live Verified`。
 > 不修改上游源码；`src/entry.ts` 只有在 OpenCode 仓库内才能解析 `@opencode/plugin`（CI 里以真实类型通过 `tsc --noEmit`）。
 > 真实 Promise Plugin API 的入参形状已按 v2.7.0 源码再核对（`docs/M2-promise-api-verified.md`），修正 4 处入参/字段，
 > 并在真实宿主上发现并修复了第 5 个阻塞点：工具注册要求 `~standard.jsonSchema`（P17）。

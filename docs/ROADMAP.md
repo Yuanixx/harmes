@@ -42,7 +42,7 @@
 
 ## 四、闸门与当前阻塞
 
-- **闸门 A（Git/CI）**：PR #1（`fix/budget-closure`）四批改动均已通过 CI：run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检与证据）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile` 均 **pass**（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）。**PR 未合并，`main` 未改动（仍 `02df93a`）**。
+- **闸门 A（Git/CI）**：**已解除**——PR #1（`fix/budget-closure`）四批改动均已通过 CI：run `52524993274`（`8c17717`）、run `52526419987`（`94d8a2d`）、run `52528040229`（`0ee2170`，真实宿主无模型预检与证据）与 run `52535611847`（`78ee039`，消息已读回执）的 `repo` 与 `host-compile` 均 **pass**；2026-12-29 经用户授权以 merge commit `090e9d3` 合入 `main`，分支已删除，合并后 `main` CI run `52536149058` 两 job success（EVIDENCE J23）。**后续直接在 `main` 上工作，不再建分支**。
 - **闸门 B（真实模型费用）**：run-3 暂缓；需用户给出修正语义下的 `tokenBudget`（含 cache.read 的成员增量上限）与 `maxMessages`，并确认 Provider/模型仍为 `aihub/deepseek-v4.1-flash`。
 - **费用数据缺口**：run-1/run-2 全部会话 `session_v2.cost = 0.0`，无法区分免费与未计价 → 金额上限未启用；如要按金额控制，需先提供可靠价格/计费数据。
 
