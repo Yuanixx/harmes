@@ -1,6 +1,6 @@
 # Harmes 当前功能状态表
 
-> 更新：2026-12-29 深夜（第七轮：CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717`）run `52524993274` 的 `repo` 与 `host-compile` 两 job 全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
+> 更新：2026-12-29 深夜（第七轮：CI 首次验证预算账本 + 闭环修复——PR #1（`fix/budget-closure`，commit `8c17717` / `94d8a2d`）的 run `52524993274` 与 `52526419987` 中 `repo` 与 `host-compile` 均全绿，真实 `@opencode/plugin` 类型 `tsc --noEmit` 通过；验收器改为临时副本运行 + nonce 只写正文（ADR-0008），修复 `.kb/store.json` 污染与恒真断言；新增 P2 小型协作任务 `tools/small-tasks/`（独立探索 / 私有信息汇总）与无模型 dry-run，结果/协作指标分表；插件 30、first-task 6、small-tasks 4、Python 26；**未调用模型，run-3 暂缓，PR 未合并，main 未改动**。第六轮（文档）：冻结架构边界 `docs/ARCHITECTURE.md`（团队运行时 / 协作工具 / Skills 与策略 / 评估与数据四层），更新 `docs/ROADMAP.md`；明确区分系统协作能力与模型协作能力、结果指标与协作指标、Skill≠RL。第五轮（无模型）：两项预算指标分开——Token 安全上限（含 cache.read、按成员增量）与费用上限（aihub `cost` 恒为 0，不启用、不折算）；真实宿主 + 本地 stub provider 无模型验证 `session.usage.updated` 送达/熔断/冻结/中断并修复 `observe` RPC 的 undefined 编码 500；闭环最小修复（任务创建通知、姓名寻址、`member.offline`、完成提示、view JSON 安全）；插件测试 30 pass。第四轮：Token Usage 语义核实 + 团队预算增量账本 + 12 个预算边界测试 + run-2 轨迹只读复核。第三轮：真实 OpenCode v2.7.0 运行时加载 + 真实 DeepSeek 首任务两轮 + 运行时缺陷修复 + 单 Agent 原版回归；第二轮：建库 `Yuanixx/harmes` + CI 两个任务全绿：真实 `@opencode/plugin` 类型下 tsc 通过 + 负向控制；首轮：API 再核实 + 插件修正 + 暂停/恢复/审计 + 首任务验收/证据/演练）
 > 基线 `anomalyco/opencode` v2.7.0 @ `0bca64a`
 > 状态定义（按任务书 §25）：`Planned` 已规划 · `Designed` 已完成设计 · `Simulated` 仅模拟验证 ·
 > `Implemented` 已有正式代码 · `Unit Tested` 已过（本地）单测 · `Integrated` 已完成系统集成 ·
@@ -168,7 +168,7 @@ cd E:/hermes && node --check plugin/src/entry.ts             # syntax OK
 cd E:/hermes && node tools/first-task/accept.ts out/first-task/C/workspace --out acceptance.json   # 真实交付物：ACCEPTED 6/6（副本内运行，不写原目录）
 ```
 
-CI：PR #1（`fix/budget-closure`）run `52524993274` 两个 job 均 pass（`repo`：Python 26 + 插件 30 + first-task 5 + dryrun；`host-compile`：真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）。第二批改动（验收器修复 + 小型任务 + CI 新步骤）待推送后由同一 PR 复验。
+CI：PR #1（`fix/budget-closure`）两批改动均已通过：run `52524993274`（`8c17717`）与 run `52526419987`（`94d8a2d`）的 `repo` 与 `host-compile` 均 pass；第二批 `repo` 含 Python 26 + 插件 30 + first-task 6 + small-tasks 4 + 两次 dryrun + 两份证据 artifact。
 
 真实运行如何复现（本机）：`opencode serve --hostname 127.0.0.1 --port <p>` 前设置 `OPENCODE_CONFIG_DIR`（内含 `opencode.json` 的 `plugins:["file:///E:/hermes/plugin"]` 与 providers）与 `XDG_*` 隔离目录；再 `POST /api/rpc/harmes.team/create`、`POST /api/session/:id/prompt`、`GET /api/session/:id/message`。会话状态与产物见 `out/first-task/C/`；证据台账见 `docs/EVIDENCE.md` I 段。
 无模型预检（本轮已跑）：隔离配置 `%TEMP%/harmes-stub`（provider 指向本地 127.0.0.1:4199 桩，`agents.build/title.model=stub/stub-model`）+ 真实 `opencode v2.7.0 serve`，用 `POST /api/rpc/harmes.team/{create,get,observe,tell}` 验证；结果与状态存于 `out/first-task/C/preflight-stub/`（EVIDENCE J12）。
@@ -190,7 +190,7 @@ CI：PR #1（`fix/budget-closure`）run `52524993274` 两个 job 均 pass（`rep
    已修（第七轮）：`accept.ts` 改为临时副本内运行（不再污染交付目录/`.kb`）、nonce 只写正文并新增「只按文件名搜索」负向用例（ADR-0008、J16）；
    真实宿主 `observe` RPC 因 view 含 `undefined` 属性报 500（J12）。
 4. **A/B 对照未跑**、`SKILL.md` 发现未验证。
-5. **CI 状态**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）已推送分支 `fix/budget-closure` 并开 PR #1；run `52524993274` 的 `repo` 与 `host-compile` 均 pass（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制；EVIDENCE J15）。**PR 未合并、`main` 未改动**；第二批改动（验收器修复 + 小型任务 + CI 新步骤）待推送后由同一 PR 复验。`bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
+5. **CI 状态**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）由 PR #1 run `52524993274` 验证（`repo` + `host-compile` 均 pass）；第二批改动（验收器修复 + 小型任务 + CI 新步骤，commit `94d8a2d`）由 run `52526419987` 再次验证通过（`repo` 含 Python 26 + 插件 30 + first-task 6 + small-tasks 4 + 两次 dryrun；`host-compile` 真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制；EVIDENCE J15）。**PR 未合并、`main` 未改动**；`bun typecheck`/全量上游测试仍未跑，也未 Fork 上游跑 28 个 workflow。
 6. **架构分层后的已知缺口（`docs/ARCHITECTURE.md`）**：L3 Skills 层只有外部 `SKILL.md`，**没有** Skill 发现/加载/版本记录与 learned policy 接口；
    L1/L4 没有消息已读/未读与读取记录（只记录投递成功/失败），`session.execution.*` 与失败工具调用不进入可复核轨迹；
    小型任务证据包已把结果指标与协作指标分表（`result` / `collaboration`），但尚无脱敏训练轨迹；A/B/C/D 匹配预算基线实验未开始（Blocked 于授权与费用数据）。

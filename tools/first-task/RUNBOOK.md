@@ -121,7 +121,7 @@ cwd = `out/first-task/C/workspace`（先放 `.opencode/skills/team-collaboration
 1. **预算修复全绿**：`cd plugin && node --test test/*.test.ts` 30 pass（plugin 15 + budget 15）；`node --test tools/first-task/*.test.ts` 6 pass；`node --test tools/small-tasks/*.test.ts` 4 pass；`python -m unittest discover -s tests` 26 pass；`node tools/first-task/dryrun.ts` OK；`node tools/small-tasks/run.ts` 两任务 OK；`node --check plugin/src/entry.ts` OK。
    **无模型预检**（真实宿主 + 本地 stub provider，无真实模型/外部 API）：`session.usage.updated` 无需 observe 即结算、熔断一次、`member.offline`、2.5s 迟到事件冻结、`observe` RPC 200（EVIDENCE J12，证据 `out/first-task/C/preflight-stub/`）。
    **验收器隔离**：`accept.ts` 在临时副本内运行（不写原交付目录），nonce 只写正文（ADR-0008、EVIDENCE J16）；run-2 交付物复跑仍 6/6。
-   **CI 闸门**：第一批改动（预算账本 + 闭环修复 + 架构文档，commit `8c17717`）已由 PR #1 run `52524993274` 验证——`repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15）；第二批改动（验收器修复 + 小型任务 + CI 新步骤）需在推送后确认同一 PR 的 CI 再次通过，才可进入 run-3。
+   **CI 闸门**：PR #1（`fix/budget-closure`）两批改动均已验证——run `52524993274`（`8c17717`）与 run `52526419987`（`94d8a2d`）的 `repo` 与 `host-compile`（真实 `@opencode/plugin` 类型 `tsc --noEmit` + 负向控制）均 pass（EVIDENCE J15）。
 2. **预算授权明确**：用户明确本轮允许真实模型调用，并给出**修正后语义下的有限上限**（`tokenBudget` = 增量 observed tokens 上限，**包含 cache.read**；`maxMessages` = 消息条数上限）。
    不因 run-1/run-2 失败自动扩大；不无限追加；预算耗尽即停，不自动开第二轮。**费用上限未启用**（aihub `cost` 恒 0，不能作为计费依据）；若用户要求按金额控制，需先提供可靠价格/计费数据，另立 `costBudget`（USD）方案。
 3. **Provider / 模型未变**：仍为 `aihub/deepseek-v4.1-flash`（`opencode.json` 的 `providers.aihub`，隔离配置目录 `%TEMP%\harmes-live`）；不得调用新 Provider 或切换模型。
@@ -170,4 +170,4 @@ node tools/first-task/record.ts --state out/first-task/C/run-3/state.json \
 - 互斥锁是进程内的；单服务进程下有效，多进程共用同一 KV 不保证。
 - 闭环最小修复（ADR-0007：任务创建通知、id/姓名寻址、`member.offline`、持有任务提示）只在假宿主与 stub 宿主验证机制生效，是否改变真实模型行为需 run-3 验证。
 - 验收器已修（ADR-0008、J16）：检查在临时副本内运行，不写原交付目录；nonce 只写正文，只按文件名匹配的实现会被拒。run-2 交付物复跑 6/6（8633 ms）。
-- 文档与代码状态标注：预算账本与闭环修复为 `Implemented / Unit Tested / Real-host stub-verified`；第一批改动已 `CI Passed`（run `52524993274`，PR #1）；第二批改动（验收器 + 小型任务）待推送复验；`Live Verified` 需 run-3 之后才能写。
+- 文档与代码状态标注：预算账本与闭环修复为 `Implemented / Unit Tested / Real-host stub-verified`；两批改动均已 `CI Passed`（run `52524993274` 与 `52526419987`，PR #1）；`Live Verified` 需 run-3 之后才能写。
