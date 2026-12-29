@@ -9,6 +9,9 @@
     ".": "./src/entry.ts",
     "./install": "./src/install.ts"
   },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.7.0"
+  },
   "scripts": {
     "test": "node --test test/*.test.ts"
   }

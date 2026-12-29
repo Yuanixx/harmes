@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo:
+    name: repo (python + plugin fake-host + first-task)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: python unittest (v0.2 prototype)
+        run: python -m unittest discover -s tests -v
+
+      - name: plugin tests (fake host)
+        working-directory: plugin
+        run: node --test test/*.test.ts
+
+      - name: first-task toolchain tests
+        run: node --test tools/first-task/*.test.ts
+
+      - name: first-task dryrun
+        run: node tools/first-task/dryrun.ts
+
+      - name: upload dryrun evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-task-dryrun
+          path: out/first-task/dryrun
+          retention-days: 14
+
+  host-compile:
+    name: host compile (pinned opencode v2.7.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: checkout upstream at pinned commit
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/anomalyco/opencode.git upstream
+          git -C upstream fetch --depth 1 origin 0bca64a044e2313bc4120aabb9b7eef995dcee1c
+          git -C upstream checkout 0bca64a044e2313bc4120aabb9b7eef995dcee1c
+          git -C upstream log --oneline -1
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: install upstream dependencies
+        working-directory: upstream
+        run: bun install
+
+      - name: stage harmes plugin as an upstream workspace package
+        run: |
+          mkdir -p upstream/packages/harmes-plugin
+          cp -r plugin/src plugin/tsconfig.json plugin/package.json upstream/packages/harmes-plugin/
+          node -e '
+            const fs = require("fs");
+            const p = "upstream/packages/harmes-plugin/package.json";
+            const j = JSON.parse(fs.readFileSync(p, "utf8"));
+            j.dependencies = { ...(j.dependencies || {}), "@opencode/plugin": "workspace:*" };
+            j.devDependencies = { ...(j.devDependencies || {}), "@types/bun": "catalog:", "@types/node": "catalog:", "typescript": "catalog:" };
+            j.scripts = { ...(j.scripts || {}), typecheck: "tsc --noEmit" };
+            fs.writeFileSync(p, JSON.stringify(j, null, 2));
+          '
+
+      - name: link workspace
+        working-directory: upstream
+        run: bun install
+
+      - name: typecheck harmes plugin against real @opencode/plugin types
+        working-directory: upstream
+        run: bun run --cwd packages/harmes-plugin typecheck
