@@ -23,6 +23,7 @@ import type {
   MemberUsage,
   MemberUsageBreakdown,
   Performative,
+  SettlementAssurance,
   TaskClosure,
   TeamContextAudit,
   TeamEvent,
@@ -33,6 +34,7 @@ import type {
   TeamSettlement,
   TeamState,
   TeamTask,
+  TeamUsageIntegrity,
   TeamUsageLedger,
   TeamBudget,
   TokenBreakdown,
@@ -96,6 +98,15 @@ export interface TeamHost {
   usageDetail?(sessionID: string): Promise<{ total: number; breakdown?: TokenBreakdown; cost?: number } | undefined>
   /** Best-effort agent/model of a session, used to inherit them when a manager creates a team. */
   sessionInfo?(sessionID: string): Promise<{ agent?: string; model?: unknown } | undefined>
+  /**
+   * Optional authoritative settlement confirmation if a host exposes "all executions stopped and
+   * all usage flushed". OpenCode's current plugin API does not, so this stays undefined there and
+   * settlement records `assurance: "best_effort"` instead of pretending to be confirmed.
+   */
+  confirmSettlement?(sessions: Array<{ memberID: string; sessionID: string }>): Promise<{
+    executionStopped: boolean
+    usageComplete: boolean
+  }>
   /** Creates a fresh root session for a team member (used by `team_create`). */
   spawnMember?(input: {
     title: string
@@ -109,8 +120,8 @@ export interface TeamHost {
 /** Host boundaries for final settlement; persisted so audit records never overclaim guarantees. */
 export const SETTLEMENT_HOST_LIMITATIONS = [
   "OpenCode plugin API exposes session.interrupt and synthetic(resume:false), but cannot delete items already queued in a member inbox; stopping further model turns after an interrupt is best effort.",
-  "OpenCode plugin API exposes cumulative Session.Info usage/cost and usage.updated events, not per-request records; settlement confirms usage via explicit authoritative reads plus a quiet window, not by observing each underlying request.",
-  "A usage event delivered after the host has gone quiet and the final decision is persisted cannot be retroactively observed by this plugin; finalization freezes the settled ledger.",
+  "OpenCode plugin API exposes cumulative Session.Info usage/cost and usage.updated events, not per-request records and no authoritative final-usage/quiescence signal; settlement therefore reports assurance=best_effort (or unknown) rather than a hard guarantee.",
+  "Late usage events arriving after the terminal decision never mutate the settlement snapshot, but are recorded separately in usageIntegrity.lifetimeUsage for audit and experiment-validity checks.",
 ] as const
 
 export interface RuntimeOptions {
@@ -130,8 +141,16 @@ export interface RuntimeOptions {
   stallAbortMs?: number
   /** Usage quiet window required before a finalizing team may settle (ms, default 1000). */
   finalizationQuietMs?: number
+  /** Extra unconfirmed-hold window; stable reads must cover max(quiet, hold) (default 2 * quiet). */
+  finalizationUnconfirmedHoldMs?: number
+  /** Per-member interrupt timeout inside the shared settlement deadline (ms, default 2000). */
+  finalizationInterruptTimeoutMs?: number
+  /** Minimum assurance accepted for reward=1 in strict runs (`confirmed` needs host support). */
+  requiredSettlementAssurance?: "confirmed" | "best_effort"
   /** Maximum time spent in finalizing before settlement fails as unconfirmed (ms, default 10000). */
   finalizationTimeoutMs?: number
+  /** Replanning grace after all tasks were cancelled before failing explicitly (ms, default 30000). */
+  emptyTasksGraceMs?: number
 }
 
 /** Limits applied to teams created through the `team_create` management tool. */
@@ -214,6 +233,8 @@ export interface ContextCostAudit {
     method: "chars_div_4_heuristic"
     note: string
     pluginPayload: {
+      additive: true
+      scope: "plugin_emitted_payload"
       briefs?: { count: number; chars: number; estimatedTokens: number }
       notices?: { count: number; chars: number; estimatedTokens: number }
       messageDeliveries?: { count: number; chars: number; estimatedTokens: number }
@@ -222,9 +243,14 @@ export interface ContextCostAudit {
       totalEstimatedTokens: number
     }
   }
+  /** Source categories overlap (stored goal/tasks/messages also appear inside rendered payloads). */
+  sourcesAdditive: false
+  sourcesNote: string
   sources: Array<{
     source: string
     status: "exact" | "estimated" | "unavailable"
+    /** Categorical view only; never sum these across sources (would double count). */
+    additive: false
     chars?: number
     estimatedTokens?: number
     detail: string
@@ -241,6 +267,8 @@ export interface TeamResultView {
   outcome?: TeamOutcome
   /** Present while finalizing and retained after the final decision for audit. */
   settlement?: TeamSettlement
+  /** Lifetime usage integrity (late usage after terminal) when a terminal snapshot exists. */
+  usageIntegrity?: TeamUsageIntegrity
   /** P0.2 audit: exact token observations, estimated plugin payload sizes, unavailable context data. */
   contextCost: ContextCostAudit
   goal: TeamState["goal"]
@@ -882,6 +910,7 @@ export interface TeamView {
   }
   outcome?: TeamOutcome
   settlement?: TeamSettlement
+  usageIntegrity?: TeamUsageIntegrity
   recentMessages: Array<{
     id: string
     seq: number
@@ -894,13 +923,19 @@ export interface TeamView {
     evidence?: string
     /** Members that have recorded a read receipt for this message. */
     readBy: string[]
+    /** Members that received the message body in a tool response (observation receipt). */
+    observedBy: string[]
   }>
+  /** Evidence visibility mode used for this view; default hides verified task evidence. */
+  evidenceMode?: { include: boolean; taskIDs?: string[] }
   /** Current cursors for delta observation (`afterSeq` means newer than that message seq). */
   cursor: { messageSeq: number; eventSeq: number; afterSeq?: number }
   /** Unread messages addressed to the calling member (empty when no member context). */
   unread: { count: number; messageIDs: string[] }
   /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
   read?: { count: number; messageIDs: string[] }
+  /** Messages whose body was returned in this call's content (used for exact content rendering). */
+  returnedMessageIDs?: string[]
   /** Cooperative file locks currently held by members. */
   fileLocks: Array<{ path: string; owner: string; taskID?: string; note?: string; acquiredAt: number }>
   /** Heuristic overlap warnings between active tasks (never mutates or reassigns anything). */
@@ -1135,6 +1170,10 @@ export class HarmesRuntime {
   private watchdogTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Per-team finalization settlement timers (unref'd; restored on restart). */
   private finalizationTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Background interrupt phases keyed by team id (never awaited by the verification tx). */
+  private interruptPhases = new Map<string, Promise<void>>()
+  /** Per-team empty-active-task grace timers (unref'd; restored on restart). */
+  private emptyTaskTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** In-process tool output character counts; flushed into team.contextAudit inside the next tx. */
   private pendingToolAudit = new Map<string, { count: number; chars: number }>()
   /** Static plugin-side tool schema counters (descriptions shipped by this plugin, not host prompts). */
@@ -1143,6 +1182,7 @@ export class HarmesRuntime {
   constructor(host: TeamHost, store: StateStore, options: RuntimeOptions = {}) {
     this.host = host
     this.store = store
+    const quietMs = Math.max(0, options.finalizationQuietMs ?? 1_000)
     this.options = {
       noticeCoalesceMs: Math.max(0, options.noticeCoalesceMs ?? 0),
       noticeMinIntervalMs: Math.max(0, options.noticeMinIntervalMs ?? 0),
@@ -1151,8 +1191,16 @@ export class HarmesRuntime {
       resultDeliverySettleMs: Math.max(0, options.resultDeliverySettleMs ?? 20),
       stallNoticeMs: Math.max(0, options.stallNoticeMs ?? 120_000),
       stallAbortMs: Math.max(0, options.stallAbortMs ?? 600_000),
-      finalizationQuietMs: Math.max(0, options.finalizationQuietMs ?? 1_000),
+      finalizationQuietMs: quietMs,
       finalizationTimeoutMs: Math.max(1, options.finalizationTimeoutMs ?? 10_000),
+      // Without an authoritative host quiescence signal, require a longer stable-read hold than
+      // one quiet window. This is layered on top of interrupt/execution/usage checks, not a
+      // replacement for them.
+      finalizationUnconfirmedHoldMs: Math.max(quietMs, options.finalizationUnconfirmedHoldMs ?? quietMs * 2),
+      finalizationInterruptTimeoutMs: Math.max(1, options.finalizationInterruptTimeoutMs ?? 2_000),
+      requiredSettlementAssurance:
+        options.requiredSettlementAssurance === "confirmed" ? "confirmed" : "best_effort",
+      emptyTasksGraceMs: Math.max(0, options.emptyTasksGraceMs ?? 30_000),
     }
     this.instanceID = host.newID("rt")
   }
@@ -1195,10 +1243,20 @@ export class HarmesRuntime {
       state.updatedAt = this.host.now()
       await this.store.save(state)
       for (const event of outbox) this.host.emit?.(event)
-      if (state.status === "running") this.scheduleWatchdogForState(state)
-      else this.clearWatchdog(state.id)
-      if (state.status === "finalizing") this.armFinalization(state)
-      else this.clearFinalization(state.id)
+      if (state.status === "running") {
+        this.scheduleWatchdogForState(state)
+        this.armEmptyTaskTimer(state)
+      } else {
+        this.clearWatchdog(state.id)
+        this.clearEmptyTaskTimer(state.id)
+      }
+      if (state.status === "finalizing") {
+        this.armFinalization(state)
+        // Interrupts are a post-commit side effect; the verification tx never awaits them.
+        this.startInterruptPhase(state.id)
+      } else {
+        this.clearFinalization(state.id)
+      }
       // Terminal transitions ask for the final result to be delivered after commit (never while
       // the team state is still mid-transaction), so a slow or failed delivery cannot corrupt it.
       const wantsDelivery = resultDeliveryRequests.has(state)
@@ -1395,9 +1453,21 @@ export class HarmesRuntime {
     )
   }
 
-  /** Fails the team when no member can act any more (all offline or unavailable). */
+  /** Budget compliance from observed counters plus whether usage readings were confirmed. */
+  private terminationCompliance(state: TeamState, usageConfirmed: boolean): BudgetCompliance {
+    const exceeded =
+      state.budget.tokensObserved > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
+    if (exceeded) return "exceeded"
+    return usageConfirmed ? "compliant" : "unknown"
+  }
+
   /** Builds a separated outcome for a direct terminal transition (breaker/cancel/failure). */
-  private directOutcome(state: TeamState, compliance: BudgetCompliance, budgetReason: string): TeamOutcome {
+  private directOutcome(
+    state: TeamState,
+    compliance: BudgetCompliance,
+    budgetReason: string,
+    usageConfirmed = false,
+  ): TeamOutcome {
     const now = this.host.now()
     const tokens = state.budget.tokensObserved
     const limit = state.budget.tokenBudget
@@ -1425,7 +1495,135 @@ export class HarmesRuntime {
       },
       reward: 0,
       wallTimeMs: Math.max(0, now - state.createdAt),
-      settlement: { attempts: 0, durationMs: 0, reason: "not_applicable" },
+      settlement: {
+        attempts: 0,
+        durationMs: 0,
+        reason: "not_applicable",
+        assurance: "unknown",
+        executionStopped: null,
+        usageConfirmed,
+        usageStable: false,
+        lateUsageDetected: false,
+      },
+    }
+  }
+
+  /** Freezes the settlement snapshot and initializes the independent lifetime usage tracker. */
+  private initUsageIntegrity(state: TeamState, outcome: TeamOutcome): void {
+    const members: Record<string, { tokensObserved: number; lateTokens: number; lastObserved?: number }> = {}
+    for (const member of state.members) {
+      members[member.id] = {
+        tokensObserved: member.usage?.tokensObserved ?? 0,
+        lateTokens: 0,
+        ...(typeof member.usage?.lastObserved === "number" ? { lastObserved: member.usage.lastObserved } : {}),
+      }
+    }
+    const compliance = outcome.budget.compliance
+    state.usageIntegrity = {
+      settlementSnapshot: {
+        tokens: outcome.budget.observed,
+        budget: outcome.budget.limit,
+        reward: outcome.reward,
+        status: state.status,
+        settledAt: outcome.decidedAt,
+      },
+      lifetimeUsage: {
+        tokens: outcome.budget.observed,
+        lateTokens: 0,
+        lateEventCount: 0,
+        members,
+      },
+      integrity: {
+        lateUsageDetected: false,
+        budgetViolationDetected: compliance === "exceeded",
+        experimentValid: compliance === "compliant",
+        ...(compliance === "exceeded"
+          ? { reason: "settlement budget exceeded" }
+          : compliance === "unknown"
+            ? { reason: "usage unconfirmed at settlement" }
+            : {}),
+      },
+    }
+  }
+
+  /**
+   * Records post-terminal cumulative usage without mutating the settled snapshot or reward.
+   * Late usage is retained for audit and flips experiment validity when it reveals a violation
+   * (or even late consumption after a claimed compliant settlement).
+   */
+  private recordLateUsage(
+    state: TeamState,
+    member: TeamMember,
+    total: number,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): boolean {
+    if (!state.usageIntegrity) {
+      if (!state.outcome) return false
+      this.initUsageIntegrity(state, state.outcome)
+    }
+    const integrity = state.usageIntegrity!
+    const map = integrity.lifetimeUsage.members ?? (integrity.lifetimeUsage.members = {})
+    const baseline = member.usage?.baseline
+    let attributable: number
+    if (typeof baseline === "number" && Number.isFinite(baseline)) {
+      attributable = Math.max(0, total - baseline)
+    } else {
+      const frozenLast = member.usage?.lastObserved ?? total
+      attributable = (member.usage?.tokensObserved ?? 0) + Math.max(0, total - frozenLast)
+    }
+    const previous = map[member.id] ?? { tokensObserved: member.usage?.tokensObserved ?? 0, lateTokens: 0 }
+    const next = Math.max(previous.tokensObserved, attributable)
+    if (next <= previous.tokensObserved) return false
+    const delta = next - previous.tokensObserved
+    map[member.id] = {
+      tokensObserved: next,
+      lateTokens: previous.lateTokens + delta,
+      lastObserved: total,
+    }
+    const lifetime = Object.values(map).reduce((sum, entry) => sum + entry.tokensObserved, 0)
+    integrity.lifetimeUsage.tokens = Math.max(integrity.lifetimeUsage.tokens, lifetime)
+    integrity.lifetimeUsage.lateTokens = Math.max(
+      0,
+      integrity.lifetimeUsage.tokens - integrity.settlementSnapshot.tokens,
+    )
+    integrity.lifetimeUsage.lateEventCount += 1
+    integrity.lifetimeUsage.lastObservedAt = this.host.now()
+    const budgetExceeded =
+      integrity.lifetimeUsage.tokens > integrity.settlementSnapshot.budget ||
+      state.budget.messagesSpent > state.budget.maxMessages
+    const snapshotCompliance = state.outcome?.budget.compliance ?? "unknown"
+    const lateDetected = integrity.lifetimeUsage.lateTokens > 0
+    integrity.integrity.lateUsageDetected = lateDetected
+    integrity.integrity.budgetViolationDetected = budgetExceeded
+    integrity.integrity.experimentValid = snapshotCompliance === "compliant" && !lateDetected && !budgetExceeded
+    if (budgetExceeded) integrity.integrity.reason = "lifetime usage exceeded the budget after final settlement"
+    else if (lateDetected) integrity.integrity.reason = "late usage detected after final settlement"
+    else delete integrity.integrity.reason
+    ev("usage.late_detected", {
+      memberID: member.id,
+      data: {
+        observed: total,
+        lifetimeTokens: integrity.lifetimeUsage.tokens,
+        lateTokens: integrity.lifetimeUsage.lateTokens,
+        lateEventCount: integrity.lifetimeUsage.lateEventCount,
+        budgetViolationDetected: budgetExceeded,
+        experimentValid: integrity.integrity.experimentValid,
+      },
+    })
+    return true
+  }
+
+  /** Best-effort authoritative read of frozen sessions so terminal usage changes are not lost. */
+  private async syncLateUsage(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    if (!this.host.usage && !this.host.usageDetail) return
+    for (const member of state.members) {
+      const reading = await this.readMemberUsage(member.sessionID)
+      if (typeof reading.current === "number" && Number.isFinite(reading.current)) {
+        this.recordLateUsage(state, member, reading.current, ev)
+      }
     }
   }
 
@@ -1439,10 +1637,18 @@ export class HarmesRuntime {
       const failure = m.failure
       return `${m.id}:${m.status}${failure ? `(${failure.kind})` : ""}`
     })
+    await this.syncObservedUsage(state, ev, "mutation", { tripBreaker: false })
+    const confirmation = this.confirmUsage(state)
     state.status = "failed"
     state.reason = `all members unavailable (${causes.join(", ")})`
     state.reward = 0
-    state.outcome = this.directOutcome(state, "unknown", "team failed before final budget settlement")
+    state.outcome = this.directOutcome(
+      state,
+      this.terminationCompliance(state, confirmation.confirmed),
+      `team failed because all members became unavailable; final usage ${confirmation.confirmed ? "confirmed" : "could not be fully confirmed"}`,
+      confirmation.confirmed,
+    )
+    this.initUsageIntegrity(state, state.outcome)
     ev("team.failed", {
       data: {
         reason: "all_members_unavailable",
@@ -1499,6 +1705,10 @@ export class HarmesRuntime {
     return (message.reads ?? []).some((read) => read.memberID === memberID)
   }
 
+  private hasObserved(message: TeamMessage, memberID: string): boolean {
+    return (message.observations ?? []).some((observation) => observation.memberID === memberID)
+  }
+
   /** Messages addressed to a member that carry no read receipt from that member yet. */
   private unreadFor(state: TeamState, memberID: string): TeamMessage[] {
     return this.addressedTo(state, memberID).filter((message) => !this.hasRead(message, memberID))
@@ -1541,6 +1751,11 @@ export class HarmesRuntime {
       const member = state.members.find((m) => m.sessionID === sessionID)
       if (!member) continue
       await this.tx(state.id, async (current, ev) => {
+        if (current.status === "finalizing") {
+          const settling = current.members.find((m) => m.id === member.id)
+          if (settling) this.recordFinalizingExecutionEvent(current, ev, settling, type)
+          return
+        }
         if (current.status !== "running" && current.status !== "paused") return
         const target = current.members.find((m) => m.id === member.id)
         if (!target || target.status === "offline") return
@@ -1619,6 +1834,48 @@ export class HarmesRuntime {
       })
       return
     }
+  }
+
+  /**
+   * Tracks execution lifecycle during finalizing for settlement evidence. It never maps a stop
+   * to failure/offline/reopen or triggers wakeups; it only records activity/stability.
+   */
+  private recordFinalizingExecutionEvent(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    member: TeamMember,
+    type: string,
+  ): void {
+    const settle = this.ensureSettlement(state)
+    const now = this.host.now()
+    settle.executionEventsSeen = (settle.executionEventsSeen ?? 0) + 1
+    settle.lastExecutionEventAt = now
+    const active = new Set(settle.executionActiveMembers ?? [])
+    if (type === "session.execution.started") {
+      active.add(member.id)
+      settle.executionActiveMembers = [...active]
+      settle.executionStopped = false
+      settle.lastActivityAt = now
+      settle.stableReads = 0
+    } else if (
+      type === "session.execution.succeeded" ||
+      type === "session.execution.failed" ||
+      type === "session.execution.interrupted"
+    ) {
+      active.delete(member.id)
+      settle.executionActiveMembers = [...active]
+      settle.executionStopped =
+        (settle.interruptFailures?.length ?? 0) > 0 ? null : active.size === 0 ? true : false
+      settle.lastActivityAt = now
+      settle.stableReads = 0
+    } else if (type === "session.deleted") {
+      // A deleted session may stop producing turns, but its cumulative usage may become
+      // unreadable; leave executionStopped unconfirmed until settlement reads decide.
+      settle.executionStopped = null
+      settle.lastActivityAt = now
+      settle.stableReads = 0
+    }
+    ev("settlement.execution_event", { memberID: member.id, data: { type, active: [...active] } })
   }
 
   // ------------------------------------------------------------------ create / bootstrap
@@ -1852,11 +2109,16 @@ export class HarmesRuntime {
   async observe(
     teamID: string,
     memberID: string,
-    options: { afterSeq?: number; markRead?: boolean } = {},
+    options: {
+      afterSeq?: number
+      markRead?: boolean
+      includeEvidence?: boolean
+      taskIDs?: string[]
+    } = {},
   ): Promise<TeamView> {
     return this.tx(teamID, async (state, ev) => {
-      // Terminal states are frozen at their settled snapshot; `finalizing` still syncs usage so
-      // in-flight reads can be accounted before the reward decision.
+      // Terminal states are frozen at their settled snapshot; late usage is still recorded in
+      // usageIntegrity. `finalizing` still syncs usage before the reward decision.
       if (!this.ledgerFrozen(state)) {
         try {
           await this.syncObservedUsage(state, ev, "observe")
@@ -1865,33 +2127,73 @@ export class HarmesRuntime {
           // failures propagate.
           if (!(error instanceof TeamError) || error.code !== "budget_exhausted") throw error
         }
+      } else {
+        try {
+          await this.syncLateUsage(state, ev)
+        } catch {
+          // late-usage audit must never break observation
+        }
       }
       const member = this.member(state, memberID)
-      // Read receipts are opt-in: plain observe only reports unread counts; markRead:true records
-      // one receipt per unread message addressed to this member (never charged to the message budget).
-      // Abrupt terminal teams (cancelled / budget_exhausted) stay strictly read-only: no receipts.
-      let read: { count: number; messageIDs: string[] } | undefined
-      if (options.markRead) {
-        const unread = this.ledgerFrozen(state) ? [] : this.unreadFor(state, memberID)
-        const now = this.host.now()
-        for (const message of unread) {
+      const now = this.host.now()
+      // Snapshot the messages to return BEFORE mutating read receipts. This guarantees that
+      // markRead acknowledges only messages whose body is included in this response, and never
+      // marks concurrently arriving messages as read.
+      const returned: TeamMessage[] =
+        options.afterSeq !== undefined
+          ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
+          : this.unreadFor(state, memberID).slice(0, 8)
+      const readIDs = new Set<string>()
+      if (options.markRead && !this.ledgerFrozen(state)) {
+        for (const message of returned) {
+          if (!message.to.includes(memberID) || this.hasRead(message, memberID)) continue
           if (!message.reads) message.reads = []
           message.reads.push({ memberID, at: now })
+          readIDs.add(message.id)
           ev("message.read", {
             memberID,
             messageID: message.id,
             data: { via: "observe", seq: message.seq, from: message.from },
           })
         }
-        read = { count: unread.length, messageIDs: unread.map((message) => message.id) }
       }
-      return this.view(state, member, { afterSeq: options.afterSeq, ...(read ? { read } : {}) })
+      for (const message of returned) {
+        if (!message.to.includes(memberID) || this.hasObserved(message, memberID)) continue
+        if (!message.observations) message.observations = []
+        message.observations.push({ memberID, at: now })
+        ev("message.observed", {
+          memberID,
+          messageID: message.id,
+          data: { seq: message.seq, from: message.from },
+        })
+      }
+      const read = options.markRead
+        ? { count: readIDs.size, messageIDs: returned.filter((m) => readIDs.has(m.id)).map((m) => m.id) }
+        : undefined
+      const evidenceMode =
+        options.includeEvidence || (options.taskIDs && options.taskIDs.length > 0)
+          ? {
+              include: options.includeEvidence === true,
+              ...(options.taskIDs && options.taskIDs.length > 0 ? { taskIDs: [...options.taskIDs] } : {}),
+            }
+          : undefined
+      return this.view(state, member, {
+        ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
+        ...(read ? { read } : {}),
+        ...(evidenceMode ? { evidenceMode } : {}),
+        returnedMessages: returned,
+      })
     })
   }
 
   async observeAsSession(
     sessionID: string,
-    options: { afterSeq?: number; markRead?: boolean } = {},
+    options: {
+      afterSeq?: number
+      markRead?: boolean
+      includeEvidence?: boolean
+      taskIDs?: string[]
+    } = {},
   ): Promise<TeamView> {
     const caller = await this.resolveCaller(sessionID)
     return this.observe(caller.teamID, caller.memberID, options)
@@ -1900,16 +2202,30 @@ export class HarmesRuntime {
   private view(
     state: TeamState,
     member?: TeamMember,
-    options: { afterSeq?: number; read?: { count: number; messageIDs: string[] } } = {},
+    options: {
+      afterSeq?: number
+      read?: { count: number; messageIDs: string[] }
+      evidenceMode?: { include: boolean; taskIDs?: string[] }
+      returnedMessages?: TeamMessage[]
+    } = {},
   ): TeamView {
     const pressure = budgetPressure(state)
     const phase = budgetPhase(state)
     const reservation = budgetReservation(state, this.host.now())
+    const returned = options.returnedMessages ?? []
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
-    const messages =
-      options.afterSeq !== undefined
-        ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
-        : state.messages.slice(-12)
+    // Default mode: recent history (last 12) PLUS every message actually returned this call (up to
+    // 8 unread), so content rendering never loses an acknowledged message older than the last 12.
+    let messages: TeamMessage[]
+    if (options.afterSeq !== undefined) {
+      messages = state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
+    } else {
+      const bySeq = new Map<number, TeamMessage>()
+      for (const message of state.messages.slice(-12)) bySeq.set(message.seq, message)
+      for (const message of returned) bySeq.set(message.seq, message)
+      messages = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+    }
+    const returnedMessageIDs = returned.map((message) => message.id)
     const unread = member ? this.unreadFor(state, member.id) : []
     const overlaps = findOverlappingTasks(state)
     const locks = state.fileLocks ?? []
@@ -1982,6 +2298,8 @@ export class HarmesRuntime {
       },
       ...(state.outcome ? { outcome: state.outcome } : {}),
       ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
+      ...(state.usageIntegrity ? { usageIntegrity: state.usageIntegrity } : {}),
+      ...(options.evidenceMode ? { evidenceMode: options.evidenceMode } : {}),
       recentMessages: messages.map((m) => ({
         id: m.id,
         seq: m.seq,
@@ -1993,6 +2311,7 @@ export class HarmesRuntime {
         refs: m.refs,
         ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
         readBy: (m.reads ?? []).map((read) => read.memberID),
+        observedBy: (m.observations ?? []).map((observation) => observation.memberID),
       })),
       cursor: {
         messageSeq: state.messageSeq,
@@ -2001,6 +2320,7 @@ export class HarmesRuntime {
       },
       unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
       ...(options.read ? { read: options.read } : {}),
+      returnedMessageIDs,
       fileLocks: locks.map((lock) => ({
         path: lock.path,
         owner: lock.owner,
@@ -2143,7 +2463,10 @@ export class HarmesRuntime {
           if (state.budget.usage) {
             state.budget.usage.costObserved = (state.budget.usage.costObserved ?? 0) + costDelta
           }
-          if (state.status === "finalizing" && state.settlement) state.settlement.lastActivityAt = now
+          if (state.status === "finalizing" && state.settlement) {
+            state.settlement.lastActivityAt = now
+            state.settlement.stableReads = 0
+          }
         }
       }
     }
@@ -2185,7 +2508,10 @@ export class HarmesRuntime {
         recent.push(delta)
         if (recent.length > 12) recent.splice(0, recent.length - 12)
       }
-      if (state.status === "finalizing" && state.settlement) state.settlement.lastActivityAt = now
+      if (state.status === "finalizing" && state.settlement) {
+        state.settlement.lastActivityAt = now
+        state.settlement.stableReads = 0
+      }
       if (usage.rollbackAt !== undefined) delete usage.rollbackAt
       let breakdownDelta: TokenBreakdown | undefined
       if (breakdown) {
@@ -2294,6 +2620,7 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     source: "observe" | "mutation" | "host-event" | "resume" | "settlement" = "observe",
+    options: { tripBreaker?: boolean } = {},
   ): Promise<void> {
     if (!this.host.usage && !this.host.usageDetail) return
     // budget_exhausted / cancelled are frozen: the breaker snapshot is final evidence, not a live counter.
@@ -2331,8 +2658,10 @@ export class HarmesRuntime {
         },
       })
     }
-    if (state.status === "running" && state.budget.tokensObserved >= state.budget.tokenBudget) {
-      await this.exhaust(state, ev, "observed token usage reached the team budget", {
+    // Inclusive budget semantics: exactly at the limit blocks new spend but does not trip the
+    // breaker; only usage above the limit is an exceeded budget.
+    if (state.status === "running" && options.tripBreaker !== false && state.budget.tokensObserved > state.budget.tokenBudget) {
+      await this.exhaust(state, ev, "observed token usage exceeded the team budget", {
         trigger: "observed_tokens",
         observed: state.budget.tokensObserved,
         budget: state.budget.tokenBudget,
@@ -2409,8 +2738,13 @@ export class HarmesRuntime {
   /** Re-arms watchdogs/settlement for teams already in storage (e.g. after a host/plugin restart). */
   async restoreWatchdogs(): Promise<void> {
     for (const state of await this.store.list()) {
-      if (state.status === "running") this.scheduleWatchdogForState(state)
-      else if (state.status === "finalizing") this.armFinalization(state)
+      if (state.status === "running") {
+        this.scheduleWatchdogForState(state)
+        this.armEmptyTaskTimer(state)
+      } else if (state.status === "finalizing") {
+        this.armFinalization(state)
+        this.startInterruptPhase(state.id)
+      }
     }
   }
 
@@ -2479,10 +2813,18 @@ export class HarmesRuntime {
         const currentLast = current.lastProgressAt ?? current.updatedAt ?? current.createdAt
         const currentQuiet = this.host.now() - currentLast
         if (currentQuiet < abortMs) return
+        await this.syncObservedUsage(current, ev, "mutation", { tripBreaker: false })
+        const confirmation = this.confirmUsage(current)
         current.status = "failed"
         current.reason = `no progress for ${Math.round(currentQuiet / 1000)}s`
         current.reward = 0
-        current.outcome = this.directOutcome(current, "unknown", "team stalled before final budget settlement")
+        current.outcome = this.directOutcome(
+          current,
+          this.terminationCompliance(current, confirmation.confirmed),
+          `team stalled before final budget settlement; final usage ${confirmation.confirmed ? "confirmed" : "could not be fully confirmed"}`,
+          confirmation.confirmed,
+        )
+        this.initUsageIntegrity(current, current.outcome)
         ev("team.failed", {
           data: { reason: "stalled", quietForMs: currentQuiet, lastProgressAt: currentLast },
         })
@@ -2538,12 +2880,15 @@ export class HarmesRuntime {
       const member = state.members.find((m) => m.sessionID === sessionID)
       if (!member) continue
       await this.tx(state.id, async (current, ev) => {
-        // Frozen states ignore late events: an in-flight step finishing after the interrupt
-        // must not move the ledger, re-trip the breaker or emit more events.
-        if (this.ledgerFrozen(current)) return
-        this.usageLedger(current, ev)
         const target = current.members.find((m) => m.id === member.id)
         if (!target) return
+        // Terminal states never mutate the settlement snapshot/reward, but late usage is still
+        // preserved in usageIntegrity.lifetimeUsage so resource violations remain auditable.
+        if (this.ledgerFrozen(current)) {
+          this.recordLateUsage(current, target, total, ev)
+          return
+        }
+        this.usageLedger(current, ev)
         const sample = this.applyUsageReading(current, target, total, undefined, ev, "event", split, undefined)
         if (sample.delta > 0 || sample.first || !sample.ok) {
           ev("usage.sampled", {
@@ -2556,8 +2901,8 @@ export class HarmesRuntime {
             },
           })
         }
-        if (current.status === "running" && current.budget.tokensObserved >= current.budget.tokenBudget) {
-          await this.exhaust(current, ev, "observed token usage reached the team budget", {
+        if (current.status === "running" && current.budget.tokensObserved > current.budget.tokenBudget) {
+          await this.exhaust(current, ev, "observed token usage exceeded the team budget", {
             trigger: "observed_tokens",
             observed: current.budget.tokensObserved,
             budget: current.budget.tokenBudget,
@@ -2645,6 +2990,9 @@ export class HarmesRuntime {
         updatedAt: now,
       }
       state.tasks.push(task)
+      // Replanning succeeded: cancel any empty-active-task grace deadline.
+      delete state.emptyTasksSince
+      delete state.emptyTasksDeadlineAt
       ev("task.created", { memberID, taskID: id, data: { title, deps } })
       // Advisory overlap check (shared-world signal): flag similar active tasks, never merge,
       // cancel or reassign anything. Each task pair is warned about once.
@@ -2693,6 +3041,12 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
+      if (state.budget.tokenBudget > 0 && state.budget.tokensObserved >= state.budget.tokenBudget) {
+        throw new TeamError(
+          "budget_wrap_up",
+          `team token budget is at its limit (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new claims are blocked — finish and verify already-claimed tasks`,
+        )
+      }
       const task = this.task(state, taskID)
       if (task.status !== "open") {
         throw new TeamError("task_not_open", `task ${taskID} is ${task.status}${task.owner ? ` (owner ${task.owner})` : ""}`)
@@ -3073,7 +3427,27 @@ export class HarmesRuntime {
   private async maybeComplete(state: TeamState, ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent): Promise<void> {
     if (state.status !== "running") return
     const active = state.tasks.filter(isActiveTask)
-    if (active.length === 0) return
+    if (active.length === 0) {
+      if (state.tasks.length > 0) {
+        if (state.emptyTasksDeadlineAt === undefined) {
+          const now = this.host.now()
+          state.emptyTasksSince = now
+          state.emptyTasksDeadlineAt = now + this.options.emptyTasksGraceMs
+          ev("team.no_active_tasks", {
+            data: {
+              tasks: state.tasks.length,
+              cancelled: state.tasks.length,
+              graceMs: this.options.emptyTasksGraceMs,
+              deadlineAt: state.emptyTasksDeadlineAt,
+            },
+          })
+        }
+      }
+      return
+    }
+    // Active work exists again (replanning): clear any pending no-active-tasks deadline.
+    delete state.emptyTasksSince
+    delete state.emptyTasksDeadlineAt
     if (!active.every((t) => t.status === "verified")) return
     const now = this.host.now()
     const baseReason = state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified"
@@ -3082,6 +3456,9 @@ export class HarmesRuntime {
     state.status = "finalizing"
     state.reason = `${baseReason}; settling final budget`
     delete state.reward
+    const executing = state.members
+      .filter((m) => m.status === "working" && m.status !== "offline" && m.status !== "unavailable")
+      .map((m) => m.id)
     const settlement: TeamSettlement = {
       startedAt: now,
       deadlineAt: now + timeoutMs,
@@ -3092,6 +3469,9 @@ export class HarmesRuntime {
       timeoutMs,
       interruptedMembers: [],
       interruptFailures: [],
+      interruptState: "pending",
+      executionActiveMembers: executing,
+      executionEventsSeen: 0,
       hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
     }
     state.settlement = settlement
@@ -3106,22 +3486,66 @@ export class HarmesRuntime {
       },
     })
     this.clearPendingNoticesForTeam(state.id)
-    // Best-effort stop of member turns. Interrupts during finalizing are deliberately NOT mapped
-    // to failures/offline/reopen: noteSessionEvent ignores finalizing state, so a stop cannot
-    // trigger recovery wakeups or task reopening.
-    for (const member of state.members) {
-      if (member.status === "offline" || member.status === "unavailable") continue
-      try {
-        await this.host.interrupt(member.sessionID)
-        settlement.interruptedMembers!.push(member.id)
-        ev("member.interrupted", { memberID: member.id, data: { sessionID: member.sessionID, why: "finalizing" } })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        settlement.interruptFailures!.push({ memberID: member.id, error: message })
-        ev("member.interrupt_failed", { memberID: member.id, data: { error: message, why: "finalizing" } })
-      }
-    }
     this.clearWatchdog(state.id)
+    this.clearEmptyTaskTimer(state.id)
+  }
+
+  // ------------------------------------------------------------------ empty active task set timer
+
+  private clearEmptyTaskTimer(teamID: string): void {
+    const timer = this.emptyTaskTimers.get(teamID)
+    if (timer) clearTimeout(timer)
+    this.emptyTaskTimers.delete(teamID)
+  }
+
+  private armEmptyTaskTimer(state: TeamState): void {
+    this.clearEmptyTaskTimer(state.id)
+    if (state.status !== "running" || state.emptyTasksDeadlineAt === undefined) return
+    const delay = Math.max(1, state.emptyTasksDeadlineAt - this.host.now())
+    const timer = setTimeout(() => {
+      this.emptyTaskTimers.delete(state.id)
+      void this.runEmptyTasksDeadline(state.id).catch(() => undefined)
+    }, delay)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.emptyTaskTimers.set(state.id, timer)
+  }
+
+  private async runEmptyTasksDeadline(teamID: string): Promise<void> {
+    await this.tx(teamID, async (state, ev) => {
+      if (state.status !== "running") return
+      const deadline = state.emptyTasksDeadlineAt
+      if (deadline === undefined || this.host.now() < deadline) return
+      const active = state.tasks.filter(isActiveTask)
+      if (active.length > 0 || state.tasks.length === 0) {
+        delete state.emptyTasksSince
+        delete state.emptyTasksDeadlineAt
+        return
+      }
+      await this.syncObservedUsage(state, ev, "mutation", { tripBreaker: false })
+      const usageConfirmation = this.confirmUsage(state)
+      const reason = `all tasks were cancelled or merged and no active task remained after ${this.options.emptyTasksGraceMs}ms; no deliverable completed`
+      state.status = "failed"
+      state.reason = reason
+      state.reward = 0
+      const compliance = this.terminationCompliance(state, usageConfirmation.confirmed)
+      state.outcome = this.directOutcome(
+        state,
+        compliance,
+        `team failed with no active tasks; final usage ${usageConfirmation.confirmed ? "confirmed" : "could not be fully confirmed"}`,
+        usageConfirmation.confirmed,
+      )
+      this.initUsageIntegrity(state, state.outcome)
+      ev("team.failed", {
+        data: {
+          reason: "no_active_tasks",
+          tasks: state.tasks.length,
+          cancelled: state.tasks.length - active.length,
+          graceMs: this.options.emptyTasksGraceMs,
+        },
+      })
+      this.clearAllLocks(state, ev, "no_active_tasks")
+      this.requestResultDelivery(state)
+    })
   }
 
   private clearPendingNoticesForTeam(teamID: string): void {
@@ -3146,11 +3570,123 @@ export class HarmesRuntime {
         attempts: 0,
         quietMs,
         timeoutMs,
+        interruptedMembers: [],
+        interruptFailures: [],
+        interruptState: "pending",
+        executionActiveMembers: state.members.filter((m) => m.status === "working").map((m) => m.id),
+        executionEventsSeen: 0,
         hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
       }
     }
     if (!state.settlement.hostLimitations) state.settlement.hostLimitations = [...SETTLEMENT_HOST_LIMITATIONS]
+    if (state.settlement.interruptState === undefined) state.settlement.interruptState = "pending"
+    if (!state.settlement.interruptedMembers) state.settlement.interruptedMembers = []
+    if (!state.settlement.interruptFailures) state.settlement.interruptFailures = []
+    if (!state.settlement.executionActiveMembers) state.settlement.executionActiveMembers = []
+    if (state.settlement.executionEventsSeen === undefined) state.settlement.executionEventsSeen = 0
     return state.settlement
+  }
+
+  private withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new TeamError("operation_timeout", `${label} timed out after ${ms}ms`)), Math.max(1, ms))
+      ;(timer as unknown as { unref?: () => void }).unref?.()
+      promise.then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      )
+    })
+  }
+
+  /** Starts the async interrupt phase once per runtime instance; never awaited by business tx. */
+  private startInterruptPhase(teamID: string): void {
+    if (this.interruptPhases.has(teamID)) return
+    const promise = this.runInterruptPhase(teamID)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.interruptPhases.get(teamID) === promise) this.interruptPhases.delete(teamID)
+      })
+    this.interruptPhases.set(teamID, promise)
+  }
+
+  /**
+   * Interrupts members concurrently after `finalizing` is persisted. Each attempt has an
+   * independent timeout capped by the shared settlement deadline; results are written back in a
+   * separate transaction. The phase is persisted as pending/done so a restart can resume it.
+   */
+  private async runInterruptPhase(teamID: string): Promise<void> {
+    const initial = await this.store.load(teamID)
+    if (!initial || initial.status !== "finalizing") return
+    const settle = initial.settlement
+    if (settle?.interruptState === "done") return
+    const deadlineAt = settle?.deadlineAt ?? this.host.now() + this.options.finalizationTimeoutMs
+    const targets = initial.members.filter((m) => {
+      if (m.status === "offline" || m.status === "unavailable") return false
+      if (settle?.interruptedMembers?.includes(m.id)) return false
+      return true
+    })
+    const results = await Promise.all(
+      targets.map(async (member) => {
+        const remaining = deadlineAt - this.host.now()
+        if (remaining <= 0) return { memberID: member.id, ok: false, error: "settlement deadline reached before interrupt" }
+        const timeout = Math.max(1, Math.min(this.options.finalizationInterruptTimeoutMs, remaining))
+        try {
+          await this.withTimeout(this.host.interrupt(member.sessionID), timeout, `interrupt ${member.id}`)
+          return { memberID: member.id, ok: true }
+        } catch (error) {
+          return { memberID: member.id, ok: false, error: error instanceof Error ? error.message : String(error) }
+        }
+      }),
+    )
+    await this.tx(teamID, async (state, ev) => {
+      if (state.status !== "finalizing") return
+      const current = this.ensureSettlement(state)
+      if (current.interruptState === "done") return
+      const now = this.host.now()
+      current.interruptState = "done"
+      current.interruptDoneAt = now
+      for (const result of results) {
+        const member = state.members.find((m) => m.id === result.memberID)
+        if (result.ok) {
+          if (!current.interruptedMembers!.includes(result.memberID)) current.interruptedMembers!.push(result.memberID)
+          ev("member.interrupted", {
+            memberID: result.memberID,
+            data: { sessionID: member?.sessionID, why: "finalizing", afterCommit: true },
+          })
+        } else {
+          if (!current.interruptFailures!.some((failure) => failure.memberID === result.memberID)) {
+            current.interruptFailures!.push({ memberID: result.memberID, error: result.error })
+          }
+          ev("member.interrupt_failed", {
+            memberID: result.memberID,
+            data: { error: result.error, why: "finalizing", afterCommit: true },
+          })
+        }
+      }
+      const active = new Set(current.executionActiveMembers ?? [])
+      for (const result of results) {
+        if (result.ok) active.delete(result.memberID)
+      }
+      current.executionActiveMembers = [...active]
+      // A failed interrupt leaves execution state unconfirmed. Observed-idle members with every
+      // interrupt acknowledged are only "best effort" because the host exposes no final signal.
+      current.executionStopped =
+        current.interruptFailures!.length > 0
+          ? null
+          : active.size === 0
+            ? true
+            : false
+      // Stability must be re-earned after the interrupt phase completes.
+      current.lastActivityAt = now
+      current.stableReads = 0
+      current.lastObservedTokens = state.budget.tokensObserved
+    })
   }
 
   /** Confirms every member has a readable cumulative usage snapshot (or is safely offline-frozen). */
@@ -3187,18 +3723,22 @@ export class HarmesRuntime {
     this.clearFinalization(state.id)
     if (state.status !== "finalizing") return
     const now = this.host.now()
-    const settle = state.settlement ?? {
-      startedAt: state.updatedAt ?? now,
-      deadlineAt: now + this.options.finalizationTimeoutMs,
-      lastActivityAt: now,
-      baseReason: state.reason ?? "all tasks verified",
-      attempts: 0,
-      quietMs: this.options.finalizationQuietMs,
-      timeoutMs: this.options.finalizationTimeoutMs,
-    }
+    const settle = this.ensureSettlement(state, now)
     const untilDeadline = Math.max(1, settle.deadlineAt - now)
-    const quietRemaining = Math.max(0, settle.quietMs - (now - settle.lastActivityAt))
-    const delay = Math.max(1, Math.min(untilDeadline, quietRemaining === 0 ? 1 : quietRemaining))
+    const since = now - settle.lastActivityAt
+    const quietRemaining = Math.max(0, settle.quietMs - since)
+    const holdMs = Math.max(settle.quietMs, this.options.finalizationUnconfirmedHoldMs)
+    let delay: number
+    if (settle.interruptState !== "done") {
+      delay = quietRemaining > 0 ? quietRemaining : Math.max(1, settle.quietMs)
+    } else {
+      const holdRemaining = Math.max(0, holdMs - since)
+      if (quietRemaining > 0) delay = quietRemaining
+      else if ((settle.stableReads ?? 0) < 2) delay = Math.max(1, settle.quietMs)
+      else if (holdRemaining > 0) delay = holdRemaining
+      else delay = Math.max(1, settle.quietMs)
+    }
+    delay = Math.max(1, Math.min(untilDeadline, delay))
     const timer = setTimeout(() => {
       this.finalizationTimers.delete(state.id)
       void this.runFinalization(state.id).catch(() => undefined)
@@ -3207,7 +3747,11 @@ export class HarmesRuntime {
     this.finalizationTimers.set(state.id, timer)
   }
 
-  /** One settlement attempt: sync cumulative usage, check quiet/timeout, then decide the outcome. */
+  /**
+   * One settlement attempt: sync cumulative usage, require stable repeated reads after the
+   * post-commit interrupt phase, consult optional authoritative host confirmation, then decide.
+   * A single quiet window is never sufficient on its own.
+   */
   private async runFinalization(teamID: string): Promise<void> {
     this.finalizationTimers.delete(teamID)
     try {
@@ -3218,27 +3762,99 @@ export class HarmesRuntime {
         await this.syncObservedUsage(state, ev, "settlement")
         settle.attempts += 1
         settle.lastSyncedAt = now
-        settle.lastObservedTokens = state.budget.tokensObserved
+        const observed = state.budget.tokensObserved
+        const previousObserved = settle.lastObservedTokens
+        if (settle.interruptState === "done") {
+          if (previousObserved === undefined || observed !== previousObserved) settle.stableReads = 1
+          else settle.stableReads = (settle.stableReads ?? 0) + 1
+        } else {
+          settle.stableReads = 0
+        }
+        settle.lastObservedTokens = observed
         const confirmation = this.confirmUsage(state)
-        // Match the running breaker's boundary semantics: reaching the token cap is not compliant.
-        const exceeded =
-          state.budget.tokensObserved >= state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
-        const quiet = now - settle.lastActivityAt >= settle.quietMs
+        settle.usageConfirmed = confirmation.confirmed
+        const exceeded = observed > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
+
+        if (settle.interruptState === "done" && (settle.executionActiveMembers?.length ?? 0) === 0) {
+          if ((settle.interruptFailures?.length ?? 0) > 0) settle.executionStopped = null
+          else if (settle.executionStopped === null || settle.executionStopped === undefined || settle.executionStopped === true) {
+            settle.executionStopped = true
+          }
+        } else if (settle.interruptState === "done" && (settle.executionActiveMembers?.length ?? 0) > 0) {
+          settle.executionStopped = false
+        }
+
+        // Optional authoritative confirmation if the host exposes it (OpenCode does not today).
+        let hostConfirmed = false
+        if (this.host.confirmSettlement && settle.interruptState === "done" && confirmation.confirmed) {
+          const remaining = Math.max(1, settle.deadlineAt - now)
+          try {
+            const confirmed = await this.withTimeout(
+              this.host.confirmSettlement(state.members.map((m) => ({ memberID: m.id, sessionID: m.sessionID }))),
+              Math.min(500, remaining),
+              "settlement confirmation",
+            )
+            hostConfirmed = confirmed.executionStopped && confirmed.usageComplete
+          } catch {
+            hostConfirmed = false
+          }
+        }
+
+        const holdMs = hostConfirmed
+          ? settle.quietMs
+          : Math.max(settle.quietMs, this.options.finalizationUnconfirmedHoldMs)
+        const usageStable =
+          confirmation.confirmed &&
+          settle.interruptState === "done" &&
+          (settle.interruptFailures?.length ?? 0) === 0 &&
+          (settle.executionActiveMembers?.length ?? 0) === 0 &&
+          settle.executionStopped === true &&
+          (settle.stableReads ?? 0) >= 2 &&
+          now - settle.lastActivityAt >= holdMs
+        settle.usageStable = usageStable
+        const assurance: SettlementAssurance = hostConfirmed && usageStable
+          ? "confirmed"
+          : usageStable
+            ? "best_effort"
+            : "unknown"
+        settle.assurance = assurance
+        const required = this.options.requiredSettlementAssurance
+        const assuranceAccepted =
+          assurance === "confirmed" || (assurance === "best_effort" && required === "best_effort")
         const timedOut = now >= settle.deadlineAt
-        if (quiet && confirmation.confirmed) {
-          await this.finalizeTeam(state, ev, { reason: "quiet", usageConfirmed: true, usageErrors: [] })
+
+        if (usageStable && assuranceAccepted) {
+          await this.finalizeTeam(state, ev, {
+            reason: "quiet",
+            usageConfirmed: true,
+            usageErrors: [],
+            assurance,
+          })
           return
         }
         if (timedOut) {
-          const errors = confirmation.confirmed
-            ? ["usage was still changing at the settlement deadline"]
-            : confirmation.errors.length > 0
-              ? confirmation.errors
-              : ["usage could not be confirmed"]
+          const errors: string[] = []
+          if (!confirmation.confirmed) {
+            errors.push(...(confirmation.errors.length > 0 ? confirmation.errors : ["usage could not be confirmed"]))
+          }
+          if ((settle.interruptFailures?.length ?? 0) > 0) {
+            errors.push(
+              `host interrupt failed for ${settle.interruptFailures!.map((f) => `${f.memberID}: ${f.error}`).join("; ")}`,
+            )
+          }
+          if (confirmation.confirmed && !usageStable) {
+            errors.push(
+              `usage/execution did not remain stable for the settlement hold window (readings=${settle.stableReads ?? 0}, executionStopped=${String(settle.executionStopped)})`,
+            )
+          }
+          if (usageStable && !assuranceAccepted) {
+            errors.push(`settlement assurance ${assurance} does not meet required ${required}`)
+          }
           await this.finalizeTeam(state, ev, {
             reason: "timeout",
-            usageConfirmed: exceeded ? true : false,
+            usageConfirmed: exceeded ? true : confirmation.confirmed && assuranceAccepted,
             usageErrors: errors,
+            assurance,
           })
         }
       })
@@ -3253,7 +3869,12 @@ export class HarmesRuntime {
   private async finalizeTeam(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
-    options: { reason: "quiet" | "timeout"; usageConfirmed: boolean; usageErrors: string[] },
+    options: {
+      reason: "quiet" | "timeout"
+      usageConfirmed: boolean
+      usageErrors: string[]
+      assurance: SettlementAssurance
+    },
   ): Promise<void> {
     const now = this.host.now()
     const settle = this.ensureSettlement(state, now)
@@ -3261,7 +3882,8 @@ export class HarmesRuntime {
     const limit = state.budget.tokenBudget
     const messages = state.budget.messagesSpent
     const maxMessages = state.budget.maxMessages
-    const tokenExceeded = tokens >= limit
+    // Inclusive budget semantics: exactly at the limit is compliant; overrun requires > limit.
+    const tokenExceeded = tokens > limit
     const overrun = Math.max(0, tokens - limit)
     const messageOverrun = Math.max(0, messages - maxMessages)
     const exceeded = tokenExceeded || messageOverrun > 0
@@ -3279,19 +3901,27 @@ export class HarmesRuntime {
       reward = 0
       const messagePart = messageOverrun > 0 ? `, messages ${messages}/${maxMessages}` : ""
       reason = `final budget settlement exceeded the team budget (observed ${tokens}/${limit} tokens${messagePart})`
-      budgetReason = tokenExceeded && overrun === 0 ? "observed tokens reached the token budget at final settlement" : "usage exceeded the team budget by final settlement"
+      budgetReason = "usage exceeded the team budget by final settlement"
     } else if (!options.usageConfirmed) {
       compliance = "unknown"
       status = "failed"
       reward = 0
       reason = `budget settlement could not confirm final usage${options.usageErrors.length > 0 ? `: ${options.usageErrors.slice(0, 3).join("; ")}` : ""}`
-      budgetReason = "final usage could not be confirmed before the settlement deadline"
+      budgetReason = "final usage or required settlement assurance could not be confirmed before the settlement deadline"
     } else {
       compliance = "compliant"
       status = "completed"
       reward = 1
       reason = settle.baseReason
     }
+    const finalAssurance: SettlementAssurance =
+      status === "failed" && !options.usageConfirmed ? "unknown" : options.assurance
+    settle.assurance = finalAssurance
+    settle.executionStopped =
+      settle.executionStopped === true ? true : settle.executionStopped === false ? false : null
+    settle.usageStable = settle.usageStable === true
+    settle.usageConfirmed = options.usageConfirmed
+    settle.stableReads = settle.stableReads ?? 0
     const breakdown = state.budget.usage?.breakdown
     const outcome: TeamOutcome = {
       decidedAt: now,
@@ -3319,15 +3949,23 @@ export class HarmesRuntime {
         attempts: settle.attempts,
         durationMs: Math.max(0, now - settle.startedAt),
         reason: options.reason,
+        assurance: finalAssurance,
+        executionStopped: settle.executionStopped,
+        usageConfirmed: options.usageConfirmed,
+        usageStable: settle.usageStable === true,
+        lateUsageDetected: false,
       },
     }
     settle.outcome = options.reason
     settle.finalizedAt = now
+    settle.assurance = finalAssurance
     state.outcome = outcome
     state.reward = reward
     state.status = status
     state.reason = reason
+    this.initUsageIntegrity(state, outcome)
     this.clearPendingNoticesForTeam(state.id)
+    this.clearEmptyTaskTimer(state.id)
     if (status === "completed") {
       ev("team.completed", {
         data: {
@@ -3394,10 +4032,10 @@ export class HarmesRuntime {
       this.requireActiveMember(state, memberID)
       const tokenCritical =
         state.budget.tokenBudget > 0 && state.budget.tokensObserved / state.budget.tokenBudget >= BUDGET_CRITICAL_RATIO
-      if (tokenCritical && state.budget.messagesSpent < state.budget.maxMessages) {
+      if (tokenCritical || state.budget.messagesSpent >= state.budget.maxMessages) {
         throw new TeamError(
           "budget_wrap_up",
-          `team token budget is nearly exhausted (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new tasks and member messages are blocked — finish and verify existing tasks directly`,
+          `team resource budget is at its limit (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks and member messages are blocked — finish and verify existing tasks directly`,
         )
       }
       return this.sendLocked(state, ev, memberID, input)
@@ -3523,11 +4161,9 @@ export class HarmesRuntime {
   ): Promise<void> {
     const nextMessages = state.budget.messagesSpent + 1
     if (nextMessages <= state.budget.maxMessages) return
-    await this.exhaust(
-      state,
-      ev,
-      `message budget exceeded (messages ${nextMessages}/${state.budget.maxMessages})`,
-      { trigger: "message_count", messages: nextMessages, maxMessages: state.budget.maxMessages },
+    throw new TeamError(
+      "budget_wrap_up",
+      `team message budget is full (${state.budget.messagesSpent}/${state.budget.maxMessages}); new messages are blocked — finish and verify existing tasks directly`,
     )
   }
 
@@ -3537,10 +4173,12 @@ export class HarmesRuntime {
     reason: string,
     extra: Record<string, unknown> = {},
   ): Promise<never> {
+    const confirmation = this.confirmUsage(state)
     state.status = "budget_exhausted"
     state.reason = reason
     state.reward = 0
-    state.outcome = this.directOutcome(state, "exceeded", reason)
+    state.outcome = this.directOutcome(state, "exceeded", reason, confirmation.confirmed)
+    this.initUsageIntegrity(state, state.outcome)
     ev("budget.exhausted", {
       data: {
         ...state.budget,
@@ -3764,6 +4402,8 @@ export class HarmesRuntime {
     this.watchdogTimers.clear()
     for (const timer of this.finalizationTimers.values()) clearTimeout(timer)
     this.finalizationTimers.clear()
+    for (const timer of this.emptyTaskTimers.values()) clearTimeout(timer)
+    this.emptyTaskTimers.clear()
   }
 
   private async notice(
@@ -3844,6 +4484,14 @@ export class HarmesRuntime {
       if (state.status === "completed") {
         throw new TeamError("team_completed", "team already completed; nothing to cancel")
       }
+      // Capture final observed usage before freezing the cancellation snapshot (without tripping
+      // the running breaker; the original cancellation reason must be preserved).
+      if (!this.ledgerFrozen(state)) {
+        await this.syncObservedUsage(state, ev, "mutation", { tripBreaker: false })
+      } else {
+        await this.syncLateUsage(state, ev)
+      }
+      const cancellationConfirmation = this.confirmUsage(state)
       if (state.settlement && state.settlement.finalizedAt === undefined) {
         state.settlement.outcome = "cancelled"
         state.settlement.finalizedAt = this.host.now()
@@ -3851,12 +4499,14 @@ export class HarmesRuntime {
       state.status = "cancelled"
       state.reason = reason?.trim() || "cancelled by user"
       state.reward = 0
-      state.outcome = this.directOutcome(state, "unknown", "team was cancelled before final budget settlement")
+      state.outcome = this.directOutcome(
+        state,
+        this.terminationCompliance(state, cancellationConfirmation.confirmed),
+        `team was cancelled; final usage ${cancellationConfirmation.confirmed ? "confirmed" : "could not be fully confirmed"}`,
+        cancellationConfirmation.confirmed,
+      )
+      this.initUsageIntegrity(state, state.outcome)
       this.clearPendingNoticesForTeam(state.id)
-      if (state.settlement && state.settlement.finalizedAt === undefined) {
-        state.settlement.outcome = "cancelled"
-        state.settlement.finalizedAt = this.host.now()
-      }
       ev("team.cancelled", { data: { reason: state.reason, actor: actor ?? "user" } })
       await this.interruptAll(state, ev, "cancelled")
       this.clearAllLocks(state, ev, "cancelled")
@@ -4674,6 +5324,8 @@ export class HarmesRuntime {
         method: "chars_div_4_heuristic",
         note: "Character counts are exact for plugin-emitted payloads; token estimates use chars/4 and are not tokenizer counts or actual prompt usage.",
         pluginPayload: {
+          additive: true as const,
+          scope: "plugin_emitted_payload" as const,
           ...(briefs ? { briefs } : {}),
           ...(notices ? { notices } : {}),
           ...(messageDeliveries ? { messageDeliveries } : {}),
@@ -4682,7 +5334,10 @@ export class HarmesRuntime {
           totalEstimatedTokens: estimate(totalChars),
         },
       },
-      sources,
+      sourcesAdditive: false as const,
+      sourcesNote:
+        "Sources are overlapping categorical views (stored goal/tasks/message_history also appear inside rendered briefs, notices, deliveries and tool_results). Do not sum sources[].estimatedTokens; only estimated.pluginPayload is an additive emitted-payload total.",
+      sources: sources.map((source) => ({ ...source, additive: false as const })),
       unavailable: [
         {
           source: "host_system_prompt",
@@ -4729,6 +5384,12 @@ export class HarmesRuntime {
         } catch (error) {
           if (!(error instanceof TeamError) || error.code !== "budget_exhausted") throw error
         }
+      } else {
+        try {
+          await this.syncLateUsage(state, ev)
+        } catch {
+          // late-usage audit must never break the manager result
+        }
       }
       const byPerformative: Record<string, number> = {}
       let readReceipts = 0
@@ -4752,6 +5413,7 @@ export class HarmesRuntime {
         ...(state.reward !== undefined ? { reward: state.reward } : {}),
         ...(state.outcome ? { outcome: state.outcome } : {}),
         ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
+        ...(state.usageIntegrity ? { usageIntegrity: state.usageIntegrity } : {}),
         contextCost: this.buildContextCostAudit(state),
         goal: state.goal,
         ...(state.manager ? { manager: this.managerInfo(state.manager) } : {}),

@@ -40,6 +40,9 @@ export type BudgetPhase = "normal" | "warning" | "tight" | "critical" | "settlin
 
 export type BudgetCompliance = "compliant" | "exceeded" | "unknown"
 
+/** How strongly final settlement was confirmed by host evidence. */
+export type SettlementAssurance = "confirmed" | "best_effort" | "unknown"
+
 export type AcceptanceStatus = "passed" | "failed" | "insufficient"
 
 /**
@@ -76,10 +79,49 @@ export interface TeamSettlement {
   lastObservedTokens?: number
   interruptedMembers?: string[]
   interruptFailures?: Array<{ memberID: string; error: string }>
+  /** Async interrupt phase status; persisted so a restart can resume an unfinished phase. */
+  interruptState?: "pending" | "done"
+  interruptStartedAt?: number
+  interruptDoneAt?: number
+  /** Members observed executing (from status/events) while finalizing; empty means observed stopped. */
+  executionActiveMembers?: string[]
+  executionEventsSeen?: number
+  lastExecutionEventAt?: number
+  executionStopped?: boolean | null
+  usageConfirmed?: boolean
+  usageStable?: boolean
+  /** Number of consecutive settlement reads that saw unchanged cumulative usage. */
+  stableReads?: number
+  /** confirmed = host authoritative quiescence; best_effort = observed stops + stable reads; unknown = unconfirmed. */
+  assurance?: SettlementAssurance
   outcome?: "quiet" | "timeout" | "cancelled"
   finalizedAt?: number
   /** Explicit boundaries of what the plugin can control/observe in the host (never overclaim). */
   hostLimitations?: string[]
+}
+
+/** Immutable settlement snapshot plus independently tracked lifetime usage integrity. */
+export interface TeamUsageIntegrity {
+  settlementSnapshot: {
+    tokens: number
+    budget: number
+    reward: number
+    status: TeamStatus
+    settledAt: number
+  }
+  lifetimeUsage: {
+    tokens: number
+    lateTokens: number
+    lateEventCount: number
+    lastObservedAt?: number
+    members?: Record<string, { tokensObserved: number; lateTokens: number; lastObserved?: number }>
+  }
+  integrity: {
+    lateUsageDetected: boolean
+    budgetViolationDetected: boolean
+    experimentValid: boolean
+    reason?: string
+  }
 }
 
 export interface TeamOutcome {
@@ -118,6 +160,11 @@ export interface TeamOutcome {
     attempts: number
     durationMs: number
     reason: "quiet" | "timeout" | "not_applicable"
+    assurance: SettlementAssurance
+    executionStopped: boolean | null
+    usageConfirmed: boolean
+    usageStable: boolean
+    lateUsageDetected: boolean
   }
 }
 
@@ -275,6 +322,12 @@ export interface MessageRead {
   at: number
 }
 
+/** Observation receipt: the message body was included in a member's tool response content. */
+export interface MessageObservation {
+  memberID: string
+  at: number
+}
+
 export interface TeamMessage {
   id: string
   seq: number
@@ -293,6 +346,8 @@ export interface TeamMessage {
    * Absent on legacy messages (written before ADR-0009): those count as unread for every recipient.
    */
   reads?: MessageRead[]
+  /** Observation receipts (body returned to the member); distinct from explicit read receipts. */
+  observations?: MessageObservation[]
 }
 
 export interface TeamUsageLedger {
@@ -414,6 +469,11 @@ export interface TeamState {
   outcome?: TeamOutcome
   /** Exact character counters for plugin-emitted payloads (P0.2 context audit). */
   contextAudit?: TeamContextAudit
+  /** Settlement snapshot vs independently tracked lifetime usage (late usage is never lost). */
+  usageIntegrity?: TeamUsageIntegrity
+  /** When all tasks existed but are now cancelled: bounded replanning deadline. */
+  emptyTasksSince?: number
+  emptyTasksDeadlineAt?: number
   /** Last meaningful collaboration progress (task/message/goal/intent); used for stall detection. */
   lastProgressAt?: number
   /** When the current quiet period was flagged as stalled (cleared by the next progress event). */

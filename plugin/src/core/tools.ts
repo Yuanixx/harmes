@@ -68,9 +68,13 @@ export function renderView(view: TeamView, teamID: string): string {
         const merged = t.closure.supersededBy ? ` merged into ${t.closure.supersededBy}` : " cancelled"
         lines.push(`    closure:${merged} by ${t.closure.by} (${t.closure.reason}); evidence: ${t.closure.evidence}`)
       }
-      // Verified evidence stays in persisted state/result; do not repeat long evidence blocks in
-      // every subsequent observe payload once the task is closed.
-      if (t.status !== "verified") {
+      // Verified evidence stays in persisted state/result and can be re-fetched on demand via
+      // observe includeEvidence/taskIDs; default observe stays compact.
+      const revealEvidence =
+        t.status !== "verified" ||
+        view.evidenceMode?.include === true ||
+        (view.evidenceMode?.taskIDs?.includes(t.id) ?? false)
+      if (revealEvidence) {
         if (t.summary) lines.push(`    summary: ${t.summary}`)
         if (t.evidence) lines.push(`    evidence: ${t.evidence}`)
         if (t.verifyEvidence) lines.push(`    verification: ${t.verifyEvidence}`)
@@ -111,10 +115,24 @@ export function renderView(view: TeamView, teamID: string): string {
     )
   }
   const unreadIDs = new Set(view.unread.messageIDs)
-  const shownMessages = view.cursor?.afterSeq !== undefined ? view.recentMessages : view.recentMessages.filter((m) => unreadIDs.has(m.id))
+  const returnedIDs = view.returnedMessageIDs ? new Set(view.returnedMessageIDs) : undefined
+  const shownMessages =
+    view.cursor?.afterSeq !== undefined
+      ? returnedIDs
+        ? view.recentMessages.filter((m) => returnedIDs.has(m.id))
+        : view.recentMessages
+      : returnedIDs
+        ? view.recentMessages.filter((m) => returnedIDs.has(m.id))
+        : view.recentMessages.filter((m) => unreadIDs.has(m.id))
   if (shownMessages.length > 0) {
-    lines.push(view.cursor?.afterSeq !== undefined ? `Messages after #${view.cursor.afterSeq}:` : "Unread messages:")
-    for (const m of shownMessages.slice(0, 8)) {
+    lines.push(
+      view.cursor?.afterSeq !== undefined
+        ? `Messages after #${view.cursor.afterSeq}:`
+        : view.read
+          ? "Read messages:"
+          : "Unread messages:",
+    )
+    for (const m of shownMessages) {
       const refs = m.refs.length > 0 ? ` refs=[${m.refs.join(",")}]` : ""
       const readBy = m.readBy.length > 0 ? ` readBy=[${m.readBy.join(",")}]` : ""
       lines.push(
@@ -179,7 +197,14 @@ export function renderResult(result: TeamResultView): string {
   if (result.outcome) lines.push(formatOutcomeLine(result.outcome))
   if (result.settlement) {
     lines.push(
-      `Settlement: reason=${result.settlement.outcome ?? "pending"} · attempts=${result.settlement.attempts} · quiet=${result.settlement.quietMs}ms · timeout=${result.settlement.timeoutMs}ms${result.settlement.finalizedAt ? ` · finalized ${new Date(result.settlement.finalizedAt).toISOString()}` : ""}`,
+      `Settlement: reason=${result.settlement.outcome ?? "pending"} · attempts=${result.settlement.attempts} · quiet=${result.settlement.quietMs}ms · timeout=${result.settlement.timeoutMs}ms · assurance=${result.settlement.assurance ?? "unknown"}${result.settlement.executionStopped !== undefined ? ` · executionStopped=${String(result.settlement.executionStopped)}` : ""}${result.settlement.finalizedAt ? ` · finalized ${new Date(result.settlement.finalizedAt).toISOString()}` : ""}`,
+    )
+  }
+  if (result.usageIntegrity) {
+    const lifetime = result.usageIntegrity.lifetimeUsage
+    const integrity = result.usageIntegrity.integrity
+    lines.push(
+      `Usage integrity: lifetime tokens=${lifetime.tokens} (settled snapshot ${result.usageIntegrity.settlementSnapshot.tokens}, late +${lifetime.lateTokens}, events ${lifetime.lateEventCount}) · lateUsageDetected=${integrity.lateUsageDetected} · budgetViolation=${integrity.budgetViolationDetected} · experimentValid=${integrity.experimentValid}`,
     )
   }
   const perf = Object.entries(result.collaboration.byPerformative)
@@ -205,12 +230,22 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "observe",
       description:
-        "Read shared state: goal, members/intents, tasks/closures, budget pressure/remaining, unread count and recent messages. Call first and to re-orient. markRead:true records read receipts (not message budget); afterSeq=<last message seq> returns only newer messages and saves context.",
-      input: object({ afterSeq: optional(S.number()), markRead: optional(S.boolean()) }),
+        "Read shared state: goal, members/intents, tasks/closures, budget pressure/remaining, unread count and messages. Call first and to re-orient. markRead:true returns and acknowledges unread bodies in this same response (not message budget); afterSeq=<last message seq> fetches newer/history messages; includeEvidence:true or taskIDs:[...] re-fetches verified task evidence on demand.",
+      input: object({
+        afterSeq: optional(S.number()),
+        markRead: optional(S.boolean()),
+        includeEvidence: optional(S.boolean()),
+        taskIDs: optional(array(S.string())),
+      }),
       output: S.any(),
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
-        const view = await runtime.observe(teamID, memberID, { afterSeq: input.afterSeq, markRead: input.markRead })
+        const view = await runtime.observe(teamID, memberID, {
+          afterSeq: input.afterSeq,
+          markRead: input.markRead,
+          includeEvidence: input.includeEvidence,
+          taskIDs: input.taskIDs,
+        })
         return { output: { view }, content: renderView(view, teamID) }
       },
     },

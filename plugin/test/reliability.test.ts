@@ -402,6 +402,24 @@ test("Reliability: cancelling all tasks ends in explicit failure after a bounded
   assert.equal(current.reward, undefined)
   assert.ok(typeof current.emptyTasksDeadlineAt === "number")
   assert.ok(current.events.some((e: any) => e.type === "team.no_active_tasks"))
+
+  // Replanning inside the grace window cancels the deadline and keeps the team running.
+  const replanned = await memberTool("create_task", "A", { title: "replanned task" })
+  assert.equal(replanned.output.ok, true)
+  current = await state()
+  assert.equal(current.emptyTasksDeadlineAt, undefined)
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  current = await state()
+  assert.equal(current.status, "running", "a new active task cancels the empty-task deadline")
+  assert.equal(current.reward, undefined)
+
+  // Cancelling the replacement task starts a fresh grace; expiry yields an explicit failure.
+  const cancelledAgain = await memberTool("cancel_task", "A", {
+    task: "t2",
+    reason: "abandoned",
+    evidence: "no viable deliverable",
+  })
+  assert.equal(cancelledAgain.output.ok, true)
   await waitFor(async () => (await state()).status === "failed", "empty active task set fails", 1200)
   current = await state()
   assert.equal(current.status, "failed")

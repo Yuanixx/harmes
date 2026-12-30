@@ -88,8 +88,16 @@ export interface HarmesInstallOptions {
   resultDeliverySettleMs?: number
   /** Usage quiet window before a finalizing team may settle (ms, default 1000). */
   finalizationQuietMs?: number
+  /** Extra stable-read hold when host cannot authoritatively confirm quiescence (default 2*quiet). */
+  finalizationUnconfirmedHoldMs?: number
+  /** Per-member interrupt timeout inside the shared settlement deadline (ms, default 2000). */
+  finalizationInterruptTimeoutMs?: number
+  /** Minimum settlement assurance accepted for reward=1 (`confirmed` needs host support). */
+  requiredSettlementAssurance?: "confirmed" | "best_effort"
   /** Maximum time in finalizing before settlement fails as unconfirmed (ms, default 10000). */
   finalizationTimeoutMs?: number
+  /** Replanning grace after all tasks were cancelled before failing explicitly (ms, default 30000). */
+  emptyTasksGraceMs?: number
 }
 
 export interface HarmesInstallHandle {
@@ -217,7 +225,13 @@ export function resolveOptions(
   nonNegative("stallNoticeMs")
   nonNegative("stallAbortMs")
   nonNegative("finalizationQuietMs")
+  nonNegative("finalizationUnconfirmedHoldMs")
+  positive("finalizationInterruptTimeoutMs")
+  nonNegative("emptyTasksGraceMs")
   positive("finalizationTimeoutMs")
+  if (raw.requiredSettlementAssurance === "confirmed" || raw.requiredSettlementAssurance === "best_effort") {
+    out.requiredSettlementAssurance = raw.requiredSettlementAssurance
+  }
   return { ...out, ...explicit }
 }
 
@@ -416,6 +430,16 @@ export async function installHarmes(
     ...(effective.stallAbortMs !== undefined ? { stallAbortMs: effective.stallAbortMs } : {}),
     ...(effective.finalizationQuietMs !== undefined ? { finalizationQuietMs: effective.finalizationQuietMs } : {}),
     ...(effective.finalizationTimeoutMs !== undefined ? { finalizationTimeoutMs: effective.finalizationTimeoutMs } : {}),
+    ...(effective.finalizationUnconfirmedHoldMs !== undefined
+      ? { finalizationUnconfirmedHoldMs: effective.finalizationUnconfirmedHoldMs }
+      : {}),
+    ...(effective.finalizationInterruptTimeoutMs !== undefined
+      ? { finalizationInterruptTimeoutMs: effective.finalizationInterruptTimeoutMs }
+      : {}),
+    ...(effective.requiredSettlementAssurance !== undefined
+      ? { requiredSettlementAssurance: effective.requiredSettlementAssurance }
+      : {}),
+    ...(effective.emptyTasksGraceMs !== undefined ? { emptyTasksGraceMs: effective.emptyTasksGraceMs } : {}),
   })
   try {
     await runtime.restoreWatchdogs()
@@ -490,7 +514,12 @@ export async function installHarmes(
     get: (input) => runtime.get(input.teamID),
     list: async () => ({ teams: await runtime.listSummaries() }),
     observe: (input) =>
-      runtime.observe(input.teamID, input.memberID, { afterSeq: input.afterSeq, markRead: input.markRead }),
+      runtime.observe(input.teamID, input.memberID, {
+        afterSeq: input.afterSeq,
+        markRead: input.markRead,
+        includeEvidence: input.includeEvidence,
+        taskIDs: input.taskIDs,
+      }),
     cancel: async (input) => {
       const state = await runtime.cancel(input.teamID, input.reason, input.actor)
       return { teamID: state.id, status: state.status, reward: state.reward ?? null }

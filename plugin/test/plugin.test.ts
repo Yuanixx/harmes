@@ -294,17 +294,17 @@ test("budget, cancel and goal updates stop or redirect the whole team", async ()
   assert.equal((await tight.host.callTool("team_broadcast", tight.sessionOf("A"), { text: "second update" })).output.ok, true)
   const over = await tight.host.callTool("team_broadcast", tight.sessionOf("A"), { text: "third update" })
   assert.equal(over.output.ok, false)
-  assert.equal(over.output.error.code, "budget_exhausted")
-  const exhausted = await tight.host.callRpc("get", { teamID: tight.teamID })
-  assert.equal(exhausted.status, "budget_exhausted")
-  assert.equal(exhausted.reward, 0)
-  assert.equal(exhausted.budget.messagesSpent, 2, "the rejected message is not charged")
-  for (const member of exhausted.members) {
-    assert.ok(tight.host.requireSession(member.sessionID).interrupts >= 1, "every member is interrupted on budget exhaustion")
-  }
-  assert.equal((await tight.host.callTool("team_create_task", tight.sessionOf("A"), { title: "late work" })).output.error.code, "team_not_running")
+  assert.equal(over.output.error.code, "budget_wrap_up")
+  const tightState = await tight.host.callRpc("get", { teamID: tight.teamID })
+  assert.equal(tightState.status, "running", "inclusive boundary: exactly at the message cap is not terminal failure")
+  assert.equal(tightState.reward, undefined)
+  assert.equal(tightState.budget.messagesSpent, 2, "the rejected message is not charged")
+  assert.equal(
+    (await tight.host.callTool("team_create_task", tight.sessionOf("A"), { title: "late work" })).output.error.code,
+    "budget_wrap_up",
+  )
   const view = await tight.host.callTool("team_observe", tight.sessionOf("B"))
-  assert.equal(view.output.view.status, "budget_exhausted")
+  assert.equal(view.output.view.status, "running")
 
   // --- cancel is cascading and idempotent
   const normal = await boot()

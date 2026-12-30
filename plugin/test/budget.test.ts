@@ -311,6 +311,7 @@ test("usage ledger: restart recovery keeps the ledger and does not recount usage
 
 test("usage ledger: concurrent observations count each delta once, keep event seq unique and trip the breaker once", async () => {
   const { host, teamID, sid, setTotal, observe, state } = await boot({ tokenBudget: 1000 })
+  // Inclusive boundary: exactly 1000 blocks new spending but does not trip the breaker; >1000 does.
 
   setTotal("A", 300)
   setTotal("B", 300)
@@ -340,26 +341,37 @@ test("usage ledger: concurrent observations count each delta once, keep event se
     host.callTool("team_create_task", sid("B"), { title: "must be rejected" }),
   ])
   for (const result of atBoundary.slice(0, 4)) {
-    assert.equal((result as any).status, "budget_exhausted")
+    assert.equal((result as any).status, "running")
+    assert.equal((result as any).budget.tokensObserved, 1000)
   }
   const rejected = atBoundary[4] as any
   assert.equal(rejected.output.ok, false)
-  assert.equal(rejected.output.error.code, "team_not_running")
+  assert.equal(rejected.output.error.code, "budget_wrap_up")
 
+  current = await state()
+  assert.equal(current.status, "running", "exactly at the limit must not trip the breaker")
+  assert.equal(current.reward, undefined)
+  assert.equal(current.budget.tokensObserved, 1000)
+  assert.equal(current.events.filter((event: any) => event.type === "budget.exhausted").length, 0)
+
+  // Exceeding the boundary trips the breaker exactly once.
+  setTotal("A", 401)
+  const over = await observe("A")
+  assert.equal(over.status, "budget_exhausted")
   current = await state()
   assert.equal(current.status, "budget_exhausted")
   assert.equal(current.reward, 0)
-  assert.equal(current.budget.tokensObserved, 1000)
+  assert.equal(current.budget.tokensObserved, 1001)
   const exhausted = current.events.filter((event: any) => event.type === "budget.exhausted")
   assert.equal(exhausted.length, 1, "exactly one terminal transition")
   assert.equal(exhausted[0].data.trigger, "observed_tokens")
-  assert.equal(exhausted[0].data.observed, 1000)
+  assert.equal(exhausted[0].data.observed, 1001)
   assert.equal(exhausted[0].data.budget, 1000)
   assert.deepEqual(
     exhausted[0].data.members.map((m: any) => m.id),
     ["A", "B", "C"],
   )
-  assert.equal(exhausted[0].data.members.find((m: any) => m.id === "A").lastObserved, 400)
+  assert.equal(exhausted[0].data.members.find((m: any) => m.id === "A").lastObserved, 401)
 
   const seqs = current.events.map((event: any) => event.seq)
   assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), "event sequence stays monotonic")
@@ -369,11 +381,11 @@ test("usage ledger: concurrent observations count each delta once, keep event se
     assert.equal(host.requireSession(member.sessionID).interrupts, 1, "each member interrupted once")
   }
 
-  // repeated reads after the breaker tripped: no new events, no extra interrupts, read still works
+  // repeated reads after the breaker tripped: no extra interrupts, frozen ledger unchanged
   const eventsBefore = current.events.length
   const view = await observe("A")
   assert.equal(view.status, "budget_exhausted")
-  assert.equal(view.budget.tokensObserved, 1000)
+  assert.equal(view.budget.tokensObserved, 1001)
   current = await state()
   assert.equal(current.events.length, eventsBefore, "no event spam after exhaustion")
   for (const member of current.members) {
@@ -410,13 +422,16 @@ test("usage ledger: the message-size estimate is audit-only and never compared a
   assert.equal(current.budget.messageUnits, 1000)
   assert.equal(current.budget.tokensObserved, 0)
 
-  // the real token budget still trips on observed usage
+  // the real token budget still trips once observed usage exceeds (not merely reaches) the limit
   setTotal("A", 100)
-  const view = await observe()
+  let view = await observe()
+  assert.equal(view.status, "running", "exactly at the budget is still running/wrap-up")
+  setTotal("A", 101)
+  view = await observe()
   assert.equal(view.status, "budget_exhausted")
   current = await state()
   assert.equal(current.events.filter((event: any) => event.type === "budget.exhausted").length, 1)
-  assert.equal(current.reason, "observed token usage reached the team budget")
+  assert.equal(current.reason, "observed token usage exceeded the team budget")
 })
 
 test("legacy state: a state without ledger fields loads, migrates the estimate field and adopts baselines without losing old evidence", async () => {
@@ -688,9 +703,21 @@ test("budget breaker: exhaustion freezes the ledger, interrupts once and records
   assert.ok(view.members.every((m: any) => m.status === "offline"))
 
   current = await state()
-  assert.equal(current.budget.tokensObserved, 1100)
-  assert.equal(current.events.length, eventsBefore, "no events after exhaustion")
+  assert.equal(current.budget.tokensObserved, 1100, "breaker snapshot stays frozen")
+  assert.equal(current.status, "budget_exhausted")
+  assert.equal(current.reward, 0)
+  assert.equal(current.outcome.budget.observed, 1100, "settlement outcome stays at the frozen snapshot")
   assert.equal(current.events.filter((event: any) => event.type === "budget.exhausted").length, 1)
+  assert.ok(current.events.length > eventsBefore, "late usage is recorded in the audit trail")
+  assert.ok(
+    current.events.slice(eventsBefore).every((event: any) => event.type === "usage.late_detected"),
+    "terminal usage changes only emit late-usage audit events",
+  )
+  assert.equal(current.usageIntegrity.settlementSnapshot.tokens, 1100)
+  assert.ok(current.usageIntegrity.lifetimeUsage.tokens > 1100)
+  assert.equal(current.usageIntegrity.integrity.lateUsageDetected, true)
+  assert.equal(current.usageIntegrity.integrity.budgetViolationDetected, true)
+  assert.equal(current.usageIntegrity.integrity.experimentValid, false)
   for (const member of current.members) {
     assert.equal(host.requireSession(member.sessionID).interrupts, 1, "never interrupted twice")
   }

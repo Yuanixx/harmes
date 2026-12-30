@@ -315,7 +315,7 @@ test("P0 budget pressure: warning/critical announcements once, critical blocks n
   await handle.dispose()
 })
 
-test("P0 message budget pressure: warns at 75%, blocks new tasks at 100%, next message exhausts", async () => {
+test("P0 message budget pressure: warns at 75%, blocks new tasks at 100%, next message is blocked without terminal failure", async () => {
   const { handle, teamID, tool, state } = await boot({ tokenBudget: 20_000, maxMessages: 4 })
   const send = async (member: string, text: string) =>
     tool("message", member, { to: member === "A" ? "B" : "A", text })
@@ -337,10 +337,11 @@ test("P0 message budget pressure: warns at 75%, blocks new tasks at 100%, next m
   assert.equal(codeOf(blocked), "budget_wrap_up")
 
   const fifth = await send("A", "five")
-  assert.equal(codeOf(fifth), "budget_exhausted")
+  assert.equal(codeOf(fifth), "budget_wrap_up")
   current = await state()
-  assert.equal(current.status, "budget_exhausted")
-  assert.equal(current.reward, 0)
+  assert.equal(current.status, "running", "exactly reaching the message limit does not fail the team")
+  assert.equal(current.reward, undefined)
+  assert.equal(current.budget.messagesSpent, 4, "blocked message is not charged")
   await handle.dispose()
 })
 
