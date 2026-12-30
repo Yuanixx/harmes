@@ -382,18 +382,24 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
       output: S.any(),
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
-        const { task } = await runtime.complete(teamID, memberID, {
+        const { state, task } = await runtime.complete(teamID, memberID, {
           taskID: input.task,
           summary: input.summary,
           evidence: input.evidence,
         })
         const reminder = task.verifyReminder
-        const content = reminder
-          ? `${task.id} done. Verification reminder scheduled for ${reminder.memberIDs.join(", ")}.\nVerify other completed tasks directly if available.`
+        const confirmation = reminder
+          ? `${task.id} done. Verification reminder scheduled for ${reminder.memberIDs.join(", ")}.`
           : `${task.id} marked done and waiting for another member to verify it. Ask a teammate to run team_verify with concrete evidence.`
+        const checks = state.tasks
+          .filter((t) => t.status === "done" && t.owner !== memberID)
+          .map((t) => `team_verify ${t.id}`)
+        const next = checks.length
+          ? `Ready for your independent review: ${checks.join(", ")}. Verify each with concrete evidence after checking the work.`
+          : `No other member's work is ready for you to verify. No need to poll. If you have no other actionable work, you can end this turn and wait for a notification.`
         return {
           output: { taskID: task.id, status: task.status },
-          content,
+          content: `${confirmation}\n${next}`,
         }
       },
     },

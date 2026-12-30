@@ -186,6 +186,9 @@ test("verification reminder: 3 members complete -> exactly one verifier is woken
     assert.equal(completed.output.ok, true)
     assert.match(completed.content ?? "", /Verification reminder scheduled for B/)
     assert.equal(completed.content.includes("Ask a teammate"), false, "no redundant author instruction after scheduled reminder")
+    assert.match(completed.content ?? "", /no need to poll/i)
+    assert.match(completed.content ?? "", /no other actionable work.*end this turn.*wait for a notification/i)
+    assert.doesNotMatch(completed.content ?? "", /team_verify t1/)
 
     assert.equal(reminderNotices(host, B).length, 1)
     assert.equal(reminderNotices(host, C).length, 0, "second candidate is not reminded")
@@ -221,9 +224,15 @@ test("verification reminder: prefers an available member over a busy member with
     await waitFor(async () => (await state()).members.find((m: any) => m.id === "B").status === "working", "B working")
     const baseline = inboxBaseline(host)
     const wakesB = host.requireSession(B).wakes
-    await tool("complete", "A", { task: "t1", summary: "done", evidence: "out.txt" })
+    await tool("complete", "A", { task: "t1", summary: "fixed sorting", evidence: "out.txt: 5 passed" })
     assert.equal(reminderNotices(host, B).length, 0, "busy member gets no queued reminder when C is available")
     assert.equal(reminderNotices(host, C).length, 1)
+    const { text } = reminderNotices(host, C)[0]
+    assert.match(text, /by A\b/, "name the submitter, not the task creator")
+    assert.match(text, /Summary: fixed sorting/)
+    assert.match(text, /Evidence: out\.txt: 5 passed/)
+    assert.match(text, /independently[\s\S]*team_verify t1[\s\S]*concrete evidence/i)
+    assert.match(text, /team_observe with taskIDs/)
     assert.equal(host.requireSession(B).wakes, wakesB)
     assert.equal(newSyntheticDeliveries(host, baseline), 1, "only C receives one synthetic delivery")
     const current = await state()
@@ -244,8 +253,37 @@ test("team_complete keeps the manual verification instruction only when no remin
     assert.equal(completed.output.ok, true)
     assert.match(completed.content ?? "", /Ask a teammate to run team_verify/)
     assert.equal(completed.content.includes("Verification reminder scheduled"), false)
+    assert.match(completed.content ?? "", /no need to poll/i)
+    assert.match(completed.content ?? "", /no other actionable work.*end this turn.*wait for a notification/i)
     const current = await state()
     assert.equal(current.tasks[0].verifyReminder, undefined)
+  } finally {
+    await handle.dispose()
+  }
+})
+
+test("team_complete lists only other members' done tasks for direct verification", async () => {
+  const { host, handle, tool } = await boot({ memberIDs: ["A", "B", "C"] })
+  try {
+    const titles = ["own work", "already checked", "open", "in progress", "first result", "second result", "last result"]
+    for (const title of titles) await tool("create_task", "A", { title })
+    const finish = async (member: string, task: string) => {
+      assert.equal((await tool("claim", member, { task })).output.ok, true)
+      const result = await tool("complete", member, { task, summary: "done" })
+      assert.equal(result.output.ok, true)
+      return result.content ?? ""
+    }
+    await finish("A", "t1")
+    await finish("B", "t2")
+    assert.equal((await tool("verify", "A", { task: "t2", evidence: "checked output" })).output.ok, true)
+    assert.equal((await tool("claim", "C", { task: "t4" })).output.ok, true)
+    await finish("B", "t5")
+    await finish("B", "t6")
+    const baseline = inboxBaseline(host)
+    const content = await finish("A", "t7")
+    assert.deepEqual(content.match(/team_verify t\d+/g)?.sort(), ["team_verify t5", "team_verify t6"])
+    assert.doesNotMatch(content, /\bt[1-4]\b|wait for a notification/i)
+    assert.equal(newSyntheticDeliveries(host, baseline), 1, "guidance adds no extra delivery")
   } finally {
     await handle.dispose()
   }
@@ -289,12 +327,49 @@ test("verification reminder: several pending tasks for the same member are merge
     assert.equal(reminders.length, 2, "one reminder per completion turn, not per task")
     const merged = reminders[reminders.length - 1]
     assert.ok(merged.text.includes("team_verify t1") && merged.text.includes("team_verify t2"), merged.text)
+    assert.match(merged.text, /Evidence: e1/)
+    assert.match(merged.text, /Evidence: e2/)
     assert.equal(host.requireSession(B).wakes, wakesB + 1, "merged reminder wakes once")
     const current = await state()
     assert.deepEqual(current.tasks.find((t: any) => t.id === "t1").verifyReminder.memberIDs, ["B"])
     assert.deepEqual(current.tasks.find((t: any) => t.id === "t2").verifyReminder.memberIDs, ["B"])
     const event = current.events.find((e: any) => e.type === "task.verify_reminder" && e.taskID === "t2")
     assert.deepEqual(event.data.mergedTaskIDs, ["t1", "t2"])
+  } finally {
+    await handle.dispose()
+  }
+})
+
+test("verification reminder: bound merged excerpts, keep all IDs and leave full evidence retrievable", async () => {
+  const { host, handle, B, tool } = await boot()
+  try {
+    const ids = Array.from({ length: 8 }, (_, i) => `t${i + 1}`)
+    for (const id of ids) await tool("create_task", "A", { title: `work ${id}` })
+    const message = await tool("message", "A", { to: "B", text: "unrelated body", refs: ["t1"] })
+    assert.equal(message.output.ok, true)
+    const summary = `sort fixed ${"x".repeat(4000)} summary tail`
+    const evidence = (id: string) => `${id} results.txt: 5 passed ${"y".repeat(8000)} evidence tail`
+    const baseline = inboxBaseline(host)
+    for (const task of ids) {
+      await tool("claim", "A", { task })
+      const result = await tool("complete", "A", { task, summary, evidence: evidence(task) })
+      assert.equal(result.output.ok, true)
+    }
+    const notices = reminderNotices(host, B)
+    assert.equal(newSyntheticDeliveries(host, baseline), ids.length)
+    assert.equal(notices.length, ids.length)
+    for (const [index, { text }] of notices.entries()) {
+      assert.ok(text.length < 1600, `reminder grew to ${text.length} characters`)
+      assert.match(text, /sort fixed x+…/)
+      assert.ok(text.includes(`${ids[index]} results.txt: 5 passed`), "include the just-completed task's evidence")
+      assert.match(text, /results\.txt: 5 passed y+…/)
+      assert.doesNotMatch(text, /summary tail|evidence tail|unrelated body/)
+    }
+    const merged = notices[notices.length - 1].text
+    for (const id of ids) assert.ok(merged.includes(`team_verify ${id}`), `missing ${id}`)
+    assert.match(merged, /team_observe with taskIDs/)
+    const original = await tool("observe", "B", { taskIDs: ["t1"] })
+    assert.ok(original.content?.includes(summary) && original.content.includes(evidence("t1")))
   } finally {
     await handle.dispose()
   }

@@ -3469,21 +3469,27 @@ export class HarmesRuntime {
   }
 
   private verifyReminderText(state: TeamState, tasks: TeamTask[]): string {
-    if (tasks.length === 1) {
-      const task = tasks[0]
-      return (
-        `[Harmes · team ${state.id} · verify ${task.id}]\n` +
-        `${task.id} "${task.title}" is done and waiting for verification. ` +
-        `Call team_verify ${task.id} with concrete evidence; do not start new tasks.`
-      )
+    const excerpt = (value: string, limit: number) => {
+      const text = value.replace(/\s+/g, " ").trim()
+      if (text.length <= limit) return text
+      return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…"
     }
+    // Bound the whole preview, keeping new completions ahead of previously delivered reminders.
+    const previews = [...tasks]
+      .sort((a, b) => Number(a.verifyReminder != null) - Number(b.verifyReminder != null) || b.updatedAt - a.updatedAt)
+      .slice(0, 3)
+      .map((t) =>
+        `${t.id} "${excerpt(t.title, 52)}" by ${excerpt(t.owner ?? "unknown", 24)}\n` +
+        `  Summary: ${excerpt(t.summary ?? "not provided", 88)}\n` +
+        `  Evidence: ${excerpt(t.evidence ?? "not provided", 124)}`,
+      )
     const ids = tasks.map((task) => task.id)
-    const listed = tasks.map((task) => `${task.id} "${task.title}"`).join(", ")
-    const calls = ids.map((id) => `team_verify ${id}`).join(" and ")
+    const calls = ids.map((id) => `team_verify ${id}`).join(", ")
     return (
       `[Harmes · team ${state.id} · verify ${ids.join(", ")}]\n` +
-      `${listed} are done and waiting for verification. ` +
-      `Call ${calls} with concrete evidence; do not start new tasks.`
+      `Done and waiting for verification. Previews (${previews.length}/${tasks.length}):\n${previews.join("\n")}\n` +
+      `If needed, use team_observe with taskIDs for full summaries and evidence. ` +
+      `Check each task independently before calling ${calls} with concrete evidence; do not start new tasks.`
     )
   }
 
