@@ -28,8 +28,8 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 | 文件 | 作用 |
 |---|---|
 | `run.mjs` | 编排：隔离配置、启动/重启宿主、运行检查、清理 |
-| `stub-server.mjs` | 本地 OpenAI-compatible stub（`/v1/models`、`/v1/chat/completions` 流式/非流式）；日志记录请求数、`teamTools` 列表、脚本化调用 |
-| `verify.mjs` | Skills 发现 + 闭环 + 生命周期 + 管理入口 + 文件锁 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
+| `stub-server.mjs` | 本地 OpenAI-compatible stub（`/v1/models`、`/v1/chat/completions` 流式/非流式）；日志记录请求、`teamTools`、脚本化调用、响应 `toolCallId`、请求末尾 `lastToolCallId/lastToolText` |
+| `verify.mjs` | Skills 发现 + 闭环 + 生命周期 + 管理入口 + 文件锁 + 工具暴露检查，写状态/摘要/投递/重启前快照与 `request-accounting.json` |
 | `persist.mjs` | 宿主重启后的持久化检查：团队状态（含 managed）与 synthetic 投递（含 manager 的 `kind:"result"`）是否原样恢复 |
 
 ## 检查项
@@ -61,6 +61,7 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - **结果回传**：manager 会话收到 `kind:"result"` 的 synthetic（`status=completed`、`reward=1`、正文含证据）；`team_result` 返回完整结构化记录且结果只投递一次。
   - 终态团队释放 manager 名额：再建第二团队并 `team_cancel` → `cancelled` 且回传 `cancelled` 结果；写 `managed-state.json`、`managed-summary.json`。
 - 27 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
+- **请求计数与分层时间（P1）**：写 `request-accounting.json`；用响应 `tool_call_id`/末尾 `lastToolCallId` 区分 `normalToolCall`/`normalToolContinuation`、`finalVerifyRequest`、`finalizationExtraRequest`、`activeTerminalProbe`（完成后主动 `team_create_task` 被拒探针）与 `managerResultDelivery`（synthetic `final result` 消息触发的请求）。分别记录 `finalVerifyRequestSentAt`（stub 收到 HTTP 请求）、`finalVerifyToolPart.*`（宿主 tool part 持久化时间）、`stepEndedObservedAt`/`memberInterruptedObservedAt`/`usageSampledObservedAt`（Harmes 事件接收时间，非宿主操作时间）及 `finalizationExtraRequests` 明细；请求已发出不等价于推理完成、计费或工具执行。
 
 **persist.mjs（宿主在同一数据目录重启后）**
 
@@ -76,7 +77,7 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 
 `verify-summary.json`、`skills-discovery.json`、`closure-state.json`、`closure-summary.json`、`closure-deliveries.json`、
 `lifecycle-state.json`、`lifecycle-summary.json`、`managed-state.json`、`managed-summary.json`、
-`pre-restart-state.json`、`persistence-summary.json`、`stub-requests.log`、`host-server.log`。
+`request-accounting.json`、`pre-restart-state.json`、`persistence-summary.json`、`stub-requests.log`、`host-server.log`。
 
 ## 观察与限制
 
@@ -85,6 +86,7 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 - `GET /api/plugin` 只列出插件条目（`harmes.team`），不列工具；27 个 `team_*` 工具是否暴露给模型，
   由 stub 记录的 OpenAI 请求 `tools` 名称取证。
 - 最终验证会产生异步 `finalizing`（中断等待执行结束 + 稳定用量 hold），预检必须等待终态；不能把工具 part 已返回当作团队已 `completed`。
+- **额外模型请求与时间分层**：OpenCode 2.7 在 `session.step.ended` 之后才异步把事件投递给插件，而 runner 可能已开始下一步 provider 请求；插件用 `experimental.step` hook 尽量在下一请求前 interrupt，但 hook/中断仍可能竞态，不能保证请求零额外发出，也不能从 stub 记录推断真实模型计费。`request-accounting.json` 只陈述 stub 实际收到的请求、宿主 tool part 完成时间与 Harmes 事件接收时间，三者不混同。`managerResultDelivery` 通过 synthetic 正文中的 `[Harmes … final result]` 标记归类；`team_result` 工具调用另有 `tool_call_id`。
 - Skills 发现证据取自真实宿主 `GET /api/skill`（返回 `location/data[{id,name,description,path,content}]`）；
   它证明 Skill 文件可被发现，不证明成员模型实际读入并遵循。
 - 通知合并/限流默认开启（30ms / 500ms / 20 每分钟），个别通知检查前会等待目标成员收到对应 `notice`。

@@ -61,6 +61,7 @@ const server = http.createServer((req, res) => {
       const toolNames = Array.isArray(parsed.tools)
         ? parsed.tools.map((tool) => tool?.function?.name ?? tool?.name ?? "").filter(Boolean)
         : []
+      const nextToolCallId = call ? "call_stub_" + (callSeq + 1) : null
       log({
         at: Date.now(),
         url: req.url,
@@ -68,10 +69,13 @@ const server = http.createServer((req, res) => {
         stream: parsed.stream,
         messages: messages.length,
         lastRole: last?.role ?? null,
-        lastText: textOf(last?.content).slice(0, 240),
+        lastText: textOf(last?.content).slice(0, 400),
+        lastToolCallId: last?.role === "tool" && typeof last.tool_call_id === "string" ? last.tool_call_id : null,
+        lastToolText: last?.role === "tool" ? textOf(last.content).slice(0, 160) : null,
         tools: toolNames.length,
         teamTools: toolNames.filter((name) => name.startsWith("team_")),
         call: call?.name ?? null,
+        toolCallId: nextToolCallId,
       })
       const usage = {
         prompt_tokens: 120,
@@ -83,7 +87,7 @@ const server = http.createServer((req, res) => {
       const created = Math.floor(Date.now() / 1000)
       const model = parsed.model || "stub-model"
       const toolCall = call
-        ? [{ id: "call_stub_" + callSeq, type: "function", function: { name: call.name, arguments: call.arguments } }]
+        ? [{ id: nextToolCallId, type: "function", function: { name: call.name, arguments: call.arguments } }]
         : null
       if (parsed.stream) {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })

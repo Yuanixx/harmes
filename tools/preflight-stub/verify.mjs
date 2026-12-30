@@ -326,6 +326,7 @@ check("team still running after first task (t2 not done)", s3.status === "runnin
 const claimed2 = await promptTool(cSession("C"), "team_claim", { task: "t2" })
 check("tool team_claim executed by C for t2", claimed2.status === "completed", claimed2.text.slice(0, 120))
 const completed2 = await promptTool(cSession("C"), "team_complete", { task: "t2", summary: "t2 review passed", evidence: "checked answer.txt against acceptance" })
+const closureFinalVerifyLogStart = stubEntries().length
 const verified2 = await promptTool(cSession("B"), "team_verify", { task: "t2", evidence: "B confirmed C's review" })
 check("t2 completed by C and verified by B", completed2.status === "completed" && verified2.status === "completed", `${completed2.text.slice(0, 60)} | ${verified2.text.slice(0, 60)}`)
 check(
@@ -395,7 +396,9 @@ const snapshotBeforeReject = teamSnapshot(closureFinal)
 const tokensBeforeReject = closureFinal.budget.tokensObserved
 const outcomeBeforeReject = JSON.stringify(closureFinal.outcome ?? null)
 const settlementSnapshotBeforeReject = JSON.stringify(closureFinal.usageIntegrity?.settlementSnapshot ?? null)
+const closureProbeLogStart = stubEntries().length
 const rejected = await promptTool(cSession("A"), "team_create_task", { title: "late task after completion" })
+const closureProbeLogEnd = stubEntries().length
 const closureAfterReject = await rpc("get", { teamID: closureID })
 check("post-completion tool call rejected with team_not_running", rejected.text.includes("team_not_running"), rejected.text.slice(0, 140))
 check(
@@ -640,6 +643,7 @@ check(
 const mTask = await promptTool(managedSession("A"), "team_create_task", { title: "managed t1: produce result" })
 const mClaim = await promptTool(managedSession("B"), "team_claim", { task: "t1" })
 const mComplete = await promptTool(managedSession("B"), "team_complete", { task: "t1", summary: "managed deliverable produced", evidence: "out/managed.txt" })
+const managedFinalVerifyLogStart = stubEntries().length
 const mVerify = await promptTool(managedSession("A"), "team_verify", { task: "t1", evidence: "A checked out/managed.txt" })
 check(
   "managed team members create, claim, complete and cross-verify a task",
@@ -739,6 +743,189 @@ const EXPECTED_TEAM_TOOLS = [
   "lock_file",
   "unlock_file",
 ].map((name) => `team_${name}`)
+function partTimes(result) {
+  const part = result?.part ?? {}
+  const state = part.state ?? {}
+  const time = state.time ?? part.time ?? {}
+  return {
+    createdAt: time.created ?? null,
+    ranAt: time.ran ?? null,
+    completedAt: time.completed ?? time.end ?? null,
+  }
+}
+
+/**
+ * Separate request-level accounting from tool durability and usage accounting.
+ * `requestSentAt` comes from the stub HTTP log (a model request reached the provider stub).
+ * `toolPartCompletedAt` is the host tool part's durable completion time.
+ * `stepEndedObservedAt` / `usageSampledObservedAt` are plugin event receipt times;
+ * they are intentionally NOT treated as the same instant as request dispatch or billing.
+ */
+async function buildRequestAccounting(entries) {
+  const entriesView = entries.map((entry, index) => ({
+    index,
+    at: entry.at ?? null,
+    call: entry.call ?? null,
+    toolCallId: entry.toolCallId ?? null,
+    lastRole: entry.lastRole ?? null,
+    lastToolCallId: entry.lastToolCallId ?? null,
+    lastToolText: entry.lastToolText ?? null,
+    lastText: entry.lastText ?? null,
+  }))
+  const findVerifyEntry = (startIndex) => {
+    const from = Math.min(startIndex ?? 0, entriesView.length)
+    for (let i = from; i < entriesView.length; i++) {
+      const entry = entriesView[i]
+      if (entry.call === "team_verify" && typeof entry.toolCallId === "string") return entry
+    }
+    return null
+  }
+  const closureVerify = findVerifyEntry(closureFinalVerifyLogStart)
+  const managedVerify = findVerifyEntry(managedFinalVerifyLogStart)
+  const probeEntries = entriesView.slice(closureProbeLogStart, closureProbeLogEnd)
+  const probeRequest = probeEntries.find((entry) => entry.call === "team_create_task") ?? null
+  const managerResultEntries = entriesView.filter(
+    (entry) =>
+      entry.lastRole === "user" &&
+      typeof entry.lastText === "string" &&
+      entry.lastText.includes("[Harmes") &&
+      entry.lastText.includes("final result]"),
+  )
+  const probeIndexSet = new Set(
+    [...Array(Math.max(0, closureProbeLogEnd - closureProbeLogStart)).keys()].map((offset) => closureProbeLogStart + offset),
+  )
+  const managerResultIndexSet = new Set(managerResultEntries.map((entry) => entry.index))
+  const classified = entriesView.map((entry) => {
+    let kind = "other"
+    if (managerResultIndexSet.has(entry.index)) kind = "manager_result_delivery"
+    else if (probeIndexSet.has(entry.index)) kind = "active_terminal_probe"
+    else if (closureVerify && entry.index === closureVerify.index) kind = "final_verify_request"
+    else if (managedVerify && entry.index === managedVerify.index) kind = "final_verify_request"
+    else if (closureVerify && entry.lastToolCallId === closureVerify.toolCallId) kind = "finalization_extra_request"
+    else if (managedVerify && entry.lastToolCallId === managedVerify.toolCallId) kind = "finalization_extra_request"
+    else if (entry.lastToolCallId) kind = "normal_tool_continuation"
+    else if (entry.call) kind = "normal_tool_call"
+    return { ...entry, kind }
+  })
+  const counts = {
+    totalRequests: entriesView.length,
+    normalToolCallRequests: classified.filter((entry) => entry.kind === "normal_tool_call").length,
+    normalToolContinuationRequests: classified.filter((entry) => entry.kind === "normal_tool_continuation").length,
+    normalWrapUpRequests: classified.filter(
+      (entry) => entry.kind === "normal_tool_call" || entry.kind === "normal_tool_continuation",
+    ).length,
+    finalVerifyRequests: classified.filter((entry) => entry.kind === "final_verify_request").length,
+    finalizationExtraRequests: classified.filter((entry) => entry.kind === "finalization_extra_request").length,
+    activeTerminalProbeRequests: classified.filter((entry) => entry.kind === "active_terminal_probe").length,
+    managerResultDeliveryRequests: classified.filter((entry) => entry.kind === "manager_result_delivery").length,
+    otherRequests: classified.filter((entry) => entry.kind === "other").length,
+  }
+  const extraAfter = (verifyEntry) =>
+    verifyEntry
+      ? classified
+          .filter((entry) => entry.lastToolCallId === verifyEntry.toolCallId)
+          .map((entry) => ({
+            at: entry.at,
+            call: entry.call,
+            lastToolCallId: entry.lastToolCallId,
+            deltaMsFromVerifyRequest: typeof entry.at === "number" && typeof verifyEntry.at === "number" ? entry.at - verifyEntry.at : null,
+          }))
+      : []
+  const eventsAtOrAfter = (events, at) =>
+    at === null || at === undefined ? [] : (events ?? []).filter((event) => typeof event.at === "number" && event.at >= at)
+  const closureVerifyAt = closureVerify?.at ?? null
+  const closureFinalizeEvents = closureFinal.events ?? []
+  const closureFinalVerifyInFinalizing = closureFinalizeEvents.filter(
+    (event) => event.at >= (closureVerifyAt ?? 0),
+  )
+  const probeAt = probeEntries[0]?.at ?? null
+  const probeEvents = eventsAtOrAfter(closureAfterReject.events, probeAt)
+  const managedVerifyAt = managedVerify?.at ?? null
+  const managedFinalizingEvents = (managedFinal.events ?? []).filter(
+    (event) => event.at >= (managedVerifyAt ?? 0),
+  )
+  const closureTimeline = {
+    finalVerifyRequestSentAt: closureVerifyAt,
+    finalVerifyToolPart: partTimes(verified2),
+    finalizationExtraRequests: extraAfter(closureVerify),
+    stepEndedObservedAt:
+      closureFinalVerifyInFinalizing.find(
+        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.step.ended",
+      )?.at ?? null,
+    executionInterruptedObservedAt:
+      closureFinalVerifyInFinalizing.find(
+        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.execution.interrupted",
+      )?.at ?? null,
+    memberInterruptedObservedAt:
+      closureFinalVerifyInFinalizing.find(
+        (event) => event.type === "member.interrupted" && event.memberID === "B",
+      )?.at ?? null,
+    usageSampledObservedAt: closureFinalVerifyInFinalizing
+      .filter((event) => event.type === "usage.sampled")
+      .map((event) => ({ at: event.at, memberID: event.memberID ?? null, data: event.data ?? null })),
+    completedObservedAt:
+      closureFinalVerifyInFinalizing.find((event) => event.type === "team.completed")?.at ?? null,
+  }
+  const managedTimeline = {
+    finalVerifyRequestSentAt: managedVerifyAt,
+    finalVerifyToolPart: partTimes(mVerify),
+    finalizationExtraRequests: extraAfter(managedVerify),
+    stepEndedObservedAt:
+      managedFinalizingEvents.find(
+        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.step.ended",
+      )?.at ?? null,
+    memberInterruptedObservedAt:
+      managedFinalizingEvents.find((event) => event.type === "member.interrupted")?.at ?? null,
+    usageSampledObservedAt: managedFinalizingEvents
+      .filter((event) => event.type === "usage.sampled")
+      .map((event) => ({ at: event.at, memberID: event.memberID ?? null, data: event.data ?? null })),
+    completedObservedAt:
+      managedFinalizingEvents.find((event) => event.type === "team.completed")?.at ?? null,
+  }
+  return {
+    schema: "harmes.preflight.request-accounting.v1",
+    generatedAt: new Date().toISOString(),
+    definitions: {
+      requestSentAt: "stub-server HTTP request timestamp: the model request was emitted and reached the local stub",
+      toolPartCompletedAt: "OpenCode host tool part durable completion time; tool result is persisted before session.step.ended",
+      pluginObservedAt: "Harmes event receipt time for step.ended/interrupted/usage.sampled; async event delivery is not the host operation timestamp",
+      note: "A request reaching the stub proves dispatch only. It does not prove completion, billing, or tool execution; usage accounting is recorded separately from frozen settlement snapshots.",
+    },
+    counts,
+    closure: {
+      teamID: closureID,
+      finalVerifyToolCallId: closureVerify?.toolCallId ?? null,
+      finalVerifyRequestSentAt: closureVerifyAt,
+      timeline: closureTimeline,
+    },
+    managed: {
+      teamID: managedID,
+      finalVerifyToolCallId: managedVerify?.toolCallId ?? null,
+      finalVerifyRequestSentAt: managedVerifyAt,
+      timeline: managedTimeline,
+    },
+    activeTerminalProbe: {
+      marker: "late task after completion",
+      probeToolCallId: probeRequest?.toolCallId ?? null,
+      requestSentAt: probeRequest?.at ?? null,
+      toolPart: partTimes(rejected),
+      requests: probeEntries,
+      usageSampledObservedAt: probeEvents
+        .filter((event) => event.type === "usage.sampled")
+        .map((event) => ({ at: event.at, memberID: event.memberID ?? null, data: event.data ?? null })),
+    },
+    managerResultDelivery: {
+      resultNoticeCreatedAt: resultNotice?.time?.created ?? null,
+      requests: managerResultEntries,
+      teamResultToolCallId: entriesView.find((entry) => entry.call === "team_result")?.toolCallId ?? null,
+      noticesSeen: (await syntheticMessages(managerID)).filter(
+        (item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managedID,
+      ).length,
+    },
+    requests: classified,
+  }
+}
+
 if (STUB_LOG) {
   const entries = stubEntries()
   const seen = new Set()
@@ -749,6 +936,15 @@ if (STUB_LOG) {
     `all ${EXPECTED_TEAM_TOOLS.length} team_* tools were registered and exposed to the model`,
     missing.length === 0 && extra.length === 0,
     `seen=${seen.size} missing=${missing.join(",") || "-"} extra=${extra.join(",") || "-"}`,
+  )
+  const accounting = await buildRequestAccounting(entries)
+  writeJson("request-accounting.json", accounting)
+  check(
+    "request accounting captures final verify tool_call_ids and separates dispatch/tool/plugin observed timestamps",
+    !!accounting.closure.finalVerifyToolCallId &&
+      !!accounting.managed.finalVerifyToolCallId &&
+      typeof accounting.counts.finalizationExtraRequests === "number",
+    `closureExtra=${accounting.closure.timeline.finalizationExtraRequests.length} managedExtra=${accounting.managed.timeline.finalizationExtraRequests.length} probe=${accounting.counts.activeTerminalProbeRequests} manager=${accounting.counts.managerResultDeliveryRequests} normal=${accounting.counts.normalWrapUpRequests}`,
   )
 } else {
   console.log("SKIP  team_* tool exposure check (HARMES_STUB_LOG not set)")
