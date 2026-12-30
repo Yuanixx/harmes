@@ -902,7 +902,7 @@ function buildMergedProgress(): PanelFixture {
   const splitB = bd(19_000, 1_400, 900, 82_200, 630)
   const totalSplit = bd(40_000, 3_000, 2_000, 168_000, 1_130)
   const OBJECTIVE =
-    "双人协作解一道封闭排程题，交付写在 Harms 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
+    "双人协作解一道封闭排程题，交付写在 Harmes 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
 
   const tasks: PanelTask[] = [
     {
@@ -1131,6 +1131,13 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     name: "9 · 长任务与大列表",
     description: "100 个任务、1,000+ 事件、超长中文标题与路径、旧版最小状态。",
     fixtureIds: ["long-list", "legacy-minimal"],
+    viewerSessionID: MANAGER,
+  },
+  {
+    id: "merged-progress",
+    name: "10 · 重复任务合并后超预算",
+    description: "两项交付均已提交，尚未互验。另两项已合并，可在任务页查看合并记录。",
+    fixtureIds: ["merged-progress"],
     viewerSessionID: MANAGER,
   },
 ]

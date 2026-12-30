@@ -25,213 +25,213 @@ __define("model", () => {
 
 // ------------------------------------------------------------------ shared types
 
-                                                                                   
-                                                         
-                                                                                                                        
 
-                                 
-               
-                
-                   
-                   
-                    
- 
 
-                            
-                   
-                      
-                       
-                  
- 
 
-                             
-                         
-                             
-                        
-                            
- 
 
-                              
-            
-              
-              
-                
-                      
-                           
-                  
-                
-                    
- 
 
-                            
-            
-               
-                
-                
-                   
-                
-                  
-                   
-                     
-                         
-                                                                                                 
-                       
- 
 
-                              
-            
-            
-                
-                  
-                                                                                             
-                       
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** Settlement bookkeeping the runtime exposes while a team is `finalizing`. */
-                                  
-                    
-                     
-                                                                                                  
-                                   
-                          
-                    
-                  
-                      
- 
 
-                                
-              
-               
-                 
-               
-                    
- 
 
-                              
-           
-           
-               
-                   
-                                  
-                                    
-                                    
- 
 
-                               
-            
-             
-            
-              
-              
-                      
-              
-                
-                   
-                  
-                                                                       
- 
 
-                                        
-            
-            
-                
-                                              
-                 
-                   
-                 
- 
 
-                               
-                   
-                
-                 
-                   
-                            
-                              
- 
 
-                              
-                     
-                        
-                       
-                     
-                       
-                                        
- 
 
-                                   
-                  
-              
-                
-                 
-                    
-                 
-                
- 
 
-                                
-                
-                             
-                 
-                 
-                 
-                        
-                        
-                    
-                     
-                            
-                         
-                                                                 
-                                
-                                                
-                                                                                    
-                                                                                 
-                              
-                                                                                                   
-                                                                   
-                  
-                   
-                   
- 
 
-                             
-                
-             
-            
-              
-                   
-                 
-                    
-                
- 
 
-                                   
-                
-                   
-                             
-                 
-                 
-                            
-                   
-                   
-                   
-                  
-           
-                   
-                  
-                                                                                                               
-                    
-                   
-   
-           
-                       
-                          
-                         
-                       
-                              
-   
-                                                           
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ------------------------------------------------------------------ small helpers
 
@@ -327,7 +327,7 @@ function formatModel(model         )         {
 
 function normalizeBreakdown(raw         )                             {
   if (!isRecord(raw)) return undefined
-  const keys = ["input", "output", "reasoning", "cacheRead", "cacheWrite"]         
+  const keys = ["input", "output", "reasoning", "cacheRead", "cacheWrite"]
   if (!keys.some((key) => typeof raw[key] === "number" && Number.isFinite(raw[key]))) return undefined
   return {
     input: Math.max(0, toNum(raw.input)),
@@ -364,17 +364,17 @@ function statusView(status        )                                             
 // ------------------------------------------------------------------ session header entry indicator
 
 /** Native pill tones (contract 1.23 `UiPillProps.tone` / `ComposerPillView.tone`). */
-                                                                       
+
 
 /** Plain shape the `session.header` slot pill renders; synchronous and render-safe. */
-                                    
-               
-                                                                     
-                    
-              
-                      
-               
- 
+
+
+
+
+
+
+
+
 
 const INDICATOR_ICON = "harmes:team"
 const INDICATOR_BUDGET_WARN_RATIO = 0.8
@@ -419,9 +419,9 @@ function buildIndicatorView(
   const percentLabel = formatPercent(ratio)
   const overBudget = tokenBudget > 0 && tokensObserved > tokenBudget
 
-  let label        
-  let shortLabel        
-  let tone                           
+  let label
+  let shortLabel
+  let tone
   if (statusCode === "budget_exhausted") {
     label = "预算耗尽"
     shortLabel = label
@@ -792,48 +792,48 @@ function normalizeEvent(raw         )                    {
 
 // ------------------------------------------------------------------ budget & usage
 
-                                
-                           
-               
-               
-               
- 
 
-                             
-                     
-                        
-               
-                 
-                      
-                
-                                                   
-                  
-                
-                       
-                     
-                       
-                                                            
-              
-                      
-                          
-               
-                     
-                                 
-                
-   
-           
-                     
-                     
-                  
-                     
-                     
-                      
-                 
-                                                                      
-   
-                                                                                  
-           
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const BREAKDOWN_LABELS                                                      = [
   { key: "input", label: "输入（未缓存）" },
@@ -945,22 +945,22 @@ function buildBudget(snapshot               , events               = [])        
 
 // ------------------------------------------------------------------ members, tasks, locks
 
-                             
-            
-              
-              
-                
-                     
-                  
-                      
-                           
-                 
-                
-                        
-                            
-                  
-                           
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function buildMembers(snapshot               )               {
   const total = snapshot.members.reduce((sum, m) => sum + (m.usage?.tokensObserved ?? 0), 0)
@@ -986,38 +986,38 @@ function buildMembers(snapshot               )               {
   })
 }
 
-                                             
-                    
-                       
-                       
-                  
-                 
-                                                                                 
-                       
-                 
- 
 
-                            
-                                                                                                                    
-                                                                                        
-           
-                 
-                
-                   
-                
-                    
-                                                                           
-                     
-                     
-                  
-                   
-   
-                                                                                                    
-                    
-                                                              
-                                                                         
-                         
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function buildTasks(snapshot               )            {
   const byID = new Map(snapshot.tasks.map((task) => [task.id, task]))
@@ -1118,16 +1118,16 @@ function isAuthErrorMessage(message        )          {
   return AUTH_ERROR_PATTERN.test(message)
 }
 
-                             
-                                                                                    
-                    
-               
-                
-                     
-                        
-                   
-                     
- 
+
+
+
+
+
+
+
+
+
+
 
 function eventError(event            )         {
   return isRecord(event.data) ? toStr(event.data.error) : ""
@@ -1211,16 +1211,16 @@ function diagnose(snapshot               , events              )               {
 
 // ------------------------------------------------------------------ attention (top 3)
 
-                                                                                                                       
 
-                                
-            
-                    
-            
-               
-                
-                                                   
- 
+
+
+
+
+
+
+
+
+
 
 const SEVERITY_RANK                           = { high: 0, medium: 1, low: 2, info: 3 }
 
@@ -1392,42 +1392,42 @@ function buildAttention(snapshot               , events               = [])     
 
 // ------------------------------------------------------------------ activity timeline
 
-                                                                                                            
 
-                                           
-                  
-                                       
-               
- 
 
-                                      
-              
-              
-                      
-              
-                
-                   
-                                                                                                       
-                                           
-                                        
- 
 
-                               
-             
-             
-            
-                    
-              
-               
-                
-            
-                    
-                   
-                 
-                    
-                               
-                 
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const KNOWN_EVENT_TYPES                      = new Set([
   "team.created",
@@ -1537,7 +1537,7 @@ function messageInfoFor(
   const failed           = [...new Set([...deliveryFailed, ...failedFromEvents])]
   const delivered           = (deliveryOk.length > 0 ? deliveryOk : to).filter((id) => !failed.includes(id))
   const total = Math.max(to.length, failed.length + delivered.length)
-  let delivery                                 
+  let delivery
   if (failed.length > 0 && delivered.length === 0) {
     delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）`, failed }
   } else if (failed.length > 0) {
@@ -1911,21 +1911,21 @@ function activityPlainText(item              , snapshot               )         
   }
 }
 
-                                 
-                   
-                 
-                             
-               
-                            
- 
 
-                               
-                       
-                  
-                            
-                                              
-                                                             
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const KIND_LABELS                                                       = [
   { kind: "all", label: "全部" },
@@ -1967,61 +1967,61 @@ function buildActivity(snapshot               , events              , filter    
 
 // ------------------------------------------------------------------ results
 
-                             
-                  
-                  
-                       
-                    
-                     
-                   
-                   
-                       
-                         
-                                                                                 
-                          
-                      
-                          
-                       
-                                                                                                         
-               
-                                                                  
-                   
-                 
-                    
-                             
-                          
-     
-                       
-   
-                 
-                                                                   
-                 
-                                                                                     
-                  
-                  
-                        
-                 
-                
-   
-             
-                          
-                       
-                         
-                       
-                    
-                        
-                     
-                  
-                    
-                                
-                                      
-   
-                                                                                            
-                            
-                                                                                                                 
-                           
-                     
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** Builds the one-sentence terminal conclusion from real state only (never from templates alone). */
 function buildConclusionText(
@@ -2042,7 +2042,7 @@ function buildConclusionText(
           : deliverables.status === "insufficient"
             ? "交付物验收证据不足"
             : "尚无独立验收记录"
-  let execution        
+  let execution
   if (snapshot.status === "completed") {
     execution = pending > 0 ? `团队已结束，仍有 ${pending} 项任务未完成互验` : "团队已完成全部互验"
   } else if (snapshot.status === "budget_exhausted") {
@@ -2072,7 +2072,7 @@ function buildResultView(snapshot               , events               = [])    
     }))
   const deliveredHistory = events.filter((event) => event.type === "team.result_delivered")
   const deliveryRaw = snapshot.resultDelivery
-  let delivery                                         
+  let delivery
   if (!snapshot.manager) {
     delivery = {
       state: "not_applicable",
@@ -2120,8 +2120,8 @@ function buildResultView(snapshot               , events               = [])    
   const failed = records.filter((r) => r.status === "failed").length
   const insufficient = records.filter((r) => r.status === "insufficient").length
   const total = records.length
-  let deliverableStatus                                      
-  let deliverableLabel        
+  let deliverableStatus
+  let deliverableLabel
   if (total === 0) {
     deliverableStatus = "none"
     deliverableLabel = "尚无独立验收记录"
@@ -2241,30 +2241,30 @@ function buildCopySummary(snapshot               , result            )         {
 
 // ------------------------------------------------------------------ overview + aggregate view
 
-                               
-                
-                   
-                      
-                       
-                
-                     
-                  
-                   
-                 
-                 
-                         
-                       
-                  
-                   
-                            
-                       
-                            
-                    
-                         
-                           
-                        
-                     
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function buildOverview(snapshot               , events               = [])               {
   const status = statusView(snapshot.status)
@@ -2295,12 +2295,12 @@ function buildOverview(snapshot               , events               = [])      
   }
 }
 
-                            
-                        
-                  
-                        
-                    
- 
+
+
+
+
+
+
 
 function buildPanelView(
   snapshot               ,
@@ -2317,12 +2317,12 @@ function buildPanelView(
 
 // ------------------------------------------------------------------ event sync: dedupe, gaps, reconnect
 
-                                
-                        
-                    
-                     
-                       
- 
+
+
+
+
+
+
 
 /**
  * Snapshot + incremental event reducer.
@@ -2332,7 +2332,7 @@ function buildPanelView(
  *    event type, or a reconnect marks `needsRefresh` so the adapter refreshes the snapshot once.
  */
 class EventStreamSync {
-           teamID        
+           teamID
   baseSeq = 0
   lastSeq = 0
   applied               = []
@@ -2349,7 +2349,7 @@ class EventStreamSync {
     this.knownTypes = knownTypes
   }
 
-          knownTypes                     
+          knownTypes
 
   static fromSnapshot(snapshot               , knownTypes                      = KNOWN_EVENT_TYPES)                  {
     const sync = new EventStreamSync(snapshot.teamID, knownTypes)
@@ -2364,7 +2364,7 @@ class EventStreamSync {
           drain()               {
     const drained               = []
     while (this.buffer.has(this.lastSeq + 1)) {
-      const next = this.buffer.get(this.lastSeq + 1) 
+      const next = this.buffer.get(this.lastSeq + 1)
       this.buffer.delete(this.lastSeq + 1)
       this.lastSeq += 1
       this.applied.push(next)
@@ -2493,14 +2493,14 @@ function dedupeEvents(
 
 // ------------------------------------------------------------------ terminal notice dedupe
 
-                                 
-             
-                
-                
-               
-            
-                 
- 
+
+
+
+
+
+
+
+
 
 /**
  * One user-visible notice per team per terminal transition. The key is `teamID + terminal
@@ -2615,42 +2615,42 @@ class RequestGuard {
 
 // ------------------------------------------------------------------ data source (replaceable adapter)
 
-                                                                               
 
-                          
-                             
-                                                          
-                                                       
-                       
 
-                                    
-                   
-                           
- 
 
-                                       
-                   
-                
-                    
-                  
-                         
- 
 
-                                     
-                
-                  
-                      
-                    
- 
 
-                                  
-                                     
-                     
-                    
-                                                
-                                                                    
-                                                                                                  
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function parseErrorPayload(raw         )                                           {
   if (!isRecord(raw) || raw.ok !== false) return null
@@ -2665,13 +2665,13 @@ function toLoadError(error                                   )                  
   return { status: "error", code: error.code, message: error.message }
 }
 
-                                  
-              
-                 
-                
-               
-                
- 
+
+
+
+
+
+
+
 
 /**
  * Normalizes a host `Server.RpcAsync` response into the plugin RPC handler result.
@@ -2723,7 +2723,7 @@ function createRpcDataSource(
   const cacheKey = (teamID        ) => ScopedCache.key({ ...scope, sessionID: currentSession, teamID })
 
   const call = async (method        , input         , token        )                          => {
-    let raw         
+    let raw
     try {
       raw = await transport(method, input)
     } catch (error) {
@@ -2756,7 +2756,7 @@ function createRpcDataSource(
     async scope() {
       const token = guard.current()
       const result = await call("panelScope", { sessionID: currentSession }, token)
-      if (result.status !== "ok") return result                                
+      if (result.status !== "ok") return result
       const raw = result.data
       const teams = Array.isArray(raw.teams) ? raw.teams : []
       return { status: "ok", data: { sessionID: toStr(raw.sessionID, currentSession), teams } }
@@ -2764,7 +2764,7 @@ function createRpcDataSource(
     async snapshot(teamID        ) {
       const token = guard.current()
       const result = await call("panelSnapshot", { sessionID: currentSession, teamID }, token)
-      if (result.status !== "ok") return result                                   
+      if (result.status !== "ok") return result
       const raw = result.data
       const snapshot = normalizeSnapshot(raw.snapshot, teamID)
       const payload                       = {
@@ -2784,10 +2784,11 @@ function createRpcDataSource(
         { sessionID: currentSession, teamID, afterSeq: Math.max(0, Math.floor(afterSeq)), ...(limit !== undefined ? { limit } : {}) },
         token,
       )
-      if (result.status !== "ok") return result                                 
+      if (result.status !== "ok") return result
       const raw = result.data
       const minSeq = Math.max(0, Math.floor(afterSeq))
-      const events = (Array.isArray(raw.events) ? raw.events : [])
+      const rawEvents            = Array.isArray(raw.events) ? raw.events : []
+      const events = rawEvents
         .map(normalizeEvent)
         .filter((event)                      => event !== null && event.teamID === teamID && event.seq > minSeq)
         .sort((a, b) => a.seq - b.seq)
@@ -2859,25 +2860,25 @@ function summarizeSnapshot(
 }
 
 /** Structural fixture consumed by the offline prototype and the fixture-backed data source. */
-                               
-            
-              
-                     
-                                                                            
-            
-                         
-                 
-                    
-                    
-                                                                           
-                            
-                                                                                                     
-                         
-                                                                                           
-                    
-                                                                                       
-                                                                                          
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /**
  * Fixture-backed data source implementing the same interface as the RPC adapter, including
@@ -3032,16 +3033,16 @@ __define("scope", () => {
  * hiddenCount only counts rows hidden from view (threads.length - visibleThreads.length).
  */
 
-                                        
-                                                                           
-              
-                             
-               
-                                                                       
-                     
-                                                                             
-                     
- 
+
+
+
+
+
+
+
+
+
+
 
 function filterKeepingSelected   (
   items     ,
@@ -3081,19 +3082,19 @@ __define("fixtures", () => {
  * identifiers, message contents or credentials. Fixture data is always flagged `demo: true`.
  */
 
-             
-                        
-             
-                
-               
-            
-              
-               
-                
-            
-              
-                 
-                   
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const T0 = 1_798_559_470_000
 const MANAGER = "ses_demo_manager"
@@ -3976,7 +3977,7 @@ function buildMergedProgress()               {
   const splitB = bd(19_000, 1_400, 900, 82_200, 630)
   const totalSplit = bd(40_000, 3_000, 2_000, 168_000, 1_130)
   const OBJECTIVE =
-    "双人协作解一道封闭排程题，交付写在 Harms 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
+    "双人协作解一道封闭排程题，交付写在 Harmes 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
 
   const tasks              = [
     {
@@ -4128,18 +4129,18 @@ const PANEL_FIXTURES                 = [
   buildMergedProgress(),
 ]
 
-                               
-            
-              
-                     
-                      
-                                                                      
-                         
-                                                                                 
-                          
-                                                                      
-                        
- 
+
+
+
+
+
+
+
+
+
+
+
+
 
 const DEMO_SCENARIOS                 = [
   {
@@ -4207,6 +4208,13 @@ const DEMO_SCENARIOS                 = [
     fixtureIds: ["long-list", "legacy-minimal"],
     viewerSessionID: MANAGER,
   },
+  {
+    id: "merged-progress",
+    name: "10 · 重复任务合并后超预算",
+    description: "两项交付均已提交，尚未互验。另两项已合并，可在任务页查看合并记录。",
+    fixtureIds: ["merged-progress"],
+    viewerSessionID: MANAGER,
+  },
 ]
 
 function getFixture(id        )                           {
@@ -4232,81 +4240,81 @@ __define("state/controller", () => {
 
 const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("model")
 /** Single-main-panel + drilldown screens; there are no top tabs in this design. */
-                                                                                                                  
-                                                                          
-                                                                                  
-                                                                               
 
-                               
-                   
-               
-              
-                                
-                       
-                                
-                        
-                      
-                             
-                
-                  
-                     
-                           
-                       
-                       
-                         
-                    
-                                                                                              
-                     
-                                                                                                 
-               
-                               
-                         
-                                 
-                         
-                        
-                                    
-                              
-                                                                                     
-                            
-                                    
-                        
-                                    
-                               
-                           
-                               
-                       
-                          
-                      
-                  
- 
 
-                                         
-                         
-                
-                    
-                       
-                                                                          
-                                           
-                                         
-                              
-                                                                                           
-                      
-                       
-                     
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 class PanelController {
-          source                 
-          demo         
-          now              
-          onChange             
-          notify                                   
-          onNoticeKeys                           
-          probeTeamID         
-          historyLimit        
-          eventsPage        
+          source
+          demo
+          now
+          onChange
+          notify
+          onNoticeKeys
+          probeTeamID
+          historyLimit
+          eventsPage
 
-          notices                       
+          notices
 
           sessionID = ""
           phase        = "idle"
@@ -4317,15 +4325,15 @@ class PanelController {
           sync                         = null
           historyEvents               = []
           liveEvents               = []
-          connection                 
+          connection
           stale = false
           loading = false
           refreshing = false
           refreshQueued = false
-          forbiddenMessage         
-          errorMessage         
-          refreshError         
-          probeForbidden         
+          forbiddenMessage
+          errorMessage
+          refreshError
+          probeForbidden
           screen             = "home"
           stack               = []
           selectedTaskID                = null
@@ -5139,57 +5147,57 @@ class PanelController {
 return { PanelController }
 })
 __define("views/types", () => {
-                                                                            
-                                                              
 
-                                
-              
-                
-                                  
-                                         
-                         
-                                
-                   
-                                         
-                                    
-                                            
-                      
-                                        
-                        
-                       
-                  
-                    
-                                       
-                                         
-                                                     
-                             
-                          
-                               
-                         
-                                           
-                                                   
-                                              
-                              
-                            
-                       
-                 
-                                                                   
-                     
-               
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** Everything a view needs to build a frame. Pure data + the injected host `ui` library. */
-                                
-               
-            
-               
-                
-                              
-                                                                                          
-                            
-                     
-                        
- 
+
+
+
+
+
+
+
+
+
+
+
 
 function isNarrow(ctx               )          {
   return ctx.width < 480
@@ -5308,15 +5316,15 @@ function statusDot(ui           , tone      , filled = true)         {
 /** A flat, hoverable row with no card background or border. */
 function navRow(
   ctx               ,
-  options   
-                 
-                       
-                       
-                      
-                              
-               
-               
-                         
+  options
+
+
+
+
+
+
+
+
    ,
 )         {
   const { ui, view } = ctx
@@ -5437,15 +5445,15 @@ function budgetHeadline(ctx               )         {
   return `${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}`
 }
 
-function splitHeadline(totals   
-                   
-                   
-                
-                   
-                   
-                    
-               
-                                                                    
+function splitHeadline(totals
+
+
+
+
+
+
+
+
  )         {
   return `总处理 ${formatInt(totals.processed)} · 生成 ${formatInt(totals.generated)}（输出 ${formatInt(totals.output)} · 推理 ${formatInt(totals.reasoning)}）· 缓存读取 ${formatInt(totals.cacheRead)} · 输入 ${formatInt(totals.input)} · 缓存写入 ${formatInt(totals.cacheWrite)}`
 }
@@ -5607,8 +5615,8 @@ __define("views/home", () => {
  * Technical records stay in the drilldown screens; this surface stays natural-language.
  */
 
-const { activityPlainText, formatClock, formatCompactTokens, formatInt, formatRelativeTime, statusView } = __require("model")
-const { chevron, divider, emptyLine, inlinePress, issueSubtitle, keyValue, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
+const { activityPlainText, formatClock, formatCompactTokens, formatDuration, formatInt, formatPercent, formatRelativeTime, isActiveTask, statusView, taskStatusView } = __require("model")
+const { chevron, divider, emptyLine, inlinePress, issueSubtitle, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
 function statusText(status        , statusLabel        )         {
   return status === "running" ? "正在运行" : statusLabel
 }
@@ -5621,63 +5629,34 @@ function memberTaskLine(member            )         {
   return "等待任务"
 }
 
-function objectiveHeader(ctx               , overview              )           {
+function objectiveHeader(ctx               , overview              , meta        )         {
   const { ui, view, actions, state } = ctx
   const raw = overview.objective.trim()
-  const size = ctx.width < 480 ? 16 : 17
-  if (!raw) {
-    return [
-      ui.text("（未填写团队目标）", { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
-    ]
-  }
-  const narrow = ctx.width < 480
-  const maxLen = narrow ? 18 : 28
-  const needsToggle = raw.length > maxLen || raw.includes("\n")
-  if (!needsToggle) {
-    return [ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })]
-  }
-  const expanded = state.objectiveExpanded
-  const label = expanded ? "收起完整目标" : "展开完整目标"
-  const press = view.Handler(() => actions.toggleObjective())
-  const title = expanded
-    ? ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
-    : ui.text(truncate(raw, maxLen), { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
-  const target = ui.frame(
-    { w: "full", direction: "col", gap: 2, role: "button", label, onPress: press },
-    [title],
-  )
-  const toggle = ui.button({ text: label, variant: "ghost", size: "small", onPress: press })
-  return [target, toggle]
-}
-
-function noticeRow(ctx               , statusLabel        )                {
-  const { ui, view, actions, state } = ctx
+  const maxLen = ctx.width < 480 ? 18 : 28
+  const long = raw.length > maxLen || raw.includes("\n")
+  const clause = raw.split(/[，。；！？\n]|[;,!?]\s/, 1)[0].trim()
+  const short = clause.length >= 5 && clause.length <= maxLen ? clause : truncate(raw, maxLen)
+  const title = ui.text((long ? short : raw) || "未填写团队目标", {
+    size: 17, weight: "semibold", color: "text-strong", grow: 1, wrap: true,
+  })
+  const expanded = long && state.objectiveExpanded
+  const heading = long ? navRow(ctx, {
+    label: expanded ? "收起完整目标" : "展开完整目标",
+    onPress: () => actions.toggleObjective(),
+    py: 1, px: 0, showChevron: false,
+    children: [title, metaText(ui, expanded ? "收起" : "目标", { noWrap: true }), chevron(ui, 12)],
+  }) : title
+  // Announce the status line once, without repeating the execution verdict in a banner.
   const notice = state.notice
-  if (!notice) return null
-  const tone = notice.tone === "success" ? "success" : notice.tone === "danger" ? "danger" : "info"
-  const title = notice.label.includes(" · ") ? notice.label.split(" · ").pop() ?? notice.label : notice.label
-  return ui.frame(
-    {
-      w: "full",
-      direction: "row",
-      gap: 6,
-      align: "start",
-      py: 4,
-      role: "alert",
-      label: `团队已结束：${title}`,
-    },
-    [
-      ui.icon(notice.tone === "success" ? "circle-check" : notice.tone === "danger" ? "warning" : "info", {
-        size: 14,
-        color: toneColor(tone),
-      }),
-      ui.col({ w: "full", grow: 1, gap: 1 }, [
-        ui.text(`团队已结束 · ${title}`, { size: 12, weight: "medium", color: toneColor(tone), wrap: true }),
-        ui.text("首次终态提示 · 关闭后不再弹出", { size: 12, color: "text-weak", wrap: true }),
-      ]),
-      ui.button({ text: "关闭", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) }),
-    ],
-  )
+  const status = metaText(ui, meta, { color: "text-weak", wrap: true, grow: 1 })
+  const summary = notice ? ui.frame(
+    { w: "full", direction: "row", gap: 4, align: "center", role: "alert", label: notice.label },
+    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
+  ) : status
+  return ui.col({ w: "full", gap: 3, py: 4 }, [
+    heading, summary,
+    expanded ? ui.text(raw, { size: 13, color: "text-base", wrap: true, selectable: true, pt: 4 }) : null,
+  ])
 }
 
 function issuesSection(ctx               , overview              , terminal         )           {
@@ -5687,8 +5666,7 @@ function issuesSection(ctx               , overview              , terminal     
     ? overview.attention.filter(
         (item) =>
           item.id.startsWith("diagnostic:") ||
-          item.id === "result:not_delivered" ||
-          item.id === "tasks:unfinished",
+          item.id === "result:not_delivered",
       )
     : overview.attention.filter((item) => item.severity === "high" || item.severity === "medium")
   if (items.length === 0) return []
@@ -5792,27 +5770,38 @@ function settlementRows(ctx               )           {
   return nodes
 }
 
+function terminalMeta(ctx               , snapshot               )         {
+  // Late usage and independent acceptance can both change updatedAt after execution ends.
+  const terminalEvent = snapshot.status === "budget_exhausted" ? "budget.exhausted" : `team.${snapshot.status}`
+  const end = ctx.state.events.find((event) => event.teamID === snapshot.teamID && event.type === terminalEvent)?.at
+  if (snapshot.createdAt <= 0 || !end || end < snapshot.createdAt) return "已结束"
+  const ms = end - snapshot.createdAt
+  const duration = ms >= 1000 && ms < 60_000 ? `${Math.round(ms / 100) / 10} 秒` : formatDuration(ms)
+  return `已结束 · 用时 ${duration}`
+}
+
 function renderHome(ctx               , snapshot               , overview              , result            )           {
-  const { ui, state } = ctx
-  const status = statusText(overview.status, overview.statusLabel)
-  const meta = `${overview.members.length} 个成员 · ${status} · 只读`
-  const objectiveNodes = objectiveHeader(ctx, overview)
-  const metaLine         = metaText(ui, meta, { wrap: true })
+  const status = overview.terminal ? terminalMeta(ctx, snapshot) : statusText(overview.status, overview.statusLabel)
+  const meta = `${overview.members.length} 名成员 · ${status} · 只读`
+  const head = [objectiveHeader(ctx, overview, meta)]
   const switcher = teamSwitcher(ctx, overview)
-  const notice = noticeRow(ctx, overview.statusLabel)
-
-  const titleHead           = [...objectiveNodes, metaLine, switcher].filter(
-    (node)                 => node !== null,
-  )
-
+  if (switcher) head.push(switcher)
   if (overview.terminal) {
-    const head           = [notice, ...titleHead].filter((node)                 => node !== null)
     return renderTerminalHome(ctx, snapshot, overview, result, head)
   }
-  const head           = [...objectiveNodes, metaLine, notice, switcher].filter(
-    (node)                 => node !== null,
-  )
   return renderActiveHome(ctx, snapshot, overview, head)
+}
+
+function progressHeading(ctx               , { tasks }              )         {
+  const { ui, actions } = ctx
+  const counts = `已提交 ${tasks.submitted}/${tasks.total}　已互验 ${tasks.verified}/${tasks.total}`
+  return navRow(ctx, {
+    label: `任务进度，${counts}，查看全部任务`, onPress: () => actions.openTasks(), py: 4, px: 0,
+    children: [
+      ui.text("任务进度", { size: 14, weight: "semibold", color: "text-strong", noWrap: true }),
+      ui.text(counts, { grow: 1, textAlign: "end", size: 12, tabular: true, color: "text-weak", wrap: true }),
+    ],
+  })
 }
 
 function renderActiveHome(ctx               , snapshot               , overview              , head          )           {
@@ -5827,20 +5816,11 @@ function renderActiveHome(ctx               , snapshot               , overview 
   const verified = overview.tasks.verified
   if (total > 0) {
     nodes.push(
-      ui.row(
-        { w: "full", align: "center", gap: 10, py: 4 },
-        [
-          ui.progressBar({
-            grow: 1,
-            value: verified,
-            max: total,
-            height: 4,
-            tone: verified === total && total > 0 ? "success" : "accent",
-            label: `已验证任务 ${verified}/${total}`,
-          }),
-          ui.text(`${verified} / ${total}`, { size: 12, color: "text-weak", tabular: true, noWrap: true, minW: 40, textAlign: "end" }),
-        ],
-      ),
+      progressHeading(ctx, overview),
+      ui.progressBar({
+        w: "full", value: verified, max: total, height: 4,
+        tone: verified === total ? "success" : "accent", label: `已互验任务 ${verified}/${total}`,
+      }),
     )
   }
 
@@ -5930,13 +5910,12 @@ function renderTerminalHome(
 )           {
   const { ui, actions } = ctx
   const nodes           = [...head]
-  const execution = result.teamExecution
   const deliverables = result.deliverables
   const budget = overview.budget
 
   const verdict =
     deliverables.status === "passed"
-      ? { text: "通过 ✓", color: "status-success" }
+      ? { text: "通过", color: "status-success" }
       : deliverables.status === "failed"
         ? { text: "未通过", color: "status-danger" }
         : deliverables.status === "mixed"
@@ -5945,103 +5924,77 @@ function renderTerminalHome(
             ? { text: "证据不足", color: "status-warning" }
             : { text: "尚无记录", color: "text-weak" }
 
-  nodes.push(keyValue(ui, "交付验收", verdict.text, { color: verdict.color, labelW: 88 }))
-
-  const conclusionText =
-    result.conclusion ?? (result.conclusionsDiffer ? "两行结论不同，分别成立。" : null)
-  if (conclusionText) {
-    nodes.push(
-      ui.text(conclusionText, {
-        size: 13,
-        wrap: true,
-        color: result.conclusionsDiffer ? "status-warning" : "text-base",
-      }),
-    )
-  }
-
-  nodes.push(keyValue(ui, "团队执行", execution.statusLabel, { color: "status-warning", labelW: 88 }))
-
+  const verdictRow = (label        , value        , color        ) =>
+    ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
+      ui.text(label, { size: 14, color: "text-base", grow: 1 }),
+      ui.icon(color === "status-success" ? "circle-check" : color === "text-weak" ? "info" : "warning", { size: 16, color }),
+      ui.text(value, { size: 14, color, weight: "semibold", wrap: true }),
+    ])
+  const { total, verified, merged, revoked } = overview.tasks
+  const pending = total - verified
+  const explanation = pending > 0
+    ? `${snapshot.status === "budget_exhausted" ? "预算耗尽" : "团队结束"}时，仍有 ${pending} 项任务未完成互验。`
+    : deliverables.status === "none" ? "团队互验不能替代独立验收。"
+    : total > 0 && snapshot.status === "budget_exhausted" ? "全部任务已互验，团队因预算耗尽结束。"
+    : total > 0 ? "全部任务已互验，交付结论以独立验收为准。" : "交付结论以独立验收为准。"
+  nodes.push(ui.col({ w: "full", fill: "bg-weak", radius: 10, pad: 13, gap: 9 }, [
+    verdictRow("交付验收", verdict.text, verdict.color),
+    verdictRow("团队执行", result.teamExecution.statusLabel, toneColor(statusView(snapshot.status).tone)),
+    ui.text(explanation, { size: 13, wrap: true, color: "text-weak" }),
+  ]))
   nodes.push(...issuesSection(ctx, overview, true))
-  nodes.push(divider(ui, { my: 4 }))
-
-  const acceptanceTotal = deliverables.total
-  const acceptanceValue = acceptanceTotal > 0 ? `${deliverables.passed} / ${acceptanceTotal}` : "—"
-  const acceptanceColor =
-    deliverables.status === "passed"
-      ? "status-success"
-      : deliverables.status === "failed"
-        ? "status-danger"
-        : deliverables.status === "mixed" || deliverables.status === "insufficient"
-          ? "status-warning"
-          : "text-weak"
-  const tokenColor =
-    budget.tone === "danger"
-      ? "status-danger"
-      : budget.tone === "warning"
-        ? "status-warning"
-        : "text-base"
-
-  const metricRow = (label        , value        , color        , subtitle        , onPress            )         =>
-    navRow(ctx, {
-      label: `${label} ${value}`,
-      onPress,
-      py: 6,
+  const link = (label        , onPress            , note = "", muted = false)         => navRow(ctx, {
+    label, onPress, py: 6, px: 0,
+    children: [
+      ui.text(label, { size: 13, color: muted ? "text-weak" : "text-base", grow: 1, wrap: true }),
+      note ? metaText(ui, note, { color: "text-weak", wrap: true }) : null,
+    ],
+  })
+  const rows = [progressHeading(ctx, overview)]
+  for (const task of snapshot.tasks.filter(isActiveTask).slice(0, 3)) {
+    const status = task.status === "verified" ? "已互验" : task.status === "done" ? "未互验"
+      : task.status === "claimed" ? "未提交" : task.status === "open" ? "未认领" : taskStatusView(task.status).label
+    const owner = task.owner || "—"
+    rows.push(navRow(ctx, {
+      label: `${owner}，${task.title}，${status}`, onPress: () => actions.openTask(task.id), px: 0, py: 6,
       children: [
-        ui.col({ grow: 1, gap: 1 }, [
-          ui.row({ w: "full", align: "center", gap: 8 }, [
-            ui.text(label, { size: 13, color: "text-weak" }),
-            ui.text(value, { size: 13, weight: "medium", color, tabular: true, noWrap: true }),
-          ]),
-          ui.text(subtitle, { size: 12, color: "text-weaker", wrap: true }),
-        ]),
+        ui.text(truncate(owner, 3), { size: 12, weight: "semibold", minW: 24, textAlign: "center", py: 3, px: 3, radius: 7, fill: "bg-weak", color: "accent" }),
+        ui.text(task.title, { size: 13, color: "text-base", grow: 1, minW: 0, truncate: true }),
+        ui.text(status, { size: 12, noWrap: true, color: task.status === "verified" ? "status-success" : "status-warning" }),
       ],
-    })
+    }))
+  }
+  if (total > 3) rows.push(link(`查看全部 ${total} 项任务`, () => actions.openTasks()))
+  const closed = [merged ? `已合并 ${merged} 项` : "", revoked ? `已撤销 ${revoked} 项` : ""].filter(Boolean).join(" · ")
+  if (closed) rows.push(link(closed, () => actions.openTasks(), "不计入进度", true))
+  nodes.push(ui.col({ w: "full", gap: 3, pt: 5 }, rows), divider(ui))
 
-  const submittedSubtitle =
-    `已提交 ${execution.submittedTasks} / ${execution.totalTasks}` +
-    (execution.cancelledTasks > 0 ? ` · 已合并/已撤销 ${execution.cancelledTasks} 项不计入` : "")
-  nodes.push(
-    metricRow(
-      "已验证任务",
-      `${execution.verifiedTasks} / ${execution.totalTasks}`,
-      "text-base",
-      submittedSubtitle,
-      () => actions.openTasks(),
-    ),
-  )
-
-  const acceptanceSubtitle =
-    deliverables.total > 0
-      ? `来自 ${deliverables.total} 条独立验收记录，与团队互验分开统计`
-      : `尚无独立验收记录`
-  nodes.push(
-    metricRow("独立验收", acceptanceValue, acceptanceColor, acceptanceSubtitle, () => actions.openAcceptance()),
-  )
-
-  const tokenSubtitle =
-    `预算 ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}` +
-    (budget.overBy > 0 ? ` · 超额 ${formatInt(budget.overBy)}` : "")
-  nodes.push(
-    metricRow(
-      "Token 消耗",
-      formatCompactTokens(budget.tokensObserved),
-      tokenColor,
-      tokenSubtitle,
-      () => actions.openResources(),
-    ),
-  )
-
-  nodes.push(divider(ui, { my: 4 }))
-
-  const drill = (label        , onPress            , muted = false)         =>
-    navRow(ctx, {
-      label,
-      onPress,
-      py: 6,
-      children: [ui.text(label, { size: 13, color: muted ? "text-weaker" : "text-base", grow: 1 })],
-    })
-  nodes.push(drill("查看协作记录", () => actions.openActivity()))
-  nodes.push(drill("团队信息", () => actions.openGoal(), true))
+  const hasBudget = budget.tokenBudget > 0
+  const over = hasBudget && budget.overBy > 0
+  const used = formatInt(budget.tokensObserved)
+  const limit = formatInt(budget.tokenBudget)
+  const percent = over ? `超出 ${formatPercent(budget.overBy / budget.tokenBudget)}` : budget.percentLabel
+  const cacheShare = budget.breakdown.cacheReadShare
+  nodes.push(ui.col({ w: "full", gap: 6, pt: 5 }, [
+    ui.row({ w: "full", align: "center", justify: "between" }, [
+      ui.text("Token 预算", { size: 14, weight: "semibold", color: "text-strong" }),
+      cacheShare !== null ? metaText(ui, "含缓存读取") : null,
+    ]),
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.text(used, { size: 22, tabular: true, weight: "semibold", color: "text-strong" }),
+      ui.text(hasBudget ? `/ ${limit}` : "未提供预算上限", { size: 13, tabular: true, color: "text-weak" }),
+      hasBudget ? ui.text(percent, { size: 13, grow: 1, textAlign: "end", color: over ? "status-danger" : "text-weak", tabular: true }) : null,
+    ]),
+    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `Token 预算 ${used} / ${limit}` }) : null,
+    over ? ui.row({ w: "full", justify: "between", wrap: true }, [
+      metaText(ui, `预算内 ${limit}`),
+      ui.text(`超出 ${formatInt(budget.overBy)}`, { size: 12, color: "status-danger", tabular: true }),
+    ]) : null,
+    link("用量明细", () => actions.openResources(), cacheShare === null ? "" : `${budget.breakdown.uncovered ? "明细中" : ""}缓存读取占 ${formatPercent(cacheShare)}`),
+  ]), divider(ui))
+  nodes.push(link("验收证据", () => actions.openAcceptance(), `${deliverables.total} 条记录`))
+  nodes.push(link("协作记录", () => actions.openActivity(), `${budget.messagesSpent}${budget.maxMessages > 0 ? ` / ${budget.maxMessages}` : ""} 条消息`))
+  nodes.push(link("团队信息", () => actions.openGoal()))
 
   nodes.push(
     ui.button({
@@ -6051,7 +6004,6 @@ function renderTerminalHome(
       onPress: ctx.view.Handler(() => actions.copySummary()),
     }),
   )
-  nodes.push(metaText(ui, "摘要已脱敏，不含凭据"))
   return nodes
 }
 
@@ -6059,8 +6011,7 @@ function renderTerminalHome(
 function renderHomeFooter(ctx               , overview              )         {
   const { ui, actions } = ctx
   const budget = overview.budget
-  const cacheShare = budget.breakdown.cacheReadShare
-  const summary = cacheShare !== null ? `${formatCompactTokens(budget.tokensObserved)} tokens · ${budget.percentLabel}` : `${formatCompactTokens(budget.tokensObserved)} tokens`
+  const summary = `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
   const tokenColor =
     budget.tone === "danger" ? "status-danger" : budget.tone === "warning" ? "status-warning" : "text-weak"
   const pad = ctx.width < 480 ? 12 : 16
@@ -6439,15 +6390,15 @@ function buildListNodes(ctx               , snapshot               , cards      
   if (tasksView.edges.length > 0) {
     nodes.push(divider(ui, { my: 4 }))
     nodes.push(
-      ui.collapsible({
-        w: "full",
-        title: `前置依赖 ${tasksView.edges.length}`,
-        open: state.showDependencyGraph,
-        onToggle: view.Handler(() => actions.toggleDependencyGraph()),
-        children: [
-          ui.col({ w: "full", gap: 4, pt: 4 }, buildDependencyNodes(ctx, tasksView.edges, cards)),
-        ],
-      }),
+      ui.collapsible(
+        {
+          w: "full",
+          title: `前置依赖 ${tasksView.edges.length}`,
+          open: state.showDependencyGraph,
+          onToggle: view.Handler(() => actions.toggleDependencyGraph()),
+        },
+        [ui.col({ w: "full", gap: 4, pt: 4 }, buildDependencyNodes(ctx, tasksView.edges, cards))],
+      ),
     )
   }
 
@@ -7169,8 +7120,8 @@ return { renderTeamInfo }
 __define("views/issues", () => {
 /** Issues screen: every attention item with full explanation, plus separate diagnostic findings. */
 
-                                               
-                                               
+
+
 const { divider, emptyLine, metaText, navRow, sectionLabel, severityLabel, toneColor } = __require("views/shared")
 function renderIssues(ctx               , overview              )           {
   const { ui, view, actions } = ctx

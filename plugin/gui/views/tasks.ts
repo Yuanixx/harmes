@@ -237,15 +237,15 @@ function buildListNodes(ctx: RenderContext, snapshot: PanelSnapshot, cards: Task
   if (tasksView.edges.length > 0) {
     nodes.push(divider(ui, { my: 4 }))
     nodes.push(
-      ui.collapsible({
-        w: "full",
-        title: `前置依赖 ${tasksView.edges.length}`,
-        open: state.showDependencyGraph,
-        onToggle: view.Handler(() => actions.toggleDependencyGraph()),
-        children: [
-          ui.col({ w: "full", gap: 4, pt: 4 }, buildDependencyNodes(ctx, tasksView.edges, cards)),
-        ],
-      }),
+      ui.collapsible(
+        {
+          w: "full",
+          title: `前置依赖 ${tasksView.edges.length}`,
+          open: state.showDependencyGraph,
+          onToggle: view.Handler(() => actions.toggleDependencyGraph()),
+        },
+        [ui.col({ w: "full", gap: 4, pt: 4 }, buildDependencyNodes(ctx, tasksView.edges, cards))],
+      ),
     )
   }
 

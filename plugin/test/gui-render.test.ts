@@ -73,14 +73,23 @@ async function setup(
     setTaskStatusFilter: (status) => record("status", status),
     toggleTaskHintsOnly: () => record("hints"),
     clearTaskFilters: () => record("clearTaskFilters"),
-    toggleDependencyGraph: () => record("graph"),
-    toggleObjective: () => record("toggleObjective"),
+    toggleDependencyGraph: () => {
+      record("graph")
+      controller.toggleDependencyGraph()
+    },
+    toggleObjective: () => {
+      record("toggleObjective")
+      controller.toggleObjective()
+    },
     setActivityMember: (memberID) => record("member", memberID),
     setActivityKind: (kind) => record("kind", kind),
     setActivityTask: (taskID) => record("task", taskID ?? "null"),
     clearActivityFilters: () => record("clearActivityFilters"),
     toggleUsageSamples: () => record("usage"),
-    dismissNotice: () => record("dismiss"),
+    dismissNotice: () => {
+      record("dismiss")
+      controller.dismissNotice()
+    },
     refresh: () => record("refresh"),
     goToAttention: (target) => record("attention", `${target.screen}:${target.id ?? ""}`),
     copySummary: () => record("copy"),
@@ -130,8 +139,14 @@ async function setup(
     controller,
     calls,
     render: (width = 420, dark = false) => {
+      const ui: RenderContext["ui"] = createFakeUi()
+      const collapsible = ui.collapsible
+      ui.collapsible = (props, children) => {
+        assert.ok(!("children" in props), "collapsible children must be passed as the second argument")
+        return collapsible(props, props.open ? children : [])
+      }
       const ctx: RenderContext = {
-        ui: createFakeUi(),
+        ui,
         view: createFakeView({ dark }),
         width,
         height: 760,
@@ -287,12 +302,12 @@ test("gui: running home matches the simplified design (goal, progress, flat memb
   const { node, text } = home.render(360)
   assert.match(text, /Harmes/)
   assert.match(text, /构建可复用的 Markdown/)
-  assert.match(text, /3 个成员 · 正在运行 · 只读/)
-  assert.match(text, /1 \/ 5/)
+  assert.match(text, /3 名成员 · 正在运行 · 只读/)
+  assert.match(text, /任务进度\n已提交 2\/5　已互验 1\/5/)
   assert.match(text, /成员/)
   assert.match(text, /Agent A/)
   assert.match(text, /正在实现解析器 src\/parser\.py/)
-  assert.match(text, /正在进行|正在编写解析器测试 tests\/test_parser\.py/)
+  assert.match(text, /Agent B\n正在编写解析器测试 tests\/test_parser\.py/)
   assert.match(text, /等待任务/)
   assert.match(text, /最近活动/)
   assert.match(text, /Agent B 交接给 Agent C/)
@@ -310,8 +325,9 @@ test("gui: running home matches the simplified design (goal, progress, flat memb
   assert.ok(home.calls.includes("openMember:A"))
   assert.equal(clickText(node, "查看全部活动"), true)
   assert.ok(home.calls.includes("openActivity"))
+  assert.equal(clickText(node, "任务进度"), true)
   assert.equal(clickText(node, "任务 1/5"), true)
-  assert.ok(home.calls.includes("openTasks"))
+  assert.equal(home.calls.filter((call) => call === "openTasks").length, 2)
   assert.equal(clickText(node, "84k tokens"), true)
   assert.ok(home.calls.includes("openResources"))
 })
@@ -391,54 +407,72 @@ test("gui: task list is flat and natural; task detail keeps raw ids, overlap dia
   assert.match(wide.text, /任务编号 t1/)
 })
 
+test("gui: expanding task dependencies shows navigable prerequisite relationships", async () => {
+  const list = await setup(getFixture("normal")!, { screen: "tasks" })
+  const graph = () =>
+    findAll(list.render(360).node, (node) => node.kind === "collapsible" && node.props.title === "前置依赖 5")[0]
+  const closed = graph()
+  assert.ok(closed)
+  assert.equal(closed.props.open, false)
+  assert.equal(visibleText(closed), "前置依赖 5")
+  closed.props.onToggle({ kind: "press" })
+
+  const expanded = graph()
+  assert.ok(expanded)
+  assert.equal(expanded.props.open, true)
+  const rows = findAll(expanded.children, (node) => node.props.label?.startsWith("依赖 "))
+  assert.equal(rows.length, 5)
+  const text = visibleText(expanded.children)
+  assert.match(text, /确定输入格式与边界 → 实现解析器 src\/parser\.py\n已满足 · /)
+  assert.match(text, /实现解析器 src\/parser\.py → 独立验收：CLI 往返与错误输入\n尚未满足 · /)
+  assert.equal(clickText(expanded, "依赖 t1 → t3"), true)
+  assert.deepEqual(list.calls, ["graph", "openTask:t3"])
+})
+
 test("gui: terminal home shows verdicts, conclusion sentence, key numbers and remaining drilldowns; notice is dismissible once", async () => {
   const terminal = await setup(getFixture("freetier")!, { screen: "home" })
   const { node, text } = terminal.render(360)
   assert.match(text, /开发 Python 待办事项管理工具/)
-  assert.match(text, /团队已结束 · 预算耗尽/)
-  assert.match(text, /首次终态提示 · 关闭后不再弹出/)
-  assert.match(text, /关闭/)
-  // 交付验收 precedes 团队执行; the conclusion sentence sits between them.
-  assert.ok(text.indexOf("交付验收") < text.indexOf("团队执行"))
-  assert.match(text, /交付验收\n尚无记录/)
-  assert.match(text, /团队执行\n预算耗尽/)
-  assert.match(text, /尚无独立验收记录；预算耗尽时，团队还有 5 项任务未完成互验。/)
-  assert.match(text, /已验证任务\n0 \/ 5/)
-  assert.match(text, /已提交 0 \/ 5/)
-  assert.match(text, /独立验收\n—/)
-  assert.match(text, /Token 消耗\n200\.3k/)
-  assert.match(text, /预算 200,000 tokens · 100\.2% · 超额 308/)
-  // No standalone cache-read metric row, no acceptance/resource drill rows on the home screen.
-  assert.doesNotMatch(text, /缓存读取\n/)
-  assert.doesNotMatch(text, /查看验收证据/)
-  assert.doesNotMatch(text, /查看资源明细/)
-  assert.match(text, /查看协作记录/)
-  assert.match(text, /团队信息/)
-  assert.match(text, /复制摘要/)
+  assert.match(text, /3 名成员 · 已结束 · 用时 19\.9 秒 · 只读\n关闭/)
+  assert.match(text, /交付验收\n尚无记录\n团队执行\n预算耗尽/)
+  assert.match(text, /预算耗尽时，仍有 5 项任务未完成互验。/)
+  assert.match(text, /任务进度\n已提交 0\/5　已互验 0\/5/)
+  assert.match(text, /—\n实现 harmes-todo\/todo\.py 与 README\.md\n未认领/)
+  assert.match(text, /Token 预算\n含缓存读取\n200,308\n\/ 200,000\n超出 0\.2%/)
+  assert.match(text, /预算内 200,000\n超出 308/)
+  assert.match(text, /用量明细\n缓存读取占 80%/)
+  assert.match(text, /验收证据\n0 条记录/)
+  assert.match(text, /协作记录\n1 \/ 200 条消息/)
   assert.doesNotMatch(text, HOME_JARGON, "terminal home must hide reward and internal jargon")
   assert.equal(findAll(node, (candidate) => candidate.props.role === "alert").length, 1)
   assertFlatScreen(node, "terminal home")
 
-  assert.equal(clickText(node, "查看协作记录"), true)
-  assert.ok(terminal.calls.includes("openActivity"))
+  assert.equal(clickText(node, "查看全部 5 项任务"), true)
+  assert.equal(clickText(node, "用量明细"), true)
+  assert.equal(clickText(node, "验收证据"), true)
+  assert.equal(clickText(node, "协作记录"), true)
+  assert.equal(clickText(node, "团队信息"), true)
   assert.equal(clickText(node, "复制摘要"), true)
-  assert.ok(terminal.calls.includes("copy"))
+  assert.deepEqual(terminal.calls, ["openTasks", "openResources", "openAcceptance", "openActivity", "openGoal", "copy"])
 
   // Dismissing the slim notice keeps the terminal status visible; re-render has no alert.
-  terminal.controller.dismissNotice()
+  assert.equal(clickText(node, "关闭结束提示"), true)
+  assert.ok(terminal.calls.includes("dismiss"))
   const after = terminal.render(360)
-  assert.doesNotMatch(after.text, /首次终态提示/)
+  assert.equal(clickText(after.node, "关闭结束提示"), false)
+  assert.match(after.text, /3 名成员 · 已结束 · 用时 19\.9 秒 · 只读/)
   assert.match(after.text, /团队执行\n预算耗尽/)
   assert.equal(findAll(after.node, (candidate) => candidate.props.role === "alert").length, 0)
 })
 
-test("gui: independent acceptance verdicts stay separate and never inferred; terminal home/acceptance show the conclusion sentence", async () => {
+test("gui: independent acceptance verdicts stay separate and never inferred; acceptance detail explains the outcome", async () => {
   const accepted = await setup(getFixture("accepted-over-budget")!, { screen: "home" })
   const acceptedHome = accepted.render(360)
-  assert.match(acceptedHome.text, /交付验收\n通过 ✓/)
-  assert.match(acceptedHome.text, /独立验收\n6 \/ 6/)
-  assert.match(acceptedHome.text, /Token 消耗\n180\.5k/)
-  assert.match(acceptedHome.text, /交付物已通过独立验收；团队因预算耗尽结束。/)
+  assert.match(acceptedHome.text, /交付验收\n通过\n团队执行\n预算耗尽/)
+  assert.match(acceptedHome.text, /验收证据\n6 条记录/)
+  assert.match(acceptedHome.text, /180,500\n\/ 180,000\n超出 0\.3%/)
+  assert.match(acceptedHome.text, /全部任务已互验，团队因预算耗尽结束。/)
+  assert.match(acceptedHome.text, /已提交 3\/3　已互验 3\/3/)
   assert.doesNotMatch(acceptedHome.text, /两行结论不同/)
   assertFlatScreen(acceptedHome.node, "accepted terminal home")
 
@@ -459,8 +493,8 @@ test("gui: independent acceptance verdicts stay separate and never inferred; ter
   const unacceptedHome = unaccepted.render(360)
   assert.match(unacceptedHome.text, /团队执行\n已完成/)
   assert.match(unacceptedHome.text, /交付验收\n尚无记录/)
-  assert.match(unacceptedHome.text, /独立验收\n—/)
-  assert.match(unacceptedHome.text, /尚无独立验收记录；团队已完成全部互验。/)
+  assert.match(unacceptedHome.text, /验收证据\n0 条记录/)
+  assert.match(unacceptedHome.text, /团队互验不能替代独立验收。/)
   assert.doesNotMatch(unacceptedHome.text, /两行结论不同/)
   assert.doesNotMatch(unacceptedHome.text, /独立验收通过/)
 
@@ -481,43 +515,43 @@ function inlineFixture(baseFixture: PanelFixture, patch: Partial<PanelSnapshot>)
   return { ...baseFixture, snapshot, events: baseFixture.events }
 }
 
-const MERGED_OBJECTIVE =
-  "双人协作解一道封闭排程题，交付写在 Harms 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
-
 test("gui: merged-progress terminal home: metrics, conclusion, truncated objective, toggle and copy summary", async () => {
   const merged = await setup(getFixture("merged-progress")!, { screen: "home" })
   const home = merged.render(360)
-  assert.match(home.text, /交付验收\n通过 ✓/)
-  assert.match(home.text, /团队执行\n预算耗尽/)
-  assert.ok(home.text.indexOf("交付验收") < home.text.indexOf("团队执行"))
-  assert.match(home.text, /交付物已通过独立验收；预算耗尽时，团队还有 2 项任务未完成互验。/)
-  assert.match(home.text, /已验证任务\n0 \/ 2/)
-  assert.match(home.text, /已提交 2 \/ 2 · 已合并\/已撤销 2 项不计入/)
-  assert.match(home.text, /独立验收\n1 \/ 1/)
-  assert.match(home.text, /来自 1 条独立验收记录，与团队互验分开统计/)
-  assert.match(home.text, /Token 消耗\n214\.1k/)
-  assert.match(home.text, /预算 200,000 tokens · 107\.1% · 超额 14,130/)
-  assert.doesNotMatch(home.text, /缓存读取\n/)
+  assert.match(home.text, /2 名成员 · 已结束 · 用时 27\.6 秒 · 只读/)
+  assert.match(home.text, /交付验收\n通过\n团队执行\n预算耗尽/)
+  assert.match(home.text, /预算耗尽时，仍有 2 项任务未完成互验。/)
+  assert.match(home.text, /任务进度\n已提交 2\/2　已互验 0\/2/)
+  assert.match(home.text, /A\n确定排程约束与交付物清单\n未互验/)
+  assert.match(home.text, /B\n编排五场报告的顺序与相互依赖\n未互验/)
+  assert.match(home.text, /已合并 2 项\n不计入进度/)
+  assert.doesNotMatch(home.text, /重复：|已撤销/)
+  assert.equal(clickText(home.node, "A，确定排程约束与交付物清单，未互验"), true)
+  assert.equal(clickText(home.node, "B，编排五场报告的顺序与相互依赖，未互验"), true)
+  assert.equal(clickText(home.node, "已合并 2 项"), true)
+  assert.deepEqual(merged.calls, ["openTask:t1", "openTask:t2", "openTasks"])
+  assert.match(home.text, /验收证据\n1 条记录/)
+  assert.match(home.text, /Token 预算\n含缓存读取\n214,130\n\/ 200,000\n超出 7\.1%/)
+  assert.match(home.text, /预算内 200,000\n超出 14,130/)
+  assert.match(home.text, /用量明细\n缓存读取占 78\.5%/)
 
   // Objective is truncated behind the toggle button; the full text is hidden until expanded.
-  assert.match(home.text, /交付写在…/)
-  assert.match(home.text, /展开完整目标/)
+  assert.match(home.text, /双人协作解一道封闭排程题\n目标/)
   assert.doesNotMatch(home.text, /五场报告各一次，占满第 1 至 5 场/)
   assert.equal(merged.controller.state().objectiveExpanded, false)
 
   assert.equal(clickText(home.node, "展开完整目标"), true)
   assert.ok(merged.calls.includes("toggleObjective"))
-  merged.controller.toggleObjective()
   assert.equal(merged.controller.state().objectiveExpanded, true)
   const expanded = merged.render(360)
-  assert.match(expanded.text, /收起完整目标/)
-  assert.match(expanded.text, /五场报告各一次，占满第 1 至 5 场/)
+  assert.match(expanded.text, /双人协作解一道封闭排程题\n收起/)
+  assert.match(expanded.text, /双人协作解一道封闭排程题，交付写在 Harmes 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。/)
 
   assert.equal(clickText(expanded.node, "收起完整目标"), true)
-  merged.controller.toggleObjective()
   assert.equal(merged.controller.state().objectiveExpanded, false)
   const collapsed = merged.render(360)
-  assert.match(collapsed.text, /展开完整目标/)
+  assert.match(collapsed.text, /双人协作解一道封闭排程题\n目标/)
+  assert.doesNotMatch(collapsed.text, /五场报告各一次，占满第 1 至 5 场/)
 
   assert.equal(clickText(merged.render(360).node, "复制摘要"), true)
   assert.ok(merged.calls.includes("copy"))
@@ -587,9 +621,13 @@ test("gui: failed terminal home renders the failure status and conclusion withou
   const fixture = inlineFixture(base, { status: "failed", reason: "runtime interrupted" })
   const failed = await setup(fixture, { screen: "home" })
   const home = failed.render(360)
-  assert.match(home.text, /执行失败/)
-  assert.match(home.text, /尚无独立验收记录；团队执行失败（runtime interrupted）。/)
+  assert.match(home.text, /交付验收\n尚无记录\n团队执行\n执行失败/)
+  assert.match(home.text, /团队结束时，仍有 4 项任务未完成互验。/)
+  assert.match(home.text, /84,000\n\/ 200,000\n42%/)
+  assert.doesNotMatch(home.text, /超出|预算耗尽/)
   assert.doesNotMatch(home.text, /两行结论不同/)
+  failed.controller.openAcceptance()
+  assert.match(failed.render(360).text, /尚无独立验收记录；团队执行失败（runtime interrupted）。/)
 })
 
 test("gui: acceptance screen shows the terminal conclusion, falling back to the old copy while active", async () => {

@@ -2772,7 +2772,8 @@ export function createRpcDataSource(
       if (result.status !== "ok") return result as LoadState<PanelEventsPayload>
       const raw = result.data
       const minSeq = Math.max(0, Math.floor(afterSeq))
-      const events = (Array.isArray(raw.events) ? raw.events : [])
+      const rawEvents: unknown[] = Array.isArray(raw.events) ? raw.events : []
+      const events = rawEvents
         .map(normalizeEvent)
         .filter((event): event is PanelEvent => event !== null && event.teamID === teamID && event.seq > minSeq)
         .sort((a, b) => a.seq - b.seq)

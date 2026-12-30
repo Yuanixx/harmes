@@ -8,9 +8,13 @@ import {
   activityPlainText,
   formatClock,
   formatCompactTokens,
+  formatDuration,
   formatInt,
+  formatPercent,
   formatRelativeTime,
+  isActiveTask,
   statusView,
+  taskStatusView,
   type MemberView,
   type OverviewView,
   type PanelSnapshot,
@@ -23,7 +27,6 @@ import {
   emptyLine,
   inlinePress,
   issueSubtitle,
-  keyValue,
   metaText,
   navRow,
   sectionLabel,
@@ -43,63 +46,34 @@ function memberTaskLine(member: MemberView): string {
   return "等待任务"
 }
 
-function objectiveHeader(ctx: RenderContext, overview: OverviewView): UiNode[] {
+function objectiveHeader(ctx: RenderContext, overview: OverviewView, meta: string): UiNode {
   const { ui, view, actions, state } = ctx
   const raw = overview.objective.trim()
-  const size = ctx.width < 480 ? 16 : 17
-  if (!raw) {
-    return [
-      ui.text("（未填写团队目标）", { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
-    ]
-  }
-  const narrow = ctx.width < 480
-  const maxLen = narrow ? 18 : 28
-  const needsToggle = raw.length > maxLen || raw.includes("\n")
-  if (!needsToggle) {
-    return [ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })]
-  }
-  const expanded = state.objectiveExpanded
-  const label = expanded ? "收起完整目标" : "展开完整目标"
-  const press = view.Handler(() => actions.toggleObjective())
-  const title = expanded
-    ? ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
-    : ui.text(truncate(raw, maxLen), { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
-  const target = ui.frame(
-    { w: "full", direction: "col", gap: 2, role: "button", label, onPress: press },
-    [title],
-  )
-  const toggle = ui.button({ text: label, variant: "ghost", size: "small", onPress: press })
-  return [target, toggle]
-}
-
-function noticeRow(ctx: RenderContext, statusLabel: string): UiNode | null {
-  const { ui, view, actions, state } = ctx
+  const maxLen = ctx.width < 480 ? 18 : 28
+  const long = raw.length > maxLen || raw.includes("\n")
+  const clause = raw.split(/[，。；！？\n]|[;,!?]\s/, 1)[0].trim()
+  const short = clause.length >= 5 && clause.length <= maxLen ? clause : truncate(raw, maxLen)
+  const title = ui.text((long ? short : raw) || "未填写团队目标", {
+    size: 17, weight: "semibold", color: "text-strong", grow: 1, wrap: true,
+  })
+  const expanded = long && state.objectiveExpanded
+  const heading = long ? navRow(ctx, {
+    label: expanded ? "收起完整目标" : "展开完整目标",
+    onPress: () => actions.toggleObjective(),
+    py: 1, px: 0, showChevron: false,
+    children: [title, metaText(ui, expanded ? "收起" : "目标", { noWrap: true }), chevron(ui, 12)],
+  }) : title
+  // Announce the status line once, without repeating the execution verdict in a banner.
   const notice = state.notice
-  if (!notice) return null
-  const tone = notice.tone === "success" ? "success" : notice.tone === "danger" ? "danger" : "info"
-  const title = notice.label.includes(" · ") ? notice.label.split(" · ").pop() ?? notice.label : notice.label
-  return ui.frame(
-    {
-      w: "full",
-      direction: "row",
-      gap: 6,
-      align: "start",
-      py: 4,
-      role: "alert",
-      label: `团队已结束：${title}`,
-    },
-    [
-      ui.icon(notice.tone === "success" ? "circle-check" : notice.tone === "danger" ? "warning" : "info", {
-        size: 14,
-        color: toneColor(tone),
-      }),
-      ui.col({ w: "full", grow: 1, gap: 1 }, [
-        ui.text(`团队已结束 · ${title}`, { size: 12, weight: "medium", color: toneColor(tone), wrap: true }),
-        ui.text("首次终态提示 · 关闭后不再弹出", { size: 12, color: "text-weak", wrap: true }),
-      ]),
-      ui.button({ text: "关闭", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) }),
-    ],
-  )
+  const status = metaText(ui, meta, { color: "text-weak", wrap: true, grow: 1 })
+  const summary = notice ? ui.frame(
+    { w: "full", direction: "row", gap: 4, align: "center", role: "alert", label: notice.label },
+    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
+  ) : status
+  return ui.col({ w: "full", gap: 3, py: 4 }, [
+    heading, summary,
+    expanded ? ui.text(raw, { size: 13, color: "text-base", wrap: true, selectable: true, pt: 4 }) : null,
+  ])
 }
 
 function issuesSection(ctx: RenderContext, overview: OverviewView, terminal: boolean): UiNode[] {
@@ -109,8 +83,7 @@ function issuesSection(ctx: RenderContext, overview: OverviewView, terminal: boo
     ? overview.attention.filter(
         (item) =>
           item.id.startsWith("diagnostic:") ||
-          item.id === "result:not_delivered" ||
-          item.id === "tasks:unfinished",
+          item.id === "result:not_delivered",
       )
     : overview.attention.filter((item) => item.severity === "high" || item.severity === "medium")
   if (items.length === 0) return []
@@ -214,27 +187,38 @@ function settlementRows(ctx: RenderContext): UiNode[] {
   return nodes
 }
 
+function terminalMeta(ctx: RenderContext, snapshot: PanelSnapshot): string {
+  // Late usage and independent acceptance can both change updatedAt after execution ends.
+  const terminalEvent = snapshot.status === "budget_exhausted" ? "budget.exhausted" : `team.${snapshot.status}`
+  const end = ctx.state.events.find((event) => event.teamID === snapshot.teamID && event.type === terminalEvent)?.at
+  if (snapshot.createdAt <= 0 || !end || end < snapshot.createdAt) return "已结束"
+  const ms = end - snapshot.createdAt
+  const duration = ms >= 1000 && ms < 60_000 ? `${Math.round(ms / 100) / 10} 秒` : formatDuration(ms)
+  return `已结束 · 用时 ${duration}`
+}
+
 export function renderHome(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, result: ResultView): UiNode[] {
-  const { ui, state } = ctx
-  const status = statusText(overview.status, overview.statusLabel)
-  const meta = `${overview.members.length} 个成员 · ${status} · 只读`
-  const objectiveNodes = objectiveHeader(ctx, overview)
-  const metaLine: UiNode = metaText(ui, meta, { wrap: true })
+  const status = overview.terminal ? terminalMeta(ctx, snapshot) : statusText(overview.status, overview.statusLabel)
+  const meta = `${overview.members.length} 名成员 · ${status} · 只读`
+  const head = [objectiveHeader(ctx, overview, meta)]
   const switcher = teamSwitcher(ctx, overview)
-  const notice = noticeRow(ctx, overview.statusLabel)
-
-  const titleHead: UiNode[] = [...objectiveNodes, metaLine, switcher].filter(
-    (node): node is UiNode => node !== null,
-  )
-
+  if (switcher) head.push(switcher)
   if (overview.terminal) {
-    const head: UiNode[] = [notice, ...titleHead].filter((node): node is UiNode => node !== null)
     return renderTerminalHome(ctx, snapshot, overview, result, head)
   }
-  const head: UiNode[] = [...objectiveNodes, metaLine, notice, switcher].filter(
-    (node): node is UiNode => node !== null,
-  )
   return renderActiveHome(ctx, snapshot, overview, head)
+}
+
+function progressHeading(ctx: RenderContext, { tasks }: OverviewView): UiNode {
+  const { ui, actions } = ctx
+  const counts = `已提交 ${tasks.submitted}/${tasks.total}　已互验 ${tasks.verified}/${tasks.total}`
+  return navRow(ctx, {
+    label: `任务进度，${counts}，查看全部任务`, onPress: () => actions.openTasks(), py: 4, px: 0,
+    children: [
+      ui.text("任务进度", { size: 14, weight: "semibold", color: "text-strong", noWrap: true }),
+      ui.text(counts, { grow: 1, textAlign: "end", size: 12, tabular: true, color: "text-weak", wrap: true }),
+    ],
+  })
 }
 
 function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, head: UiNode[]): UiNode[] {
@@ -249,20 +233,11 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
   const verified = overview.tasks.verified
   if (total > 0) {
     nodes.push(
-      ui.row(
-        { w: "full", align: "center", gap: 10, py: 4 },
-        [
-          ui.progressBar({
-            grow: 1,
-            value: verified,
-            max: total,
-            height: 4,
-            tone: verified === total && total > 0 ? "success" : "accent",
-            label: `已验证任务 ${verified}/${total}`,
-          }),
-          ui.text(`${verified} / ${total}`, { size: 12, color: "text-weak", tabular: true, noWrap: true, minW: 40, textAlign: "end" }),
-        ],
-      ),
+      progressHeading(ctx, overview),
+      ui.progressBar({
+        w: "full", value: verified, max: total, height: 4,
+        tone: verified === total ? "success" : "accent", label: `已互验任务 ${verified}/${total}`,
+      }),
     )
   }
 
@@ -352,13 +327,12 @@ function renderTerminalHome(
 ): UiNode[] {
   const { ui, actions } = ctx
   const nodes: UiNode[] = [...head]
-  const execution = result.teamExecution
   const deliverables = result.deliverables
   const budget = overview.budget
 
   const verdict =
     deliverables.status === "passed"
-      ? { text: "通过 ✓", color: "status-success" }
+      ? { text: "通过", color: "status-success" }
       : deliverables.status === "failed"
         ? { text: "未通过", color: "status-danger" }
         : deliverables.status === "mixed"
@@ -367,103 +341,77 @@ function renderTerminalHome(
             ? { text: "证据不足", color: "status-warning" }
             : { text: "尚无记录", color: "text-weak" }
 
-  nodes.push(keyValue(ui, "交付验收", verdict.text, { color: verdict.color, labelW: 88 }))
-
-  const conclusionText =
-    result.conclusion ?? (result.conclusionsDiffer ? "两行结论不同，分别成立。" : null)
-  if (conclusionText) {
-    nodes.push(
-      ui.text(conclusionText, {
-        size: 13,
-        wrap: true,
-        color: result.conclusionsDiffer ? "status-warning" : "text-base",
-      }),
-    )
-  }
-
-  nodes.push(keyValue(ui, "团队执行", execution.statusLabel, { color: "status-warning", labelW: 88 }))
-
+  const verdictRow = (label: string, value: string, color: string) =>
+    ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
+      ui.text(label, { size: 14, color: "text-base", grow: 1 }),
+      ui.icon(color === "status-success" ? "circle-check" : color === "text-weak" ? "info" : "warning", { size: 16, color }),
+      ui.text(value, { size: 14, color, weight: "semibold", wrap: true }),
+    ])
+  const { total, verified, merged, revoked } = overview.tasks
+  const pending = total - verified
+  const explanation = pending > 0
+    ? `${snapshot.status === "budget_exhausted" ? "预算耗尽" : "团队结束"}时，仍有 ${pending} 项任务未完成互验。`
+    : deliverables.status === "none" ? "团队互验不能替代独立验收。"
+    : total > 0 && snapshot.status === "budget_exhausted" ? "全部任务已互验，团队因预算耗尽结束。"
+    : total > 0 ? "全部任务已互验，交付结论以独立验收为准。" : "交付结论以独立验收为准。"
+  nodes.push(ui.col({ w: "full", fill: "bg-weak", radius: 10, pad: 13, gap: 9 }, [
+    verdictRow("交付验收", verdict.text, verdict.color),
+    verdictRow("团队执行", result.teamExecution.statusLabel, toneColor(statusView(snapshot.status).tone)),
+    ui.text(explanation, { size: 13, wrap: true, color: "text-weak" }),
+  ]))
   nodes.push(...issuesSection(ctx, overview, true))
-  nodes.push(divider(ui, { my: 4 }))
-
-  const acceptanceTotal = deliverables.total
-  const acceptanceValue = acceptanceTotal > 0 ? `${deliverables.passed} / ${acceptanceTotal}` : "—"
-  const acceptanceColor =
-    deliverables.status === "passed"
-      ? "status-success"
-      : deliverables.status === "failed"
-        ? "status-danger"
-        : deliverables.status === "mixed" || deliverables.status === "insufficient"
-          ? "status-warning"
-          : "text-weak"
-  const tokenColor =
-    budget.tone === "danger"
-      ? "status-danger"
-      : budget.tone === "warning"
-        ? "status-warning"
-        : "text-base"
-
-  const metricRow = (label: string, value: string, color: string, subtitle: string, onPress: () => void): UiNode =>
-    navRow(ctx, {
-      label: `${label} ${value}`,
-      onPress,
-      py: 6,
+  const link = (label: string, onPress: () => void, note = "", muted = false): UiNode => navRow(ctx, {
+    label, onPress, py: 6, px: 0,
+    children: [
+      ui.text(label, { size: 13, color: muted ? "text-weak" : "text-base", grow: 1, wrap: true }),
+      note ? metaText(ui, note, { color: "text-weak", wrap: true }) : null,
+    ],
+  })
+  const rows = [progressHeading(ctx, overview)]
+  for (const task of snapshot.tasks.filter(isActiveTask).slice(0, 3)) {
+    const status = task.status === "verified" ? "已互验" : task.status === "done" ? "未互验"
+      : task.status === "claimed" ? "未提交" : task.status === "open" ? "未认领" : taskStatusView(task.status).label
+    const owner = task.owner || "—"
+    rows.push(navRow(ctx, {
+      label: `${owner}，${task.title}，${status}`, onPress: () => actions.openTask(task.id), px: 0, py: 6,
       children: [
-        ui.col({ grow: 1, gap: 1 }, [
-          ui.row({ w: "full", align: "center", gap: 8 }, [
-            ui.text(label, { size: 13, color: "text-weak" }),
-            ui.text(value, { size: 13, weight: "medium", color, tabular: true, noWrap: true }),
-          ]),
-          ui.text(subtitle, { size: 12, color: "text-weaker", wrap: true }),
-        ]),
+        ui.text(truncate(owner, 3), { size: 12, weight: "semibold", minW: 24, textAlign: "center", py: 3, px: 3, radius: 7, fill: "bg-weak", color: "accent" }),
+        ui.text(task.title, { size: 13, color: "text-base", grow: 1, minW: 0, truncate: true }),
+        ui.text(status, { size: 12, noWrap: true, color: task.status === "verified" ? "status-success" : "status-warning" }),
       ],
-    })
+    }))
+  }
+  if (total > 3) rows.push(link(`查看全部 ${total} 项任务`, () => actions.openTasks()))
+  const closed = [merged ? `已合并 ${merged} 项` : "", revoked ? `已撤销 ${revoked} 项` : ""].filter(Boolean).join(" · ")
+  if (closed) rows.push(link(closed, () => actions.openTasks(), "不计入进度", true))
+  nodes.push(ui.col({ w: "full", gap: 3, pt: 5 }, rows), divider(ui))
 
-  const submittedSubtitle =
-    `已提交 ${execution.submittedTasks} / ${execution.totalTasks}` +
-    (execution.cancelledTasks > 0 ? ` · 已合并/已撤销 ${execution.cancelledTasks} 项不计入` : "")
-  nodes.push(
-    metricRow(
-      "已验证任务",
-      `${execution.verifiedTasks} / ${execution.totalTasks}`,
-      "text-base",
-      submittedSubtitle,
-      () => actions.openTasks(),
-    ),
-  )
-
-  const acceptanceSubtitle =
-    deliverables.total > 0
-      ? `来自 ${deliverables.total} 条独立验收记录，与团队互验分开统计`
-      : `尚无独立验收记录`
-  nodes.push(
-    metricRow("独立验收", acceptanceValue, acceptanceColor, acceptanceSubtitle, () => actions.openAcceptance()),
-  )
-
-  const tokenSubtitle =
-    `预算 ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}` +
-    (budget.overBy > 0 ? ` · 超额 ${formatInt(budget.overBy)}` : "")
-  nodes.push(
-    metricRow(
-      "Token 消耗",
-      formatCompactTokens(budget.tokensObserved),
-      tokenColor,
-      tokenSubtitle,
-      () => actions.openResources(),
-    ),
-  )
-
-  nodes.push(divider(ui, { my: 4 }))
-
-  const drill = (label: string, onPress: () => void, muted = false): UiNode =>
-    navRow(ctx, {
-      label,
-      onPress,
-      py: 6,
-      children: [ui.text(label, { size: 13, color: muted ? "text-weaker" : "text-base", grow: 1 })],
-    })
-  nodes.push(drill("查看协作记录", () => actions.openActivity()))
-  nodes.push(drill("团队信息", () => actions.openGoal(), true))
+  const hasBudget = budget.tokenBudget > 0
+  const over = hasBudget && budget.overBy > 0
+  const used = formatInt(budget.tokensObserved)
+  const limit = formatInt(budget.tokenBudget)
+  const percent = over ? `超出 ${formatPercent(budget.overBy / budget.tokenBudget)}` : budget.percentLabel
+  const cacheShare = budget.breakdown.cacheReadShare
+  nodes.push(ui.col({ w: "full", gap: 6, pt: 5 }, [
+    ui.row({ w: "full", align: "center", justify: "between" }, [
+      ui.text("Token 预算", { size: 14, weight: "semibold", color: "text-strong" }),
+      cacheShare !== null ? metaText(ui, "含缓存读取") : null,
+    ]),
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.text(used, { size: 22, tabular: true, weight: "semibold", color: "text-strong" }),
+      ui.text(hasBudget ? `/ ${limit}` : "未提供预算上限", { size: 13, tabular: true, color: "text-weak" }),
+      hasBudget ? ui.text(percent, { size: 13, grow: 1, textAlign: "end", color: over ? "status-danger" : "text-weak", tabular: true }) : null,
+    ]),
+    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `Token 预算 ${used} / ${limit}` }) : null,
+    over ? ui.row({ w: "full", justify: "between", wrap: true }, [
+      metaText(ui, `预算内 ${limit}`),
+      ui.text(`超出 ${formatInt(budget.overBy)}`, { size: 12, color: "status-danger", tabular: true }),
+    ]) : null,
+    link("用量明细", () => actions.openResources(), cacheShare === null ? "" : `${budget.breakdown.uncovered ? "明细中" : ""}缓存读取占 ${formatPercent(cacheShare)}`),
+  ]), divider(ui))
+  nodes.push(link("验收证据", () => actions.openAcceptance(), `${deliverables.total} 条记录`))
+  nodes.push(link("协作记录", () => actions.openActivity(), `${budget.messagesSpent}${budget.maxMessages > 0 ? ` / ${budget.maxMessages}` : ""} 条消息`))
+  nodes.push(link("团队信息", () => actions.openGoal()))
 
   nodes.push(
     ui.button({
@@ -473,7 +421,6 @@ function renderTerminalHome(
       onPress: ctx.view.Handler(() => actions.copySummary()),
     }),
   )
-  nodes.push(metaText(ui, "摘要已脱敏，不含凭据"))
   return nodes
 }
 
@@ -481,8 +428,7 @@ function renderTerminalHome(
 export function renderHomeFooter(ctx: RenderContext, overview: OverviewView): UiNode {
   const { ui, actions } = ctx
   const budget = overview.budget
-  const cacheShare = budget.breakdown.cacheReadShare
-  const summary = cacheShare !== null ? `${formatCompactTokens(budget.tokensObserved)} tokens · ${budget.percentLabel}` : `${formatCompactTokens(budget.tokensObserved)} tokens`
+  const summary = `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
   const tokenColor =
     budget.tone === "danger" ? "status-danger" : budget.tone === "warning" ? "status-warning" : "text-weak"
   const pad = ctx.width < 480 ? 12 : 16

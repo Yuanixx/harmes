@@ -9,17 +9,19 @@
  * This verifies the offline prototype only. It does not load the native OpenCode GUI plugin and
  * never contacts a model or a real team.
  *
- * Usage: node tools/panel-demo/verify.mjs [--no-shots]
+ * Usage: node tools/panel-demo/verify.mjs [--no-shots | --shots-dir <directory>]
  */
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
 import { launchChrome } from "./cdp.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, "../..")
 const indexUrl = "file:///" + path.join(repo, "tools", "panel-demo", "index.html").replace(/\\/g, "/")
-const shotsDir = path.join(repo, "docs", "assets", "panel")
-const noShots = process.argv.includes("--no-shots")
+const { values } = parseArgs({ options: { "no-shots": { type: "boolean" }, "shots-dir": { type: "string" } } })
+const shotsDir = path.resolve(values["shots-dir"] ?? path.join(repo, "docs", "assets", "panel"))
+const noShots = values["no-shots"]
 
 const results = []
 function record(name, ok, detail = "") {
@@ -53,9 +55,10 @@ async function main() {
     c.waitFor(`!document.querySelector('#panel-root').innerText.includes(${q(text)})`, timeout, "gone: " + text)
   const clickText = (text, scope = "#panel-root") =>
     c.evaluate(`(() => {
-      const root = document.querySelector(${q(scope)}) || document;
+      const root = document.querySelector(${q(scope)});
+      if (!root) return false;
       const els = [...root.querySelectorAll('button, [role="button"]')];
-      const el = els.find(e => (e.innerText || '').includes(${q(text)}));
+      const el = els.find(e => e.getAttribute('aria-label') === ${q(text)}) || els.find(e => (e.innerText || '').includes(${q(text)}));
       if (!el) return false;
       el.click();
       return true;
@@ -97,7 +100,7 @@ async function main() {
   const alertHasClose = () =>
     c.evaluate(`(() => {
       const a = document.querySelector('#panel-root [role="alert"]');
-      return !!a && [...a.querySelectorAll('button')].some(b => (b.innerText || '').trim() === '关闭');
+      return a?.querySelector('button[aria-label="关闭结束提示"]')?.innerText.trim() === '关闭';
     })()`)
   const tabCount = () => c.evaluate(`document.querySelectorAll('#panel-root [role="tab"], #panel-root .tabs').length`)
   const bodyMetrics = () =>
@@ -156,6 +159,8 @@ async function main() {
     for (const width of [360, 420, 720, 1100]) {
       for (const query of [
         "scenario=normal&screen=home&theme=dark&width=" + width + "&shot=1",
+        "scenario=merged-progress&screen=home&theme=dark&width=" + width + "&shot=1",
+        "scenario=merged-progress&screen=home&theme=light&width=" + width + "&shot=1",
         "scenario=normal&screen=member&selmember=A&theme=dark&width=" + width + "&shot=1",
         "scenario=normal&screen=tasks&theme=dark&width=" + width + "&shot=1",
         "scenario=normal&screen=activity&theme=dark&width=" + width + "&shot=1",
@@ -181,15 +186,15 @@ async function main() {
     await waitText("正在运行 · 只读")
     {
       const text = await panelText()
-      assert(text.includes("构建可复用的 Markdown 解…") && text.includes("展开完整目标"), "long objective collapses to a short title with an expand affordance")
+      assert(text.includes("构建可复用的 Markdown") && text.includes("目标"), "long objective collapses to a short title with an expand affordance")
       assert(await clickText("展开完整目标"), "expand full objective")
       await waitText("构建可复用的 Markdown 解析库")
-      assert((await panelText()).includes("收起完整目标"), "expanded objective offers collapse")
+      assert((await panelText()).includes("收起"), "expanded objective offers collapse")
       assert(await clickText("收起完整目标"), "collapse objective")
-      await waitGone("收起完整目标")
-      assert((await panelText()).includes("构建可复用的 Markdown 解…"), "objective collapses back to the short title")
-      assert(text.includes("3 个成员 · 正在运行 · 只读"), "natural meta line with read-only")
-      assert(text.includes("1 / 5"), "verified progress 1 / 5")
+      await waitGone("收起")
+      assert((await panelText()) === text, "objective collapses back to the short title")
+      assert(text.includes("3 名成员 · 正在运行 · 只读"), "natural meta line with read-only")
+      assert(text.includes("已提交 2/5") && text.includes("已互验 1/5"), "t0 verified and t4 done both count as submitted")
       assert(text.includes("正在实现解析器 src/parser.py") && text.includes("正在编写解析器测试 tests/test_parser.py") && text.includes("等待任务"), "member task lines in natural language")
       assert(text.includes("最近活动") && text.includes("Agent B 交接给 Agent C"), "natural recent activity")
       assert(text.includes("查看全部活动") && text.includes("团队信息"), "drilldown rows")
@@ -228,6 +233,12 @@ async function main() {
       assert(!text.includes("任务编号") && !/\bt\d\b/.test(text), "task ids stay out of the list")
       assert(text.includes("前置依赖 5") && text.includes("工作文件占用") && text.includes("src/parser.py"), "dependency and file summaries")
     }
+    assert(await clickText("前置依赖 5"), "expand dependencies")
+    await c.waitFor(`document.querySelector('#panel-root .collapsible-body')?.innerText.includes('→')`, 3000, "dependency edges")
+    const edges = await c.evaluate(`document.querySelector('#panel-root .collapsible-body').innerText`)
+    assert((edges.match(/→/g) ?? []).length === 5 && edges.includes("尚未满足") && edges.includes("已满足"), "expanded graph contains all five edges and their states")
+    assert(await clickText("前置依赖 5"), "collapse dependencies")
+    await c.waitFor(`!document.querySelector('#panel-root .collapsible-body')`, 3000, "collapsed graph")
     assert(await clickText("确定输入格式与边界"), "open task detail")
     await waitText("任务编号 t0")
     {
@@ -265,24 +276,25 @@ async function main() {
     {
       const text = await panelText()
       assert((await alertCount()) === 1 && (await alertHasClose()), "one slim terminal notice with close")
-      assert(text.includes("团队已结束 · 预算耗尽"), "notice text")
+      assert(text.includes("已结束") && text.includes("只读"), "notice includes status and read-only mode")
       assert(text.includes("交付验收") && text.includes("尚无记录"), "acceptance verdict line")
       assert(text.indexOf("交付验收") < text.indexOf("团队执行"), "acceptance verdict comes before team execution")
-      assert(text.includes("0 / 5") && text.includes("已提交 0 / 5") && text.includes("独立验收") && text.includes("—"), "verified/acceptance metrics with basis subtitle")
-      assert(text.includes("200.3k") && text.includes("预算 200,000 tokens") && text.includes("100.2%") && text.includes("超额 308"), "compact token metric with budget denominator and overage")
-      assert(!text.includes("缓存读取"), "no standalone cache-read metric row")
-      assert(text.includes("尚无独立验收记录；预算耗尽时，团队还有 5 项任务未完成互验。"), "plain-language terminal conclusion")
+      assert(text.includes("已提交 0/5") && text.includes("已互验 0/5"), "progress uses active task count")
+      assert(text.includes("Token 预算") && text.includes("200,308") && text.includes("/ 200,000") && text.includes("超出 0.2%") && text.includes("超出 308"), "exact token count with denominator and overage")
+      assert(/Token 预算\s*含缓存读取/.test(text) && /用量明细\s*缓存读取占 80%/.test(text), "budget identifies cache inclusion and usage link shows its share")
+      assert(text.includes("预算耗尽时，仍有 5 项任务未完成互验。"), "plain-language terminal conclusion")
       assert(!text.includes("两行结论不同"), "old two-verdict wording is replaced by the conclusion")
-      assert(text.includes("查看协作记录") && text.includes("团队信息") && text.includes("复制摘要"), "drilldown rows and copy summary")
+      assert(text.includes("协作记录") && text.includes("团队信息") && text.includes("复制摘要"), "drilldown rows and copy summary")
       assert(!text.includes("查看验收证据") && !text.includes("查看资源明细"), "no duplicate acceptance/resources drill rows")
       assert(!/handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|\bt\d+\b/.test(text), "terminal home hides internal jargon")
-      assert(await clickText("关闭"), "dismiss notice")
+      assert(await clickText("关闭结束提示", '#panel-root [role="alert"]'), "dismiss notice")
       await c.sleep(80)
       assert((await alertCount()) === 0, "notice dismissed")
-      assert((await panelText()).includes("团队执行"), "terminal summary remains after dismissing notice")
-      record("terminal home: verdicts, conclusion, metrics with basis, drilldowns and single dismissible notice", true)
+      const dismissed = await panelText()
+      assert(dismissed.includes("团队执行") && dismissed.includes("已结束") && dismissed.includes("200,308"), "terminal summary remains after dismissing notice")
+      record("terminal home: verdicts, conclusion, progress, budget, drilldowns and single dismissible notice", true)
     }
-    assert(await clickText("Token 消耗"), "open resources from the token metric row")
+    assert(await clickText("用量明细"), "open resources from the budget section")
     await waitText("用量拆分（观测增长）")
     {
       const text = await panelText()
@@ -323,13 +335,13 @@ async function main() {
 
     // ------------------------------------------------- 5. independent acceptance scenarios
     await page("scenario=accepted-over-budget&screen=home&theme=light&width=420&shot=1", 420, 760)
-    await waitText("通过 ✓")
+    await waitText("交付验收")
     {
       const text = await panelText()
-      assert(text.includes("6 / 6") && text.includes("180.5k") && text.includes("预算 180,000 tokens") && text.includes("超额 500"), "accepted home metrics with denominator and overage")
-      assert(text.includes("交付物已通过独立验收；团队因预算耗尽结束。"), "single plain-language conclusion")
+      assert(text.includes("通过") && text.includes("6 条") && text.includes("180,500") && text.includes("/ 180,000") && text.includes("超出 500"), "accepted home evidence count and exact budget")
+      assert(text.includes("预算耗尽") && (text.match(/团队执行/g) ?? []).length === 1, "single execution verdict")
       assert(text.indexOf("交付验收") < text.indexOf("团队执行"), "acceptance verdict comes first")
-      assert(await clickText("独立验收"), "open acceptance from the acceptance metric row")
+      assert(await clickText("验收证据"), "open the acceptance evidence row")
       await waitText("验收记录")
       const acc = await panelText()
       assert(acc.includes("记录数量") && acc.includes("6 条") && acc.includes("external-verifier"), "acceptance counts and source")
@@ -342,13 +354,50 @@ async function main() {
     {
       const text = await panelText()
       assert(text.includes("已完成") && text.includes("交付验收") && text.includes("尚无记录"), "completed but unaccepted home")
-      assert(text.includes("尚无独立验收记录；团队已完成全部互验。"), "conclusion keeps acceptance distinct from team execution")
+      assert(text.includes("已互验 3/3") && text.includes("团队互验不能替代独立验收。"), "conclusion keeps acceptance distinct from team execution")
       assert(!text.includes("独立验收通过"), "never infer acceptance from completed")
-      assert(await clickText("独立验收"), "open acceptance from the acceptance metric row")
+      assert(await clickText("验收证据"), "open the empty acceptance evidence row")
       await waitText("暂无验收记录")
       const acc = await panelText()
       assert(acc.includes("尚无独立验收记录") && acc.includes("0 条"), "empty acceptance honest")
       record("acceptance: completed without records stays 尚无记录 and never inferred", true)
+    }
+
+    await page("scenario=merged-progress&screen=home&theme=dark&width=360&shot=1", 360, 760)
+    await waitText("已提交 2/2")
+    {
+      const text = await panelText()
+      assert(/交付验收\s*通过\s*团队执行\s*预算耗尽/.test(text) && text.includes("预算耗尽时，仍有 2 项任务未完成互验。"), "acceptance passed independently of unfinished verification")
+      assert(text.includes("已互验 0/2") && !text.includes("0/4") && text.includes("已合并 2 项") && text.includes("不计入进度"), "merged tasks excluded from progress")
+      assert(text.includes("已结束 · 用时 27.6 秒") && text.includes("214,130") && text.includes("/ 200,000") && text.includes("超出 14,130") && text.includes("超出 7.1%") && text.includes("缓存读取占 78.5%"), "duration, budget and cache share")
+      assert(text.includes("双人协作解一道封闭排程题") && !text.includes("交付写在"), "short title hides the rest of the goal")
+      assert(await clickText("展开完整目标"), "expand merged objective")
+      await waitText("五场报告各一次")
+      assert(await clickText("收起完整目标"), "collapse merged objective")
+      await waitGone("五场报告各一次")
+      for (const [owner, title, id, evidence] of [["A", "确定排程约束与交付物清单", "t1", "schedule/constraints.md"], ["B", "编排五场报告的顺序与相互依赖", "t2", "schedule/reports.md"]]) {
+        assert(await clickText(`${owner}，${title}，未互验`), `open ${id} from home by its accessible name`)
+        await waitText(`任务编号 ${id}`)
+        assert(await hasText(evidence), `${id} shows its own evidence`)
+        assert(await clickBack(), `close ${id} to the narrow task list`)
+        await waitText("全部 2 · 已提交 2/2 · 已验证 0/2")
+        assert(await clickBack(), `back home from the task list after ${id}`)
+        await waitText("已互验 0/2")
+      }
+      assert(await clickText("任务进度，已提交 2/2　已互验 0/2，查看全部任务"), "open active task list")
+      await waitText("全部 2 · 已提交 2/2")
+      assert(await clickBack(), "back from active task list")
+      await waitText("已互验 0/2")
+      assert(await clickText("已合并 2 项"), "open merged task history")
+      await waitText("已合并/已撤销 2")
+      assert(await clickText("重复：编排五场报告"), "open merged task")
+      await waitText("合并/撤销记录")
+      assert(await hasText("任务编号 t4") && await hasText("重复任务合并记录"), "merge evidence visible")
+      assert(await clickText("合并目标：重复：确定排程约束与交付物清单"), "follow t4 to t3")
+      await waitText("任务编号 t3")
+      assert(await clickText("合并目标：确定排程约束与交付物清单"), "follow t3 to its active target")
+      await waitText("任务编号 t1")
+      record("merged progress: two active tasks, two merged tasks and navigable history", true)
     }
 
     // ------------------------------------------------- 6. activity: natural/raw expand, usage fold, filters, out-of-order, long list
@@ -421,7 +470,7 @@ async function main() {
     {
       assert((await alertCount()) === 1, "one terminal notice for duplicate terminal deliveries")
       assert((await toastVisible()) && !(await toastText()).includes("reward"), "toast shown without reward wording")
-      assert(await clickText("关闭"), "dismiss notice")
+      assert(await clickText("关闭结束提示", '#panel-root [role="alert"]'), "dismiss notice")
       await c.sleep(80)
       assert((await alertCount()) === 0, "notice dismissed")
       assert((await panelText()).includes("团队执行"), "terminal status remains")
@@ -471,6 +520,11 @@ async function main() {
         return out
       }
       const files = []
+      for (const width of [360, 420]) {
+        files.push(await shot(`home-merged-progress-${width}x760.png`, `scenario=merged-progress&screen=home&theme=dark&width=${width}&shot=1`, width, 760))
+      }
+      files.push(await shot("home-merged-progress-light-360x760.png", "scenario=merged-progress&screen=home&theme=light&width=360&shot=1", 360, 760))
+      files.push(await shot("home-unaccepted-360x760.png", "scenario=completed-unaccepted&screen=home&theme=dark&width=360&shot=1", 360, 760))
       files.push(await shot("home-running-360x760.png", "scenario=normal&screen=home&theme=dark&width=360&shot=1", 360, 760))
       files.push(await shot("home-running-light-360x760.png", "scenario=normal&screen=home&theme=light&width=360&shot=1", 360, 760))
       files.push(await shot("home-terminal-360x760.png", "scenario=freetier&screen=home&theme=dark&width=360&shot=1", 360, 760))

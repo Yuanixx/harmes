@@ -203,18 +203,18 @@ test("terminal notice: one slim alert while fresh, none after dismiss, status an
   const first = view.render(420).node
   assert.equal(findAll(first, (candidate) => candidate.props.role === "alert").length, 1)
   const firstText = visibleText(first)
-  assert.match(firstText, /团队已结束 · 预算耗尽/)
-  assert.match(firstText, /首次终态提示 · 关闭后不再弹出/)
-  assert.doesNotMatch(firstText, /reward\s*0/)
+  assert.match(firstText, /3 名成员 · 已结束 · 用时 19\.9 秒 · 只读\n关闭/)
+  assert.match(firstText, /交付验收\n尚无记录\n团队执行\n预算耗尽/)
   assert.doesNotMatch(firstText, /reward\s*0/)
 
   view.controller.dismissNotice()
   const second = view.render(420).node
   assert.equal(findAll(second, (candidate) => candidate.props.role === "alert").length, 0)
   const secondText = visibleText(second)
-  assert.doesNotMatch(secondText, /首次终态提示/)
+  assert.doesNotMatch(secondText, /关闭/)
+  assert.match(secondText, /3 名成员 · 已结束 · 用时 19\.9 秒 · 只读/)
   assert.match(secondText, /团队执行\n预算耗尽/)
-  assert.match(secondText, /Token 消耗\n200\.3k/)
+  assert.match(secondText, /Token 预算\n含缓存读取\n200,308\n\/ 200,000\n超出 0\.2%/)
   assert.equal(view.controller.state().notice, null)
 
   // A previously dismissed terminal key suppresses the alert on a fresh load.

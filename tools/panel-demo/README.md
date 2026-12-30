@@ -15,26 +15,32 @@
 | `build.mjs` | 用 Node `stripTypeScriptTypes` 打包 `plugin/gui` 的 16 个模块 → `panel-demo.bundle.js` |
 | `panel-demo.bundle.js` | 生成物（勿手改）；`--check` 可校验是否最新 |
 | `cdp.mjs` | 极简 Chrome DevTools Protocol 驱动（Node 内置 `fetch` / `WebSocket`） |
-| `verify.mjs` | 无头 Chrome 交互检查（19 项）+ 截图步骤（共 20 项，输出到 `docs/assets/panel/`） |
+| `verify.mjs` | 用无头 Chrome 或 Edge 做交互检查并按需截图（可用 `CHROME_PATH` 指定浏览器） |
 
 ## 命令
 
 ```bash
 node tools/panel-demo/build.mjs            # 重新生成 panel-demo.bundle.js
 node tools/panel-demo/build.mjs --check    # 生成物是否最新
-node tools/panel-demo/verify.mjs           # 19 项交互检查 + 12 张截图（需本机 Chrome 或 Edge；CHROME_PATH 可覆盖）
-node tools/panel-demo/verify.mjs --no-shots
+node tools/panel-demo/verify.mjs --no-shots  # 只做交互检查
+node tools/panel-demo/verify.mjs --shots-dir <目录>  # 检查后输出截图到指定目录
 ```
+
+不带参数运行 `verify.mjs` 会更新 `docs/assets/panel/` 下的截图。评审时请指定仓库外的输出目录。
 
 ## URL 参数（便于直达某一状态）
 
-`?scenario=freetier&screen=home&theme=dark&width=360&shot=1`
+`?scenario=merged-progress&screen=home&theme=dark&width=360&shot=1`
 
-- `scenario`：`first-run` / `normal` / `auth-failure` / `freetier` / `duplicate-terminal` / `accepted-over-budget` / `completed-unaccepted` / `out-of-order` / `long-list`
+排程题示例中，点标题可展开完整目标。交付验收通过，团队执行因预算耗尽结束，用时 27.6 秒。关闭提示后仍能看到两项结论。2 项有效任务都已提交，互验为 0/2。点 A、B 的任务行可分别查看约束清单和报告编排的证据；点「任务进度」查看任务列表，点「已合并 2 项」可追溯不计入进度的合并记录（t4 → t3 → t1）。
+
+Token 预算显示 214,130 / 200,000，超出 14,130（7.1%）。「用量明细」显示缓存读取占比（168,000 / 214,130，约 78.5%），点击后可查看用量拆分。「验收证据」打开独立验收记录。截图检查会输出 `home-merged-progress-{360,420}x760.png`（深色）和 `home-merged-progress-light-360x760.png`（浅色）。
+
+- `scenario`：`first-run` / `normal` / `auth-failure` / `freetier` / `duplicate-terminal` / `accepted-over-budget` / `completed-unaccepted` / `out-of-order` / `long-list` / `merged-progress`（有效任务进度和合并记录）
 - `screen`：`home` / `member` / `tasks` / `activity` / `acceptance` / `resources` / `goal` / `issues`（旧 `tab=overview|tasks|activity|results` 仍映射到 `home` / `tasks` / `activity` / `home`）
 - `selmember=A` 成员详情目标；`task=t1` 打开任务详情；`amember=B&kind=task&atask=t1` 活动筛选；`usage=1` 显示用量采样；`graph=1` 展开依赖；`hints=1` 仅看有提示；`owner=A&status=open` 任务筛选；`notice=0` 关闭终态提示
 - `width`：360 / 420 / 720 / 1100；`theme`：`dark` / `light`；`shot=1` 仅显示面板与演示标注（用于截图）
 
 ## 纵向流程
 
-左侧五个步骤依次对应：终态首页（目标 + 两行结论 + 关键数字）→ 查看资源明细（超额 308、用量拆分、金额缺失说明）→ 查看成员详情（当前任务、工作文件、协作记录、总处理量/缓存读取）→ 确认疑似重复（t1 与 t5 相似度 0.86，仅提醒）→ 回到协作记录（自然语言摘要，展开才看原始事件）。「逐步演示」自动依次执行，「重置场景」重新加载当前场景。
+左侧五个步骤依次对应：终态首页（目标、双结论、任务进度和 Token 预算）→ 查看资源明细（超额 308、用量拆分、金额缺失说明）→ 查看成员详情（当前任务、工作文件、协作记录、总处理量/缓存读取）→ 确认疑似重复（t1 与 t5 相似度 0.86，仅提醒）→ 回到协作记录（自然语言摘要，展开才看原始事件）。「逐步演示」自动依次执行，「重置场景」重新加载当前场景。

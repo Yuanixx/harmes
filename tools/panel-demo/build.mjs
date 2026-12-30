@@ -139,7 +139,7 @@ export function buildBundle() {
   return (
     parts
       .join("\n")
-      .split("\n")
+      .split(/\r?\n/)
       .map((line) => line.replace(/[ \t]+$/, ""))
       .join("\n") + "\n"
   )
@@ -149,7 +149,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const check = process.argv.includes("--check")
   const bundle = buildBundle()
-  const current = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8") : ""
+  const current = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8").replace(/\r\n/g, "\n") : ""
   if (check) {
     if (current !== bundle) {
       console.error("panel-demo.bundle.js is stale; run: node tools/panel-demo/build.mjs")

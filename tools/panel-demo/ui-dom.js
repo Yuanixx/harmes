@@ -437,6 +437,7 @@
     if (kind === "button") {
       var btn = el("button", style)
       btn.type = "button"
+      if (p.label) btn.setAttribute("aria-label", p.label)
       btn.className = "btn btn-" + (p.variant || "neutral") + " btn-" + (p.size || "normal")
       if (p.disabled) {
         btn.disabled = true

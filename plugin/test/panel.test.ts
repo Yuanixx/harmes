@@ -60,8 +60,8 @@ function split(input: number, output: number, reasoning: number, cacheRead: numb
   return { input, output, reasoning, cacheRead, cacheWrite }
 }
 
-test("panel fixtures: all nine scenarios exist and every fixture normalises and builds without throwing", () => {
-  assert.equal(DEMO_SCENARIOS.length, 9)
+test("panel fixtures: all ten scenarios exist and every fixture normalises and builds without throwing", () => {
+  assert.equal(DEMO_SCENARIOS.length, 10)
   const ids = new Set(PANEL_FIXTURES.map((fixture) => fixture.id))
   for (const scenario of DEMO_SCENARIOS) {
     for (const id of scenario.fixtureIds) assert.ok(ids.has(id), `scenario ${scenario.id} references missing fixture ${id}`)
@@ -77,7 +77,7 @@ test("panel fixtures: all nine scenarios exist and every fixture normalises and 
     assert.ok(view.activity.allCount >= events.length - 1)
     assert.ok(view.result.summaryText.includes(snapshot.teamID))
   }
-  // Scenario ids are unique and cover the nine required cases.
+  // Scenario ids match the order of the demo selector.
   assert.deepEqual(
     DEMO_SCENARIOS.map((scenario) => scenario.id),
     [
@@ -90,6 +90,7 @@ test("panel fixtures: all nine scenarios exist and every fixture normalises and 
       "completed-unaccepted",
       "out-of-order",
       "long-list",
+      "merged-progress",
     ],
   )
 })
@@ -594,8 +595,12 @@ test("RPC data source: structured errors map to forbidden/error, cache keys isol
     return {
       ok: true,
       teamID: input.teamID,
-      eventSeq: 7,
+      eventSeq: 10,
       events: [
+        { teamID: input.teamID, seq: 10, at: 5, type: "task.created", data: {} },
+        { teamID: "team_other", seq: 9, at: 4, type: "task.created" },
+        { teamID: input.teamID, seq: 8, at: 3 },
+        null,
         { teamID: input.teamID, seq: 6, at: 1, type: "task.created", data: {} },
         { teamID: input.teamID, seq: 7, at: 2, type: "task.created", data: {} },
       ],
@@ -644,12 +649,12 @@ test("RPC data source: structured errors map to forbidden/error, cache keys isol
   source.cache.clearScope("srv1|ws1|ses_a|")
   assert.equal(source.cache.get(keyA), undefined)
 
-  // Events are parsed, sorted and filtered by afterSeq.
+  // Discard malformed, cross-team and already seen events, then sort by sequence.
   source.setSession("ses_a")
   const events = await source.events("team_x", 6)
   assert.equal(events.status, "ok")
   if (events.status === "ok") {
-    assert.deepEqual(events.data.events.map((event) => event.seq), [7])
+    assert.deepEqual(events.data.events.map((event) => event.seq), [7, 10])
     assert.equal(events.data.truncated, false)
   }
 
