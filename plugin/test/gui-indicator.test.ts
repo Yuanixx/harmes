@@ -563,7 +563,7 @@ test("indicator wiring: init registers one session.header entry and one shared e
   assert.match(init, /render: \(view, props\) => \{/)
   assert.match(init, /indicator\.observe\(sessionID\)/)
   assert.match(init, /ui\.pill\(\{/)
-  assert.match(init, /props\.compact \? status\.shortLabel : status\.label/)
+  assert.match(init, /props\.compact \? `面板 · \$\{status\.shortLabel\}` : `查看团队面板 · \$\{status\.label\}`/)
   assert.match(init, /Layout\.TogglePanel\(PANEL_ID, sessionID \? \{ sessionId: sessionID \} : undefined\)/)
   assert.doesNotMatch(init, /AddComposerPill|renderMenu:/, "the entry lives in the session header; no composer row or popover")
   // Regression: demo mode keys fixtures by demoSessionID, but opening the panel must target the

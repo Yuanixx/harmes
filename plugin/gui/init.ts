@@ -277,7 +277,8 @@ export default plugin.defineWindow((ctx) => {
       const sessionID = demo ? demoSessionID : (props.sessionId ?? "")
       const status = indicator.observe(sessionID)
       if (!status) return null
-      const text = props.compact ? status.shortLabel : status.label
+      // Prefix an explicit action verb so the header entry reads as a button, not a status badge.
+      const text = props.compact ? `面板 · ${status.shortLabel}` : `查看团队面板 · ${status.label}`
       return ui.pill({
         text,
         icon: status.icon,

@@ -7,7 +7,7 @@
 
 ## 打开方式
 
-- 会话头部入口：Harmes 原生 Pill（`ctx.AddSlot({id:"team-status", at:"session.header", order:20})` + `ui.pill`）。有可见团队的会话在会话头部自动显示团队状态；点击按宿主当前会话 ID `Layout.TogglePanel("team-panel", { sessionId: props.sessionId })` 展开/收起原生侧边面板，无需记住命令；无团队、无权或断连时自动隐藏。紧凑头部（`props.compact`）使用更短的 `shortLabel`。
+- 会话头部入口：Harmes 原生 Pill（`ctx.AddSlot({id:"team-status", at:"session.header", order:20})` + `ui.pill`）。有可见团队的会话在会话头部自动显示团队状态与明确动作文案（常规为 `查看团队面板 · <状态>`，紧凑头部为 `面板 · <简短状态>`），避免看起来像普通状态文本；点击按宿主当前会话 ID `Layout.TogglePanel("team-panel", { sessionId: props.sessionId })` 展开/收起原生侧边面板，无需记住命令；无团队、无权或断连时自动隐藏。
 - 命令面板：「Harmes: 打开团队面板」（`ctx.AddCommand({id:"open", slash:{name:"harmes"}})`，支持 `/harmes`）。
 - 面板注册为 `ctx.AddPanel({id:"team-panel", width:360, mobile:{kind:"tab"}})`。**宽度只是请求值**：宿主拥有侧边区域最终宽度（可能按其最小值钳制，或恢复用户上次拖拽宽度）；本版把默认请求从 420 收到 360，并让全部视图在 320–1100px 都保持可读。**不调用** `Layout.ResizeSide` 强行改宽，避免覆盖用户拖拽偏好。
 - 本机核验（OpenCode Desktop v2.7.0，隔离配置目录，无模型调用）历史命令：
