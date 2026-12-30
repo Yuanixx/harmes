@@ -141,13 +141,18 @@ export function renderView(view: TeamView, teamID: string): string {
           ? "Read messages:"
           : "Unread messages:",
     )
+    const full = view.read !== undefined || view.cursor?.afterSeq !== undefined
     for (const m of shownMessages) {
       const refs = m.refs.length > 0 ? ` refs=[${m.refs.join(",")}]` : ""
       const readBy = m.readBy.length > 0 ? ` readBy=[${m.readBy.join(",")}]` : ""
-      lines.push(
-        `- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}${readBy}: ${m.text.replace(/\s+/g, " ").slice(0, 160)}`,
-      )
+      const body = full ? m.text : m.text.replace(/\s+/g, " ").slice(0, 160)
+      const hint = !full && (body !== m.text || m.evidence !== undefined)
+        ? ` [full: team_observe markRead:true or afterSeq=${m.seq - 1}]`
+        : ""
+      lines.push(`- #${m.seq} ${m.from} -> ${m.to.join(",")} (${m.performative})${refs}${readBy}: ${body}${hint}`)
+      if (full && m.evidence !== undefined) lines.push(`    evidence: ${m.evidence}`)
     }
+    if (view.cursor?.hasMore) lines.push(`More messages: team_observe afterSeq=${view.cursor.nextAfterSeq}`)
   }
   if (view.fileLocks && view.fileLocks.length > 0) {
     lines.push(

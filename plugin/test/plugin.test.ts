@@ -760,6 +760,81 @@ test("tasks: creating a task notifies the other members as a runtime notice, not
   assert.match(view.content, /team_verify/)
 })
 
+test("observe replay: compact preview, verbatim body and evidence for recipient and sender only", async (t) => {
+  const { host, handle, sessionOf } = await boot()
+  t.after(() => handle.dispose())
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+  const text = `private note ${"正文".repeat(100)}\n  final line`
+  const evidence = `proof\n  ${"x".repeat(180)}\nproof end`
+  await host.callTool("team_message", A, { to: "B", text, evidence, refs: ["src/example.ts:17"] })
+
+  const preview = (await host.callTool("team_observe", B)).content ?? ""
+  assert.doesNotMatch(preview, /final line|proof end/)
+  assert.match(preview, /private note[\s\S]*(?:markRead\s*[:=]\s*true|afterSeq\s*[:=]\s*0)/)
+  for (const input of [{}, { afterSeq: 0, markRead: true }]) {
+    const hidden = await host.callTool("team_observe", C, input)
+    assert.doesNotMatch(hidden.content ?? "", /private note|proof|example\.ts/)
+    assert.deepEqual(hidden.output.view.recentMessages, [])
+  }
+
+  const sent = await host.callTool("team_observe", A, { afterSeq: 0, markRead: true })
+  assert.equal(sent.output.view.read.count, 0)
+  const read = await host.callTool("team_observe", B, { markRead: true })
+  assert.deepEqual(read.output.view.read.messageIDs, ["m1"])
+  const replay = await host.callTool("team_observe", B, { afterSeq: 0 })
+  for (const { content } of [sent, read, replay]) {
+    assert.ok(content?.includes(text))
+    assert.ok(content.includes(evidence))
+    assert.match(content, /#1 A -> B .*refs=\[src\/example\.ts:17\]/)
+  }
+  assert.doesNotMatch((await host.callTool("team_observe", B)).content ?? "", /private note|proof/)
+})
+
+test("observe replay: page 52 messages by visible sequence and acknowledge each returned recipient once", async (t) => {
+  const { host, handle, sessionOf, teamID } = await boot()
+  t.after(() => handle.dispose())
+  const A = sessionOf("A")
+  const B = sessionOf("B")
+  const C = sessionOf("C")
+  for (let seq = 1; seq <= 52; seq++) {
+    await host.callTool("team_message", A, { to: "B", text: `body-${seq}` })
+  }
+  const page = (afterSeq: number) => host.callTool("team_observe", B, { afterSeq, markRead: true })
+  const first = await page(0)
+  const view = first.output.view
+  assert.equal(view.cursor.messageSeq, 52)
+  assert.equal(view.cursor.nextAfterSeq, 50)
+  assert.equal(view.cursor.hasMore, true)
+  assert.match(first.content ?? "", /afterSeq\s*[:=]\s*50\b/)
+  assert.doesNotMatch(first.content ?? "", /body-5[12]/)
+  assert.deepEqual(view.read.messageIDs, Array.from({ length: 50 }, (_, i) => `m${i + 1}`))
+  assert.deepEqual(view.unread.messageIDs, ["m51", "m52"])
+  assert.equal((await page(0)).output.view.read.count, 0)
+
+  const last = await page(view.cursor.nextAfterSeq)
+  assert.deepEqual(last.output.view.read.messageIDs, ["m51", "m52"])
+  assert.match(last.content ?? "", /body-51[\s\S]*body-52/)
+  assert.equal(last.output.view.cursor.nextAfterSeq, 52)
+  assert.equal(last.output.view.cursor.hasMore, false)
+  const state = await host.callRpc("get", { teamID })
+  assert.equal(state.events.filter((e: any) => e.type === "message.read").length, 52)
+  assert.equal(state.budget.messagesSpent, 52)
+
+  // C's first visible message comes after more than a full page of private traffic.
+  await host.callTool("team_message", A, { to: "C", text: "for C" })
+  const onlyC = await host.callTool("team_observe", C, { afterSeq: 0, markRead: true })
+  assert.deepEqual(onlyC.output.view.returnedMessageIDs, ["m53"])
+  assert.equal(onlyC.output.view.cursor.hasMore, false)
+  assert.equal((await page(2)).output.view.cursor.hasMore, false, "exactly 50 visible messages remain")
+  const empty = (await page(52)).output.view
+  assert.deepEqual(empty.returnedMessageIDs, [])
+  assert.equal(empty.cursor.messageSeq, 53)
+  assert.equal(empty.cursor.nextAfterSeq, 52)
+  assert.equal(empty.cursor.hasMore, false)
+})
+
 test("read receipts: unread counts, explicit markRead, dedupe, broadcast, handoff and message.read events", async () => {
   const { host, sessionOf, teamID } = await boot()
   const A = sessionOf("A")

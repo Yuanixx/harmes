@@ -995,7 +995,7 @@ export interface TeamView {
   /** Evidence visibility mode used for this view; default hides verified task evidence. */
   evidenceMode?: { include: boolean; taskIDs?: string[] }
   /** Current cursors for delta observation (`afterSeq` means newer than that message seq). */
-  cursor: { messageSeq: number; eventSeq: number; afterSeq?: number }
+  cursor: { messageSeq: number; eventSeq: number; afterSeq?: number; nextAfterSeq?: number; hasMore?: boolean }
   /** Unread messages addressed to the calling member (empty when no member context). */
   unread: { count: number; messageIDs: string[] }
   /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
@@ -2314,10 +2314,10 @@ export class HarmesRuntime {
       // Snapshot the messages to return BEFORE mutating read receipts. This guarantees that
       // markRead acknowledges only messages whose body is included in this response, and never
       // marks concurrently arriving messages as read.
-      const returned: TeamMessage[] =
-        options.afterSeq !== undefined
-          ? state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
-          : this.unreadFor(state, memberID).slice(0, 8)
+      const { afterSeq } = options
+      const visible = state.messages.filter((m) => m.from === memberID || m.to.includes(memberID))
+      const history = afterSeq === undefined ? undefined : visible.filter((m) => m.seq > afterSeq)
+      const returned = history ? history.slice(0, 50) : this.unreadFor(state, memberID).slice(0, 8)
       const readIDs = new Set<string>()
       if (options.markRead && !this.ledgerFrozen(state)) {
         for (const message of returned) {
@@ -2353,7 +2353,9 @@ export class HarmesRuntime {
             }
           : undefined
       return this.view(state, member, {
-        ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
+        ...(history && afterSeq !== undefined
+          ? { page: { afterSeq, nextAfterSeq: returned.at(-1)?.seq ?? afterSeq, hasMore: history.length > returned.length } }
+          : { recent: visible.slice(-12) }),
         ...(read ? { read } : {}),
         ...(evidenceMode ? { evidenceMode } : {}),
         returnedMessages: returned,
@@ -2378,7 +2380,8 @@ export class HarmesRuntime {
     state: TeamState,
     member?: TeamMember,
     options: {
-      afterSeq?: number
+      page?: { afterSeq: number; nextAfterSeq: number; hasMore: boolean }
+      recent?: TeamMessage[]
       read?: { count: number; messageIDs: string[] }
       evidenceMode?: { include: boolean; taskIDs?: string[] }
       returnedMessages?: TeamMessage[]
@@ -2394,11 +2397,11 @@ export class HarmesRuntime {
     // Default mode: recent history (last 12) PLUS every message actually returned this call (up to
     // 8 unread), so content rendering never loses an acknowledged message older than the last 12.
     let messages: TeamMessage[]
-    if (options.afterSeq !== undefined) {
-      messages = state.messages.filter((m) => m.seq > options.afterSeq!).slice(0, 50)
+    if (options.page) {
+      messages = returned
     } else {
       const bySeq = new Map<number, TeamMessage>()
-      for (const message of state.messages.slice(-12)) bySeq.set(message.seq, message)
+      for (const message of options.recent ?? state.messages.slice(-12)) bySeq.set(message.seq, message)
       for (const message of returned) bySeq.set(message.seq, message)
       messages = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
     }
@@ -2498,7 +2501,7 @@ export class HarmesRuntime {
       cursor: {
         messageSeq: state.messageSeq,
         eventSeq: state.eventSeq,
-        ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
+        ...options.page,
       },
       unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
       ...(options.read ? { read: options.read } : {}),
