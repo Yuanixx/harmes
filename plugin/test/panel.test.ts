@@ -782,6 +782,25 @@ test("activity: message delivery states (failed / partial / delivered) and read 
   assert.equal(buildActivity(longSnapshot, longEvents, { kind: "usage", showUsageSamples: true }).items.length, 1000)
 })
 
+test("activity: only exact task refs link messages, including events outside the recent snapshot", () => {
+  const snapshot = fixtureSnapshot("normal")
+  const handoff = fixtureEvents("normal").find((event) => event.seq === 19)!
+  const archived: PanelEvent = {
+    ...handoff, seq: 100, messageID: "archived",
+    data: { refs: ["t1", "t2", "t1", "src/t3", "t30", "T3", " t3 ", "t999"] },
+  }
+  const direct = { ...archived, seq: 101, messageID: "direct", taskID: "t1", data: { refs: ["t2"] } }
+  const events = [handoff, archived, direct]
+  const original = structuredClone(events)
+  const byTask = (taskID: string) => buildActivity(snapshot, events, { kind: "message", taskID }).items.map((item) => item.seq)
+  assert.deepEqual(byTask("t4"), [19])
+  assert.deepEqual(byTask("t3"), [], "body text, paths and partial matches are not task refs")
+  assert.deepEqual(byTask("t1"), [100, 101])
+  assert.deepEqual(byTask("t2"), [100, 101])
+  assert.deepEqual(byTask("t999"), [], "unknown task refs stay plain text")
+  assert.deepEqual(events, original)
+})
+
 test("long list and legacy state: 100 tasks / 1,000+ events render; missing reads/manager/fileLocks/usage normalise safely", () => {
   const longSnapshot = fixtureSnapshot("long-list")
   const longEvents = fixtureEvents("long-list")

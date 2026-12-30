@@ -7,6 +7,7 @@
 import {
   TERMINAL_NOTICE_NOTE,
   activityPlainText,
+  activityTaskIDs,
   formatClock,
   formatRelativeTime,
   type ActivityItem,
@@ -26,22 +27,24 @@ function plainToneColor(item: ActivityItem): string {
 function renderExpanded(ctx: RenderContext, snapshot: PanelSnapshot, item: ActivityItem): UiNode {
   const { ui, actions } = ctx
   const nameOf = (id: string): string => snapshot.members.find((member) => member.id === id)?.name ?? id
-  const nodes: UiNode[] = [
-    ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }),
-  ]
+  const nodes: UiNode[] = []
   if (item.message) {
     const message = item.message
-    nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
+    // A short, unmodified body may already be visible in the row summary.
+    if (!activityPlainText(item, snapshot).endsWith(`：${message.text}`)) {
+      nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
+    }
     const recipients = message.recipients.map((recipient) => {
       const delivery =
         recipient.delivery === "ok" ? "已送达" : recipient.delivery === "failed" ? "投递失败" : "投递未知"
-      const read = recipient.read ? "已读" : "未读"
+      const read = recipient.read ? "有已读回执" : "无回执"
       return `${nameOf(recipient.memberID)}（${delivery}，${read}）`
     })
     if (recipients.length > 0) {
       nodes.push(ui.text(`收件人：${recipients.join("、")}`, { size: 12, color: "text-weak", wrap: true }))
     }
-    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · 已读：${message.read.label}`, {
+    const receipt = message.read.readBy.length ? message.read.label : "无回执"
+    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · ${receipt}`, {
       size: 12,
       color: "text-weaker",
       wrap: true,
@@ -52,15 +55,18 @@ function renderExpanded(ctx: RenderContext, snapshot: PanelSnapshot, item: Activ
     if (message.evidence) {
       nodes.push(ui.text(`证据：${message.evidence}`, { size: 12, color: "text-weaker", mono: true, wrap: true, selectable: true }))
     }
+  } else {
+    nodes.push(ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }))
   }
   nodes.push(ui.text(`#${item.seq} · ${item.raw.type} · ${formatClock(item.at)}`, { size: 12, color: "text-weaker", mono: true, wrap: true }))
-  if (item.taskID) {
+  for (const taskID of activityTaskIDs(item, snapshot)) {
+    const label = `查看任务 ${taskID}`
     nodes.push(
       navRow(ctx, {
-        label: `查看任务 ${item.taskID}`,
-        onPress: () => actions.openTask(item.taskID!),
+        label,
+        onPress: () => actions.openTask(taskID),
         py: 4,
-        children: [ui.text("查看任务", { size: 12, color: "text-weak", grow: 1 })],
+        children: [ui.text(label, { size: 12, color: "text-weak", grow: 1, wrap: true })],
       }),
     )
   }

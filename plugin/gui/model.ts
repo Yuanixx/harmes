@@ -1503,6 +1503,14 @@ function eventTone(type: string): Tone {
   return "neutral"
 }
 
+/** Keep explicit links in order; refs can also be paths or other free-form text. */
+export function activityTaskIDs(item: ActivityItem, snapshot: PanelSnapshot): string[] {
+  const ids = new Set<string>()
+  if (item.taskID) ids.add(item.taskID)
+  for (const ref of item.message?.refs ?? []) ids.add(ref)
+  return [...ids].filter((id) => snapshot.tasks.some((task) => task.id === id))
+}
+
 function messageInfoFor(
   event: PanelEvent,
   snapshot: PanelSnapshot,
@@ -1938,7 +1946,9 @@ export function buildActivity(snapshot: PanelSnapshot, events: PanelEvent[], fil
         : false
       if (!participated) return false
     }
-    if (filter.taskID && item.taskID !== filter.taskID) return false
+    if (filter.taskID && item.taskID !== filter.taskID) {
+      if (!item.message || !activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
+    }
     return true
   })
   return {

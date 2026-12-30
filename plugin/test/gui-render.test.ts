@@ -860,7 +860,13 @@ test("gui: activity defaults to natural language, expands to raw events, and col
   assert.match(expanded.text, /收件人：/)
   assert.match(expanded.text, /#19 · message ·/)
   assert.match(expanded.text, /正文：README 已补完，测试写好后请 C 一起复核 t3。/)
+  assert.equal(expanded.text.split(message.message!.text).length - 1, 1)
+  assert.match(expanded.text, /Agent C（已送达，无回执）/)
+  assert.doesNotMatch(expanded.text, /未读|未看到/)
   assert.match(expanded.text, /引用：t4/)
+  assert.doesNotMatch(expanded.text, /查看任务 t3/)
+  assert.equal(clickText(expanded.node, "查看任务 t4"), true)
+  assert.deepEqual(activity.calls, ["openTask:t4"])
   assert.equal(activity.calls.includes("toggleActivityItem:" + expandedKey), false)
   const toggleRow = findAll(expanded.node, (candidate) => candidate.props.label?.includes("Agent B 交接给 Agent C"))[0]
   assert.ok(toggleRow)
@@ -893,6 +899,29 @@ test("gui: activity defaults to natural language, expands to raw events, and col
   longList.controller.toggleUsageSamples()
   assert.match(longList.render(360).text, /隐藏用量采样/)
   assert.match(longList.render(360).text, /共 \d+ 条活动/)
+})
+
+test("gui: activity preserves message refs and evidence, with one link per known task", async () => {
+  const fixture = getFixture("normal")!
+  const snapshot = normalizeSnapshot(fixture.snapshot)
+  const refs = ["t4", "t2", "t2", "src/t1", "t99"]
+  const recentMessages = snapshot.recentMessages.map((message) => message.id === "m2"
+    ? { ...message, text: "请复查说明。", refs, evidence: "README.md:5" }
+    : message)
+  const events = fixture.events!.map((event) => event.seq === 19 ? { ...event, taskID: "t4" } : event)
+  const activity = await setup({ ...fixture, snapshot: { ...snapshot, recentMessages }, events })
+  activity.controller.showTaskActivity("t2")
+  const messages = activity.controller.state().view!.activity.items.filter((item) => item.type === "message")
+  assert.deepEqual(messages.map((item) => item.seq), [19])
+  activity.controller.toggleActivityItem(messages[0].key)
+  const { node, text } = activity.render(360)
+  assert.equal(text.split("请复查说明。").length - 1, 1)
+  assert.ok(text.includes(`引用：${refs.join("、")}`))
+  assert.match(text, /证据：README\.md:5/)
+  assert.deepEqual(text.match(/查看任务 .+/g)?.sort(), ["查看任务 t2", "查看任务 t4"])
+  assert.equal(clickText(node, "查看任务 t2"), true)
+  assert.equal(clickText(node, "查看任务 t4"), true)
+  assert.deepEqual(activity.calls, ["openTask:t2", "openTask:t4"])
 })
 
 test("gui: auth failure is diagnosed without mutating running state or leaking technical terms on home", async () => {

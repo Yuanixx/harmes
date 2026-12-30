@@ -1518,6 +1518,14 @@ function eventTone(type        )       {
   return "neutral"
 }
 
+/** Keep explicit links in order; refs can also be paths or other free-form text. */
+function activityTaskIDs(item              , snapshot               )           {
+  const ids = new Set        ()
+  if (item.taskID) ids.add(item.taskID)
+  for (const ref of item.message?.refs ?? []) ids.add(ref)
+  return [...ids].filter((id) => snapshot.tasks.some((task) => task.id === id))
+}
+
 function messageInfoFor(
   event            ,
   snapshot               ,
@@ -1953,7 +1961,9 @@ function buildActivity(snapshot               , events              , filter    
         : false
       if (!participated) return false
     }
-    if (filter.taskID && item.taskID !== filter.taskID) return false
+    if (filter.taskID && item.taskID !== filter.taskID) {
+      if (!item.message || !activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
+    }
     return true
   })
   return {
@@ -3841,7 +3851,7 @@ function createFixtureDataSource(fixtures                ) {
   return api
 }
 
-return { EventStreamSync, INDICATOR_BUDGET_DANGER_RATIO, INDICATOR_BUDGET_WARN_RATIO, INDICATOR_ICON, KNOWN_EVENT_TYPES, RequestGuard, ScopedCache, TERMINAL_NOTICE_NOTE, TerminalNoticeTracker, activityPlainText, breakdownTotal, buildActivity, buildActivityItems, buildAttention, buildBudget, buildConclusionText, buildCopySummary, buildIndicatorView, buildMembers, buildOverview, buildPanelView, buildResultView, buildRunAnalysis, buildTasks, createFixtureDataSource, createRpcDataSource, decodeRpcResponse, dedupeEvents, diagnose, eventKind, formatClock, formatCompactTokens, formatDuration, formatInt, formatModel, formatPercent, formatRelativeTime, isActiveTask, isAuthErrorMessage, isHomeActivity, isMergedTask, isRevokedTask, isTerminalStatus, memberStatusView, mergeEvents, normalizeBreakdown, normalizeEvent, normalizeSnapshot, redactSummary, statusView, summarizeSnapshot, taskStatusView }
+return { EventStreamSync, INDICATOR_BUDGET_DANGER_RATIO, INDICATOR_BUDGET_WARN_RATIO, INDICATOR_ICON, KNOWN_EVENT_TYPES, RequestGuard, ScopedCache, TERMINAL_NOTICE_NOTE, TerminalNoticeTracker, activityPlainText, activityTaskIDs, breakdownTotal, buildActivity, buildActivityItems, buildAttention, buildBudget, buildConclusionText, buildCopySummary, buildIndicatorView, buildMembers, buildOverview, buildPanelView, buildResultView, buildRunAnalysis, buildTasks, createFixtureDataSource, createRpcDataSource, decodeRpcResponse, dedupeEvents, diagnose, eventKind, formatClock, formatCompactTokens, formatDuration, formatInt, formatModel, formatPercent, formatRelativeTime, isActiveTask, isAuthErrorMessage, isHomeActivity, isMergedTask, isRevokedTask, isTerminalStatus, memberStatusView, mergeEvents, normalizeBreakdown, normalizeEvent, normalizeSnapshot, redactSummary, statusView, summarizeSnapshot, taskStatusView }
 })
 __define("scope", () => {
 /**
@@ -7525,7 +7535,7 @@ __define("views/activity", () => {
  * samples are collapsed by default. Viewing or expanding never marks messages as read.
  */
 
-const { TERMINAL_NOTICE_NOTE, activityPlainText, formatClock, formatRelativeTime } = __require("model")
+const { TERMINAL_NOTICE_NOTE, activityPlainText, activityTaskIDs, formatClock, formatRelativeTime } = __require("model")
 const { divider, emptyLine, metaText, navRow, toneColor } = __require("views/shared")
 function plainToneColor(item              )         {
   if (item.tone === "danger") return "status-danger"
@@ -7537,22 +7547,24 @@ function plainToneColor(item              )         {
 function renderExpanded(ctx               , snapshot               , item              )         {
   const { ui, actions } = ctx
   const nameOf = (id        )         => snapshot.members.find((member) => member.id === id)?.name ?? id
-  const nodes           = [
-    ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }),
-  ]
+  const nodes           = []
   if (item.message) {
     const message = item.message
-    nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
+    // A short, unmodified body may already be visible in the row summary.
+    if (!activityPlainText(item, snapshot).endsWith(`：${message.text}`)) {
+      nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
+    }
     const recipients = message.recipients.map((recipient) => {
       const delivery =
         recipient.delivery === "ok" ? "已送达" : recipient.delivery === "failed" ? "投递失败" : "投递未知"
-      const read = recipient.read ? "已读" : "未读"
+      const read = recipient.read ? "有已读回执" : "无回执"
       return `${nameOf(recipient.memberID)}（${delivery}，${read}）`
     })
     if (recipients.length > 0) {
       nodes.push(ui.text(`收件人：${recipients.join("、")}`, { size: 12, color: "text-weak", wrap: true }))
     }
-    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · 已读：${message.read.label}`, {
+    const receipt = message.read.readBy.length ? message.read.label : "无回执"
+    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · ${receipt}`, {
       size: 12,
       color: "text-weaker",
       wrap: true,
@@ -7563,15 +7575,18 @@ function renderExpanded(ctx               , snapshot               , item       
     if (message.evidence) {
       nodes.push(ui.text(`证据：${message.evidence}`, { size: 12, color: "text-weaker", mono: true, wrap: true, selectable: true }))
     }
+  } else {
+    nodes.push(ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }))
   }
   nodes.push(ui.text(`#${item.seq} · ${item.raw.type} · ${formatClock(item.at)}`, { size: 12, color: "text-weaker", mono: true, wrap: true }))
-  if (item.taskID) {
+  for (const taskID of activityTaskIDs(item, snapshot)) {
+    const label = `查看任务 ${taskID}`
     nodes.push(
       navRow(ctx, {
-        label: `查看任务 ${item.taskID}`,
-        onPress: () => actions.openTask(item.taskID ),
+        label,
+        onPress: () => actions.openTask(taskID),
         py: 4,
-        children: [ui.text("查看任务", { size: 12, color: "text-weak", grow: 1 })],
+        children: [ui.text(label, { size: 12, color: "text-weak", grow: 1, wrap: true })],
       }),
     )
   }
