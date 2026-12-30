@@ -2317,7 +2317,7 @@ function buildPanelView(
   }
 }
 
-// ------------------------------------------------------------------ run analysis (cost & efficiency)
+// ------------------------------------------------------------------ run analysis (usage & collaboration)
 
 /**
  * Team run-cost analysis built only from the existing snapshot + events.
@@ -2325,6 +2325,13 @@ function buildPanelView(
  * not contain (per-request model calls, file reads, team_observe calls, test commands) is marked
  * unavailable with a collection suggestion instead of being fabricated.
  */
+
+
+
+
+
+
+
 
 
 
@@ -2517,12 +2524,17 @@ function orderedTeamEvents(snapshot               , events              )       
 
 
 
+
 function collectUsageEvidence(ordered              )                   {
   const points                  = []
   const memberEvidence = new Map                           ()
   let sampleEvents = 0
+  let hasActivity = false
   for (const event of ordered) {
-    if (event.type !== "usage.sampled") continue
+    if (event.type !== "usage.sampled") {
+      if (RUN_ACTIVITY_TYPES.has(event.type)) hasActivity = true
+      continue
+    }
     sampleEvents += 1
     const data = isRecord(event.data) ? event.data : {}
     const members = Array.isArray(data.members) ? data.members.filter(isRecord) : []
@@ -2530,27 +2542,24 @@ function collectUsageEvidence(ordered              )                   {
     for (const sample of members) {
       const memberID = toStr(sample.memberID)
       const delta = Math.max(0, toNum(sample.delta))
-      if (!memberID || delta <= 0) continue
+      const cumulative = normalizeBreakdown(sample.breakdown)
+      if (!memberID || (delta <= 0 && !cumulative)) continue
       memberDeltaSum += delta
-      const deltaSplit = normalizeBreakdown(sample.breakdownDelta)
       const current = memberEvidence.get(memberID) ?? { tokens: 0, breakdown: null }
       current.tokens += delta
-      if (deltaSplit) current.breakdown = addBreakdown(current.breakdown, deltaSplit)
-      memberEvidence.set(memberID, current)
-    }
-    // Members may carry a cumulative split even when this reading had no per-delta split.
-    for (const sample of members) {
-      const memberID = toStr(sample.memberID)
-      const cumulative = normalizeBreakdown(sample.breakdown)
-      if (!memberID || !cumulative) continue
-      const current = memberEvidence.get(memberID) ?? { tokens: Math.max(0, toNum(sample.memberTokens)), breakdown: null }
       if (current.tokens === 0) current.tokens = Math.max(0, toNum(sample.memberTokens))
-      if (!current.breakdown) current.breakdown = cumulative
+      // A cumulative split already includes this reading's delta.
+      if (cumulative) current.breakdown = cumulative
+      else {
+        const deltaSplit = normalizeBreakdown(sample.breakdownDelta)
+        if (deltaSplit) current.breakdown = addBreakdown(current.breakdown, deltaSplit)
+      }
       memberEvidence.set(memberID, current)
     }
     const declared = Math.max(0, toNum(data.totalDelta))
     const delta = declared > 0 ? declared : memberDeltaSum
-    if (delta > 0) points.push({ seq: event.seq, at: toNum(event.at), delta })
+    if (delta > 0) points.push({ seq: event.seq, at: toNum(event.at), delta, hasActivity })
+    hasActivity = false
   }
   return { points, sampleEvents, memberEvidence }
 }
@@ -2568,7 +2577,7 @@ function previewList(items          , max = 3)         {
   return `${items.slice(0, max).join("、")} 等 ${items.length} 项`
 }
 
-const RUN_PROGRESS_TYPES                      = new Set([
+const RUN_ACTIVITY_TYPES                      = new Set([
   "task.created",
   "task.claimed",
   "task.released",
@@ -2582,14 +2591,21 @@ const RUN_PROGRESS_TYPES                      = new Set([
 ])
 
 function buildRunAnalysis(snapshot               , events               = [])                  {
-  const ordered = orderedTeamEvents(snapshot, events)
+  const allEvents = orderedTeamEvents(snapshot, events)
+  // Acceptance and late usage can arrive after settlement. Keep them in history, outside the run.
+  const terminalType = snapshot.status === "budget_exhausted" ? "budget.exhausted" : `team.${snapshot.status}`
+  const terminalIndex = isTerminalStatus(snapshot.status) ? allEvents.findIndex((event) => event.type === terminalType) : -1
+  const ordered = terminalIndex < 0 ? allEvents : allEvents.slice(0, terminalIndex + 1)
+  const latestLate = [...allEvents].reverse().find((event) => event.type === "usage.late_detected")?.data
+  const lateTokens = isRecord(latestLate) ? toNum(latestLate.lateTokens, -1) : -1
+  const lifetimeTokens = isRecord(latestLate) ? toNum(latestLate.lifetimeTokens, -1) : -1
   const evidence = collectUsageEvidence(ordered)
   const tokensObserved = Math.max(0, toNum(snapshot.budget.tokensObserved))
   const tokenBudget = Math.max(0, toNum(snapshot.budget.tokenBudget))
   const breakdownRaw = normalizeBreakdown(snapshot.budget.usage?.breakdown)
   const breakdownSum = breakdownRaw ? breakdownTotal(breakdownRaw) : 0
   const hasBreakdown = !!breakdownRaw && breakdownSum > 0
-  const uncovered = hasBreakdown ? Math.max(0, tokensObserved - breakdownSum) : null
+  const uncovered = hasBreakdown ? tokensObserved - breakdownSum : null
   const parts                    = hasBreakdown && breakdownRaw
     ? RUN_PART_LABELS.map(({ key, label }) => ({
         key,
@@ -2601,6 +2617,8 @@ function buildRunAnalysis(snapshot               , events               = [])   
   const totals                    = {
     status: hasBreakdown ? "measured" : "unavailable",
     tokensObserved,
+    lateTokens: lateTokens >= 0 ? lateTokens : null,
+    lifetimeTokens: lifetimeTokens >= 0 ? lifetimeTokens : null,
     tokenBudget,
     budgetRatio: tokenBudget > 0 ? tokensObserved / tokenBudget : null,
     input: breakdownRaw ? breakdownRaw.input : null,
@@ -2614,11 +2632,13 @@ function buildRunAnalysis(snapshot               , events               = [])   
     cacheReadShare: hasBreakdown && breakdownRaw && breakdownSum > 0 ? breakdownRaw.cacheRead / breakdownSum : null,
     hasBreakdown,
     parts,
-    note: hasBreakdown
-      ? uncovered !== null && uncovered > 0
-        ? `五项分项合计 ${formatInt(breakdownSum)}，与总消耗相差 ${formatInt(uncovered)}（无分项，可能来自账本迁移或旧数据）。`
-        : "五项分项来自快照的团队用量账本；缓存读取计入总消耗。"
-      : "不可获得：快照没有团队用量五项拆分，模型输出与各分项无法展示；不会从总量倒推。",
+    note: uncovered === null
+      ? "不可获得：快照没有团队用量五项拆分，模型输出与各分项无法展示；不会从总量倒推。"
+      : uncovered < 0
+        ? `五项分项合计 ${formatInt(breakdownSum)}，高于账本总消耗 ${formatInt(-uncovered)} tokens。`
+        : uncovered > 0
+          ? `五项分项合计 ${formatInt(breakdownSum)}，与总消耗相差 ${formatInt(uncovered)}（无分项，可能来自账本迁移或旧数据）。`
+          : "五项分项来自快照的团队用量账本；缓存读取计入总消耗。",
   }
 
   // ---- per-member summary (snapshot first, event samples as fallback)
@@ -2682,7 +2702,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
         ? toNum(startEvent.at)
         : 0
   const lastEventAt = ordered.length > 0 ? toNum(ordered[ordered.length - 1].at) : 0
-  const analysisEnd = Math.max(startAt, lastEventAt, toNum(snapshot.updatedAt))
+  const analysisEnd = terminalIndex >= 0 ? lastEventAt : Math.max(startAt, lastEventAt, toNum(snapshot.updatedAt))
 
   const anchorTypes = ["task.claimed", "file.locked", "task.completed", "task.verified"]
   const anchors                                                     = []
@@ -2698,7 +2718,8 @@ function buildRunAnalysis(snapshot               , events               = [])   
       }
     }
     anchors.push(found)
-    if (found) cursor = found.index
+    // A missing boundary extends the current phase to the end, consuming all remaining samples.
+    cursor = found?.index ?? -1
   }
   const phaseSpecs
 
@@ -2730,7 +2751,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
         tokens: null,
         share: null,
         eventCount: 0,
-        note: `未观察到起始锚点「${spec.startAnchor}」，无法划分该阶段。`,
+        note: `缺少「${spec.startAnchor}」或更早的阶段锚点，无法划分该阶段。`,
       }
     }
     const rangeStartIndex = index === 0 ? startIndex : prevBoundary .index + 1
@@ -2851,13 +2872,15 @@ function buildRunAnalysis(snapshot               , events               = [])   
   const exhausted = [...ordered].reverse().find((event) => event.type === "budget.exhausted")
   let beforeExhaustion
   if (!exhausted) {
-    const terminal = isTerminalStatus(snapshot.status)
+    const missingEvent = snapshot.status === "budget_exhausted"
     beforeExhaustion = {
-      status: "not_applicable",
+      status: missingEvent ? "unavailable" : "not_applicable",
       at: null,
       steps: [],
       tokens: null,
-      note: terminal ? "该团队未触发预算耗尽，不适用。" : "团队尚未触发预算耗尽，不适用。",
+      note: missingEvent
+        ? "快照显示预算已耗尽，但缺少 budget.exhausted 事件，耗尽时间和此前步骤不可获得。"
+        : isTerminalStatus(snapshot.status) ? "该团队未触发预算耗尽，不适用。" : "团队尚未触发预算耗尽，不适用。",
     }
   } else {
     const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage."))
@@ -2887,35 +2910,25 @@ function buildRunAnalysis(snapshot               , events               = [])   
     }
   }
 
-  // ---- potential waste: measure what the event stream actually has
-  const lockEvents = ordered.filter((event) => event.type === "file.locked")
+  // ---- repeated operations with known paths
   const lockCounts = new Map                ()
-  for (const event of lockEvents) {
+  let missingPaths = 0
+  for (const event of ordered) {
+    if (event.type !== "file.locked") continue
     const data = isRecord(event.data) ? event.data : {}
-    const path = toStr(data.path).replace(/\\/g, "/").trim() || "(未记录路径)"
+    const path = toStr(data.path).replace(/\\/g, "/").trim()
+    if (!path) {
+      missingPaths += 1
+      continue
+    }
     lockCounts.set(path, (lockCounts.get(path) ?? 0) + 1)
   }
   const repeatedLocks = [...lockCounts.entries()].filter(([, count]) => count > 1)
   const repeatedLockExtra = repeatedLocks.reduce((sum, [, count]) => sum + (count - 1), 0)
-  const pointBySeq = new Map                       ()
-  for (const point of evidence.points) pointBySeq.set(point.seq, point)
-  let noOutputWindows = 0
-  let noOutputTokens = 0
-  let progressSeen = false
-  for (const event of ordered) {
-    if (event.type === "usage.sampled") {
-      const point = pointBySeq.get(event.seq)
-      if (point && point.delta > 0 && !progressSeen) {
-        noOutputWindows += 1
-        noOutputTokens += point.delta
-      }
-      progressSeen = false
-    } else if (RUN_PROGRESS_TYPES.has(event.type)) {
-      progressSeen = true
-    }
-  }
-  const hasUsageEvidence = evidence.points.length > 0
-  const waste                     = [
+  const lockDetail = repeatedLocks.length > 0
+    ? `重复锁定的路径：${previewList(repeatedLocks.map(([path, count]) => `${path}×${count}`))}。锁定次数不能说明读取次数。`
+    : lockCounts.size > 0 ? "已记录的路径中未见重复锁定。" : "没有可供比对的文件锁定路径。"
+  const operations                         = [
     {
       key: "repeat_read",
       label: "重复读取同一文件",
@@ -2927,16 +2940,11 @@ function buildRunAnalysis(snapshot               , events               = [])   
     },
     {
       key: "repeated_file_locks",
-      label: "重复锁定同一工作文件（可测代理）",
+      label: "重复锁定同一工作文件",
       status: "measured",
       count: repeatedLockExtra,
       tokens: null,
-      detail:
-        lockEvents.length === 0
-          ? "事件中没有文件锁定记录。"
-          : repeatedLocks.length === 0
-            ? `共 ${lockEvents.length} 次文件锁定，未观察到同一路径被重复锁定。`
-            : `同一路径被重复锁定 ${repeatedLockExtra} 次：${previewList(repeatedLocks.map(([path, count]) => `${path}×${count}`))}。锁定只代表开始处理文件，不等于重复读取。`,
+      detail: missingPaths ? `${lockDetail}另有 ${missingPaths} 条锁定记录缺少路径，未计入。` : lockDetail,
       suggestion: null,
     },
     {
@@ -2957,46 +2965,39 @@ function buildRunAnalysis(snapshot               , events               = [])   
       detail: "现有事件没有命令或测试执行记录，无法统计相同测试被重复执行的次数。",
       suggestion: "建议记录每次 shell/测试执行的命令、工作目录与退出码，归一化命令后统计重复执行。",
     },
-    {
-      key: "no_output_rounds",
-      label: "无有效产出的模型轮次（代理估算）",
-      status: hasUsageEvidence ? "estimated" : "unavailable",
-      count: hasUsageEvidence ? noOutputWindows : null,
-      tokens: hasUsageEvidence ? noOutputTokens : null,
-      detail: hasUsageEvidence
-        ? `精确的模型轮次不可获得（无逐次模型请求事件）；代理估算：${noOutputWindows} 个有消耗的用量采样窗口（共 ${formatInt(noOutputTokens)} tokens）内没有任何任务、消息或文件事件。`
-        : "没有用量采样事件，无法估算；精确的模型轮次本身不可获得（无逐次模型请求事件）。",
-      suggestion: "建议记录每次模型请求的起止时间与请求 ID，并关联对应工具调用或任务变更后精确判定。",
-    },
   ]
 
-  let efficiency
-  if (!hasUsageEvidence || tokensObserved <= 0) {
-    efficiency = {
-      status: "unavailable",
-      effectiveTokens: null,
-      wasteTokens: null,
-      effectiveShare: null,
-      basis: "缺少正增量的用量采样或总消耗为 0，无法计算有效工作与重复操作比例。",
-    }
-  } else {
-    const wasteTokens = Math.min(tokensObserved, noOutputTokens)
-    const effectiveTokens = Math.max(0, tokensObserved - wasteTokens)
-    efficiency = {
-      status: "estimated",
-      effectiveTokens,
-      wasteTokens,
-      effectiveShare: effectiveTokens / tokensObserved,
-      basis: "仅计入可估算的「无产出用量采样窗口」；重复读取、重复获取团队状态、重复执行测试因缺少工具调用明细标为不可获得，未计入，因此有效占比是上限估计。",
+  // ---- collaboration events visible within positive usage windows
+  let withActivityTokens = 0
+  let withoutActivityTokens = 0
+  let withoutActivityWindows = 0
+  for (const point of evidence.points) {
+    if (point.hasActivity) withActivityTokens += point.delta
+    else {
+      withoutActivityTokens += point.delta
+      withoutActivityWindows += 1
     }
   }
+  const sampledTokens = withActivityTokens + withoutActivityTokens
+  const hasUsageEvidence = sampledTokens > 0
+  const efficiency                        = {
+    status: hasUsageEvidence ? "measured" : "unavailable",
+    sampledTokens,
+    withActivityTokens: hasUsageEvidence ? withActivityTokens : null,
+    withoutActivityTokens: hasUsageEvidence ? withoutActivityTokens : null,
+    withoutActivityWindows: hasUsageEvidence ? withoutActivityWindows : null,
+    activityShare: hasUsageEvidence ? withActivityTokens / sampledTokens : null,
+    ledgerGap: tokensObserved - sampledTokens,
+    basis: hasUsageEvidence
+      ? "按采样窗口内是否可见任务变更、消息、文件锁或目标更新分类。窗口内的阅读、推理和测试可能没有协作记录。"
+      : "缺少正增量的用量采样，协作事件覆盖占比不可获得。",
+  }
 
-  const firstSeq = ordered.length > 0 ? ordered[0].seq : null
-  const lastSeq = ordered.length > 0 ? ordered[ordered.length - 1].seq : null
-  const partialHistory =
-    (firstSeq !== null && firstSeq > 1) || (snapshot.eventSeq > 0 && (lastSeq ?? 0) < snapshot.eventSeq)
+  const firstSeq = allEvents[0]?.seq ?? null
+  const lastSeq = allEvents.at(-1)?.seq ?? null
+  const partialHistory = allEvents.some((event, index) => event.seq !== index + 1) || (lastSeq ?? 0) < snapshot.eventSeq
   const coverage                      = {
-    eventCount: ordered.length,
+    eventCount: allEvents.length,
     usageSampleEvents: evidence.sampleEvents,
     usagePoints: evidence.points.length,
     firstSeq,
@@ -3004,11 +3005,11 @@ function buildRunAnalysis(snapshot               , events               = [])   
     snapshotEventSeq: snapshot.eventSeq,
     partialHistory,
     note:
-      ordered.length === 0
-        ? "没有可用事件：阶段划分、区间消耗与浪费分析均不可获得。"
+      allEvents.length === 0
+        ? "没有可用事件：阶段划分、区间消耗与协作事件覆盖均不可获得。"
         : partialHistory
-          ? `事件历史可能不完整（起始序号 #${firstSeq ?? "?"}，快照序号 #${snapshot.eventSeq}）；早期阶段边界与消耗归属可能缺失。`
-          : `数据覆盖事件 #${firstSeq}–#${lastSeq}（共 ${ordered.length} 条，其中用量采样 ${evidence.sampleEvents} 次）。`,
+          ? `事件历史可能不完整（起始序号 #${firstSeq ?? "?"}，快照序号 #${snapshot.eventSeq}）；阶段边界与消耗归属可能缺失。`
+          : `数据覆盖事件 #${firstSeq}–#${lastSeq}（共 ${allEvents.length} 条，其中运行期用量采样 ${evidence.sampleEvents} 次）。`,
   }
 
   const unavailable                           = []
@@ -3029,22 +3030,21 @@ function buildRunAnalysis(snapshot               , events               = [])   
   if (beforeExhaustion.status === "unavailable") {
     unavailable.push({ key: "exhaustion", label: "预算耗尽前最后几步", reason: beforeExhaustion.note })
   }
-  for (const item of waste) {
-    if (item.status === "unavailable") unavailable.push({ key: `waste.${item.key}`, label: `潜在浪费 · ${item.label}`, reason: item.detail })
+  for (const item of operations) {
+    if (item.status === "unavailable") unavailable.push({ key: `operations.${item.key}`, label: `重复操作记录 · ${item.label}`, reason: item.detail })
   }
-  if (efficiency.status === "unavailable") unavailable.push({ key: "efficiency", label: "有效工作与重复操作比例", reason: efficiency.basis })
+  if (efficiency.status === "unavailable") unavailable.push({ key: "efficiency", label: "协作事件覆盖", reason: efficiency.basis })
 
   const notes = [
     "总量、按成员用量与五项分项来自快照账本；事件中的用量采样（usage.sampled）用于按时间归属与补充估算。",
     "执行阶段边界依次取真实事件：团队创建 → 首次认领任务（task.claimed）→ 首次锁定工作文件（file.locked）→ 首个任务完成提交（task.completed）→ 首次任务验证通过（task.verified）→ 分析结束。",
     "阶段消耗按用量采样事件（usage.sampled）的团队增量归入其所在阶段；采样是批量的而不是逐次模型调用，因此阶段消耗与区间消耗均为估算。",
     "首次代码修改以首次 file.locked 作为代理边界：现有事件不含逐次工具调用或文件写入明细。",
-    "重复读取文件、重复获取团队状态、重复执行相同测试因缺少工具调用事件标为不可获得，只给出采集建议，不编造数字。",
-    "无有效产出的模型轮次以「有消耗但期间没有任何任务/消息/文件事件的用量采样窗口」作为代理估算。",
     "按成员逐轮模型调用的 Token 消耗不可获得：现有事件只有批量用量采样，没有逐次模型请求记录。",
   ]
   if (attributedTokens !== tokensObserved && hasUsageEvidence) {
-    notes.push(`阶段归属合计 ${formatInt(attributedTokens)} tokens，与总消耗 ${formatInt(tokensObserved)} 相差 ${formatInt(Math.max(0, tokensObserved - attributedTokens))}（采样缺失或账本迁移，未归入任何阶段）。`)
+    const direction = attributedTokens > tokensObserved ? "高于" : "低于"
+    notes.push(`阶段归属合计 ${formatInt(attributedTokens)} tokens，${direction}账本总消耗 ${formatInt(tokensObserved)} tokens，差额 ${formatInt(Math.abs(tokensObserved - attributedTokens))} tokens。`)
   }
   notes.push("不预估金额与预算耗尽时间；金额仅在快照提供来源时另行展示。")
 
@@ -3057,7 +3057,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
     phases,
     metrics: { firstCodeModification, completionToVerification },
     beforeExhaustion,
-    waste,
+    operations,
     efficiency,
     coverage,
     unavailable,
@@ -7786,7 +7786,7 @@ return { renderResources }
 __define("views/analysis", () => {
 /**
  * Run analysis screen: team cost breakdown, per-member usage, execution phases, key timing /
- * consumption metrics, waste signals and the effective-vs-repeated ratio.
+ * consumption metrics, repeated operations and collaboration event coverage.
  *
  * Every number comes from the existing snapshot + events. Anything the data cannot provide is
  * labelled "不可获得" (never estimated into a fake number) and, where useful, paired with a
@@ -7820,12 +7820,12 @@ function valueRow(
     [
       ui.text(label, { size: 12, color: "text-weak", minW: options.labelW ?? 76, wrap: true }),
       valueNode,
-      statusBadge(ui, status),
+      value === "不可获得" ? null : statusBadge(ui, status),
     ].filter((node)                 => node !== null),
   )
 }
 
-function phaseRow(ctx               , phase                  )         {
+function phaseRow(ctx               , phase                  , totalLabel        )         {
   const { ui } = ctx
   const timing =
     phase.startAt !== null && phase.endAt !== null
@@ -7833,7 +7833,7 @@ function phaseRow(ctx               , phase                  )         {
       : "阶段未观测"
   const tokensText =
     phase.tokens !== null
-      ? `消耗 ${formatInt(phase.tokens)} tokens${phase.share !== null ? ` · 占总消耗 ${formatPercent(phase.share)}` : ""}`
+      ? `消耗 ${formatInt(phase.tokens)} tokens${phase.share !== null ? ` · 占${totalLabel} ${formatPercent(phase.share)}` : ""}`
       : "阶段消耗不可获得"
   return ui.col(
     { w: "full", gap: 2, py: 4 },
@@ -7880,7 +7880,7 @@ function renderAnalysis(ctx               , analysis                 )          
   nodes.push(metaText(ui, coverage.note, { wrap: true, color: coverage.partialHistory ? "status-warning" : "text-weaker" }))
   if (analysis.unavailable.length > 0) {
     nodes.push(
-      ui.text(`有 ${analysis.unavailable.length} 项数据不可获得，已在对应位置标注；文末列出口径与采集建议。`, {
+      ui.text(`有 ${analysis.unavailable.length} 项数据不可获得，原因见各项说明。`, {
         size: 12,
         color: "status-warning",
         wrap: true,
@@ -7895,7 +7895,14 @@ function renderAnalysis(ctx               , analysis                 )          
     totals.tokenBudget > 0
       ? `${formatInt(totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
       : `${formatInt(totals.tokensObserved)} tokens`
-  nodes.push(valueRow(ui, "总消耗", budgetText, { color: "text-strong" }))
+  const hasLateUsage = totals.lateTokens != null || totals.lifetimeTokens != null
+  const totalLabel = hasLateUsage ? "结算消耗" : "总消耗"
+  nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  if (hasLateUsage) {
+    nodes.push(valueRow(ui, "迟到消耗", totals.lateTokens == null ? "不可获得" : `${formatInt(totals.lateTokens)} tokens`))
+    nodes.push(valueRow(ui, "累计消耗", totals.lifetimeTokens == null ? "不可获得" : `${formatInt(totals.lifetimeTokens)} tokens`))
+    nodes.push(metaText(ui, "累计消耗包含结算后记录的迟到用量。分项、成员和阶段统计按结算口径展示。", { wrap: true }))
+  }
   nodes.push(
     valueRow(
       ui,
@@ -7970,7 +7977,7 @@ function renderAnalysis(ctx               , analysis                 )          
       )
     }
   }
-  nodes.push(metaText(ui, "成员用量优先取快照；快照缺失时用事件中的用量采样累计估算，并标注「估算」。", { wrap: true }))
+  nodes.push(metaText(ui, "成员用量优先取快照；快照缺失时用事件中的用量采样累计估算，并标注「估算」。成员模型不可获得：快照未记录各成员使用的模型。", { wrap: true }))
 
   // ---- phases
   nodes.push(divider(ui, { my: 4 }))
@@ -7978,7 +7985,7 @@ function renderAnalysis(ctx               , analysis                 )          
   nodes.push(
     metaText(ui, "边界取真实事件时间点；阶段消耗按用量采样事件所属阶段归属，采样是批量的，因此为估算。", { wrap: true }),
   )
-  for (const phase of analysis.phases) nodes.push(phaseRow(ctx, phase))
+  for (const phase of analysis.phases) nodes.push(phaseRow(ctx, phase, totalLabel))
 
   // ---- key metrics
   nodes.push(divider(ui, { my: 4 }))
@@ -7992,7 +7999,7 @@ function renderAnalysis(ctx               , analysis                 )          
             { w: "full", align: "center", gap: 6, wrap: true },
             [
               ui.text(metric.label, { size: 13, weight: "medium", color: "text-strong", grow: 1, wrap: true }),
-              statusBadge(ui, metric.status),
+              metric.value === "不可获得" ? null : statusBadge(ui, metric.status),
             ].filter((node)                 => node !== null),
           ),
           ui.text(metric.value, {
@@ -8056,10 +8063,10 @@ function renderAnalysis(ctx               , analysis                 )          
     if (exhaustion.note) nodes.push(emptyLine(ui, exhaustion.note))
   }
 
-  // ---- potential waste
+  // ---- repeated operations
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "潜在浪费"))
-  for (const item of analysis.waste) {
+  nodes.push(sectionLabel(ui, "重复操作记录"))
+  for (const item of analysis.operations) {
     const extra           = []
     if (item.count !== null) extra.push(`次数 ${formatInt(item.count)}`)
     if (item.tokens !== null) extra.push(`涉及 ${formatInt(item.tokens)} tokens`)
@@ -8086,49 +8093,32 @@ function renderAnalysis(ctx               , analysis                 )          
     )
   }
 
-  // ---- effective vs repeated ratio
-  const efficiency = analysis.efficiency
+  // ---- collaboration events in sampled usage windows
+  const {
+    status, sampledTokens, withActivityTokens, withoutActivityTokens, withoutActivityWindows, activityShare, ledgerGap, basis,
+  } = analysis.efficiency
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "有效工作与重复操作", statusBadge(ui, efficiency.status)))
-  if (efficiency.effectiveShare !== null && efficiency.effectiveTokens !== null && efficiency.wasteTokens !== null) {
-    nodes.push(
-      ui.text(`有效工作约 ${formatPercent(efficiency.effectiveShare)} · ${formatInt(efficiency.effectiveTokens)} tokens`, {
-        size: 14,
-        weight: "semibold",
-        color: "text-strong",
-        tabular: true,
-        wrap: true,
-      }),
-    )
-    nodes.push(
-      ui.text(`其中可估算的无效重复约 ${formatInt(efficiency.wasteTokens)} tokens（仅含无产出采样窗口）`, {
-        size: 12,
-        color: "text-weak",
-        tabular: true,
-        wrap: true,
-      }),
-    )
-  } else {
-    nodes.push(ui.text("有效工作与重复操作比例不可获得", { size: 13, color: "status-warning", wrap: true }))
+  nodes.push(sectionLabel(ui, "协作事件覆盖", statusBadge(ui, status)))
+  if (activityShare !== null && withActivityTokens !== null && withoutActivityTokens !== null && withoutActivityWindows !== null) {
+    nodes.push(valueRow(ui, "采样合计", `${formatInt(sampledTokens)} tokens`))
+    nodes.push(valueRow(ui, "有协作事件", `${formatInt(withActivityTokens)} tokens（占采样 ${formatPercent(activityShare)}）`))
+    nodes.push(valueRow(ui, "未见协作事件", `${formatInt(withoutActivityTokens)} tokens（${formatInt(withoutActivityWindows)} 个窗口）`))
   }
-  nodes.push(emptyLine(ui, efficiency.basis))
+  if (ledgerGap !== 0) {
+    nodes.push(
+      valueRow(ui, ledgerGap > 0 ? "账本未覆盖" : "采样超出账本", `${formatInt(Math.abs(ledgerGap))} tokens`, {
+        color: "status-warning",
+      }),
+    )
+  }
+  nodes.push(emptyLine(ui, basis))
 
   // ---- basis + unavailable list
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "口径与不可获得清单"))
   if (analysis.unavailable.length > 0) {
     nodes.push(ui.text(`不可获得 ${analysis.unavailable.length} 项`, { size: 12, weight: "medium", color: "status-warning" }))
-    for (const item of analysis.unavailable) {
-      nodes.push(
-        ui.col(
-          { w: "full", gap: 1, py: 2 },
-          [
-            ui.text(item.label, { size: 12, weight: "medium", color: "text-weak", wrap: true }),
-            emptyLine(ui, item.reason),
-          ],
-        ),
-      )
-    }
+    nodes.push(emptyLine(ui, analysis.unavailable.map((item) => item.label).join("；")))
   }
   for (const note of analysis.notes) {
     nodes.push(emptyLine(ui, `· ${note}`))

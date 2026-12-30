@@ -1,5 +1,5 @@
 /**
- * Offline unit tests for buildRunAnalysis(snapshot, events) — team run cost & efficiency view.
+ * Offline unit tests for buildRunAnalysis(snapshot, events) — usage and collaboration view.
  * Numbers are computed only from the existing snapshot + events; anything the event stream does
  * not contain must be labelled unavailable instead of invented.
  */
@@ -77,7 +77,7 @@ function synthetic(): { snapshot: PanelSnapshot; events: PanelEvent[] } {
         members: [{ memberID: "B", delta: 5, breakdownDelta: bd(5, 0, 0, 0, 0) }],
       },
     }),
-    // No task/message/file/goal event between #13 and #14: a no-output proxy window.
+    // No visible collaboration between #13 and #14.
     event(14, T + 7_500, "usage.sampled", { data: { totalDelta: 6, teamTokensObserved: 111, tokenBudget: 120, members: [] } }),
     event(15, T + 8_000, "budget.exhausted", { data: { trigger: "observed_tokens", reason: "budget exceeded" } }),
     // Another team's event must be ignored.
@@ -145,6 +145,39 @@ test("run analysis: totals, per-member summary and five-part breakdown come from
   assert.equal(b.status, "measured")
 })
 
+test("run analysis: latest cumulative member split replaces earlier values and includes the current delta", () => {
+  const { snapshot } = synthetic()
+  snapshot.members[0].usage = undefined
+  const samples = [10, 20].map((delta, i) => {
+    const breakdown = bd(i ? 30 : 10, 0, 0, 0, 0)
+    return event(i + 1, T + i, "usage.sampled", { data: { members: [
+      { memberID: "A", delta, breakdown },
+      { memberID: "C", delta, breakdown, breakdownDelta: bd(delta, 0, 0, 0, 0) },
+    ] } })
+  })
+  const view = buildRunAnalysis(snapshot, samples)
+  for (const id of ["A", "C"]) {
+    const member = view.members.find((item) => item.id === id)!
+    assert.equal(member.tokensObserved, 30)
+    assert.equal(member.breakdownSource, "usage_events")
+    assert.deepEqual(member.breakdown, bd(30, 0, 0, 0, 0))
+  }
+  const next = event(3, T + 2, "usage.sampled", { data: { members: [
+    { memberID: "A", delta: 5, breakdownDelta: bd(0, 5, 0, 0, 0) },
+  ] } })
+  const mixed = buildRunAnalysis(snapshot, [...samples, next])
+  assert.deepEqual(mixed.members.find((item) => item.id === "A")!.breakdown, bd(30, 5, 0, 0, 0))
+})
+
+test("run analysis: missing paths cannot establish a repeated lock", () => {
+  const { snapshot, events } = synthetic()
+  const noPaths = events.map((item) => item.type === "file.locked"
+    ? { ...item, data: item.seq === 6 ? {} : { path: "  " } } : item)
+  const locks = buildRunAnalysis(snapshot, noPaths).operations.find((item) => item.key === "repeated_file_locks")!
+  assert.equal(locks.count, 0)
+  assert.match(locks.detail, /2 条锁定记录缺少路径/)
+})
+
 test("run analysis: phases are partitioned by real event anchors and attribute usage samples", () => {
   const { snapshot, events } = synthetic()
   const view = buildRunAnalysis(snapshot, events)
@@ -162,7 +195,92 @@ test("run analysis: phases are partitioned by real event anchors and attribute u
   assert.equal(view.phases[4].endAt, T + 8_000)
 })
 
-test("run analysis: key metrics, pre-exhaustion steps, waste proxies and effective ratio", () => {
+test("run analysis: missing file lock stops the phase chain even if completion and verification exist", () => {
+  const { snapshot } = synthetic()
+  snapshot.status = "completed"
+  snapshot.budget.tokensObserved = 30
+  snapshot.budget.usage = undefined
+  snapshot.eventSeq = 8
+  const events = [
+    event(1, T, "team.created"),
+    event(2, T + 100, "task.claimed"),
+    event(3, T + 200, "usage.sampled", { data: { totalDelta: 10 } }),
+    event(4, T + 300, "task.completed"),
+    event(5, T + 400, "usage.sampled", { data: { totalDelta: 10 } }),
+    event(6, T + 500, "task.verified"),
+    event(7, T + 600, "usage.sampled", { data: { totalDelta: 10 } }),
+    event(8, T + 700, "team.completed"),
+  ]
+  const view = buildRunAnalysis(snapshot, events)
+  assert.equal(view.phases.reduce((sum, phase) => sum + (phase.tokens ?? 0), 0), 30)
+  assert.deepEqual(view.phases.map((phase) => phase.tokens), [0, 30, null, null, null])
+  assert.equal(view.phases[1].endAt, T + 700)
+  assert.ok(view.phases.slice(2).every((phase) => phase.status === "unavailable" && phase.startAt === null))
+  assert.equal(view.metrics.completionToVerification.tokens, 10, "independent metric still has both events")
+})
+
+test("run analysis: internal gaps and missing exhaustion evidence are visible", () => {
+  const { snapshot, events } = synthetic()
+  const gap = buildRunAnalysis(snapshot, events.filter((item) => item.seq !== 7))
+  assert.equal(gap.coverage.partialHistory, true)
+  assert.match(gap.coverage.note, /可能不完整/)
+  const missing = buildRunAnalysis(snapshot, events.filter((item) => item.type !== "budget.exhausted"))
+  assert.equal(missing.beforeExhaustion.status, "unavailable")
+  assert.equal(missing.beforeExhaustion.at, null)
+  assert.match(missing.beforeExhaustion.note, /缺少.*budget\.exhausted/)
+  assert.ok(missing.unavailable.some((item) => item.key === "exhaustion"))
+})
+
+test("run analysis: breakdown and phase samples above the ledger show the excess", () => {
+  const { snapshot, events } = synthetic()
+  snapshot.budget.tokensObserved = 100
+  const view = buildRunAnalysis(snapshot, events)
+  assert.equal(view.totals.uncovered, -11)
+  assert.equal(view.efficiency.ledgerGap, -11)
+  assert.equal(view.efficiency.withActivityTokens, 105)
+  assert.equal(view.efficiency.activityShare, 105 / 111)
+  assert.match(view.totals.note, /高于.*11/)
+  assert.ok(view.notes.some((note) => /阶段归属合计.*高于.*11/.test(note)))
+})
+
+test("run analysis: phases stop at the matching terminal event, coverage includes subsequent acceptance", () => {
+  const { snapshot, events } = synthetic()
+  for (const [status, type] of [
+    ["completed", "team.completed"], ["failed", "team.failed"],
+    ["cancelled", "team.cancelled"], ["budget_exhausted", "budget.exhausted"],
+  ]) {
+    const view = buildRunAnalysis({ ...snapshot, status, eventSeq: 16, updatedAt: T + 99_000 }, [
+      ...events.slice(0, 14), event(15, T + 8_000, type), event(16, T + 90_000, "acceptance.recorded"),
+    ])
+    assert.equal(view.phases[4].endAt, T + 8_000, status)
+    assert.equal(view.phases[4].durationMs, 2_000)
+    assert.equal(view.phases[4].eventCount, 5)
+    assert.equal(view.coverage.eventCount, 16)
+    assert.equal(view.coverage.partialHistory, false)
+  }
+})
+
+test("run analysis: latest cumulative late usage is separate from the frozen ledger and samples", () => {
+  const { snapshot, events } = synthetic()
+  snapshot.budget.tokensObserved = 800_061
+  const original = buildRunAnalysis(snapshot, events)
+  assert.equal(original.totals.lateTokens, null)
+  assert.equal(original.totals.lifetimeTokens, null)
+  const view = buildRunAnalysis({ ...snapshot, eventSeq: 17 }, [
+    ...events,
+    event(17, T + 10_000, "usage.late_detected", { data: { lateTokens: 49_319, lifetimeTokens: 849_380 } }),
+    event(16, T + 9_000, "usage.late_detected", { data: { lateTokens: 100, lifetimeTokens: 800_161 } }),
+    event(18, T + 11_000, "usage.late_detected", { teamID: "other", data: { lateTokens: 999_999 } }),
+  ])
+  assert.equal(view.totals.tokensObserved, 800_061)
+  assert.equal(view.totals.lateTokens, 49_319)
+  assert.equal(view.totals.lifetimeTokens, 849_380)
+  assert.deepEqual(view.phases, original.phases)
+  assert.equal(view.coverage.usageSampleEvents, 7)
+  assert.equal(view.coverage.partialHistory, false)
+})
+
+test("run analysis: key metrics, pre-exhaustion steps, repeated operations and event coverage", () => {
   const { snapshot, events } = synthetic()
   const view = buildRunAnalysis(snapshot, events)
   const first = view.metrics.firstCodeModification
@@ -192,31 +310,31 @@ test("run analysis: key metrics, pre-exhaustion steps, waste proxies and effecti
   assert.equal(view.beforeExhaustion.tokens, 101)
   assert.match(view.beforeExhaustion.steps[0].text, /认领/)
 
-  const waste = new Map(view.waste.map((item) => [item.key, item]))
-  assert.equal(waste.get("repeat_read")!.status, "unavailable")
-  assert.equal(waste.get("repeat_read")!.count, null)
-  assert.match(waste.get("repeat_read")!.suggestion!, /建议/)
-  assert.equal(waste.get("repeat_observe")!.status, "unavailable")
-  assert.equal(waste.get("repeat_test")!.status, "unavailable")
-  assert.equal(waste.get("repeated_file_locks")!.status, "measured")
-  assert.equal(waste.get("repeated_file_locks")!.count, 1)
-  assert.match(waste.get("repeated_file_locks")!.detail, /src\/a\.ts×2/)
-  assert.equal(waste.get("no_output_rounds")!.status, "estimated")
-  assert.equal(waste.get("no_output_rounds")!.count, 1)
-  assert.equal(waste.get("no_output_rounds")!.tokens, 6)
+  const operations = new Map(view.operations.map((item) => [item.key, item]))
+  assert.equal(operations.get("repeat_read")!.status, "unavailable")
+  assert.equal(operations.get("repeat_read")!.count, null)
+  assert.match(operations.get("repeat_read")!.suggestion!, /建议/)
+  assert.equal(operations.get("repeat_observe")!.status, "unavailable")
+  assert.equal(operations.get("repeat_test")!.status, "unavailable")
+  assert.equal(operations.get("repeated_file_locks")!.status, "measured")
+  assert.equal(operations.get("repeated_file_locks")!.count, 1)
+  assert.match(operations.get("repeated_file_locks")!.detail, /src\/a\.ts×2/)
 
-  assert.equal(view.efficiency.status, "estimated")
-  assert.equal(view.efficiency.wasteTokens, 6)
-  assert.equal(view.efficiency.effectiveTokens, 105)
-  assert.ok(Math.abs(view.efficiency.effectiveShare! - 105 / 111) < 1e-9)
-  assert.match(view.efficiency.basis, /上限估计/)
+  assert.equal(view.efficiency.status, "measured")
+  assert.equal(view.efficiency.sampledTokens, 111)
+  assert.equal(view.efficiency.withoutActivityWindows, 1)
+  assert.equal(view.efficiency.withoutActivityTokens, 6)
+  assert.equal(view.efficiency.withActivityTokens, 105)
+  assert.equal(view.efficiency.activityShare, 105 / 111)
+  assert.equal(view.efficiency.ledgerGap, 0)
+  assert.doesNotMatch(JSON.stringify(view), /有效工作|无效重复|浪费|无有效产出|上限估计/)
 
   assert.equal(view.coverage.eventCount, 15, "other-team event ignored")
   assert.equal(view.coverage.usageSampleEvents, 7, "other-team usage sample ignored")
   assert.equal(view.coverage.partialHistory, false)
-  assert.ok(view.unavailable.some((item) => item.key === "waste.repeat_read"))
-  assert.ok(view.unavailable.some((item) => item.key === "waste.repeat_observe"))
-  assert.ok(view.unavailable.some((item) => item.key === "waste.repeat_test"))
+  assert.ok(view.unavailable.some((item) => item.key === "operations.repeat_read"))
+  assert.ok(view.unavailable.some((item) => item.key === "operations.repeat_observe"))
+  assert.ok(view.unavailable.some((item) => item.key === "operations.repeat_test"))
   assert.ok(!view.unavailable.some((item) => item.key.startsWith("phase.")), "all phases are measured here")
 })
 
@@ -250,19 +368,19 @@ test("run analysis: empty / legacy / missing data is marked unavailable, never f
   assert.equal(view.beforeExhaustion.status, "not_applicable")
   assert.equal(view.beforeExhaustion.steps.length, 0)
   assert.equal(view.efficiency.status, "unavailable")
-  assert.equal(view.efficiency.effectiveShare, null)
+  assert.equal(view.efficiency.activityShare, null)
+  assert.equal(view.efficiency.withoutActivityWindows, null)
   for (const member of view.members) {
     assert.equal(member.status, "unavailable")
     assert.equal(member.tokensObserved, null)
     assert.equal(member.breakdown, null)
   }
-  const waste = new Map(view.waste.map((item) => [item.key, item]))
-  assert.equal(waste.get("repeat_read")!.status, "unavailable")
-  assert.equal(waste.get("no_output_rounds")!.status, "unavailable")
-  assert.equal(waste.get("repeated_file_locks")!.count, 0)
+  const operations = new Map(view.operations.map((item) => [item.key, item]))
+  assert.equal(operations.get("repeat_read")!.status, "unavailable")
+  assert.equal(operations.get("repeated_file_locks")!.count, 0)
 
   const keys = view.unavailable.map((item) => item.key)
-  for (const expected of ["totals.breakdown", "phase.understanding", "metric.first_code_modification", "waste.repeat_read", "efficiency"]) {
+  for (const expected of ["totals.breakdown", "phase.understanding", "metric.first_code_modification", "operations.repeat_read", "efficiency"]) {
     assert.ok(keys.includes(expected), `expected unavailable key ${expected}`)
   }
   assert.doesNotMatch(JSON.stringify(view), /NaN/, "no NaN in the analysis payload")
@@ -274,6 +392,12 @@ test("run analysis: fixture scenarios degrade cleanly (freetier extends missing 
   assert.equal(ft.totals.tokensObserved, 200_308)
   assert.equal(ft.totals.hasBreakdown, true)
   assert.equal(ft.totals.cacheRead, 160_256)
+  assert.equal(ft.efficiency.sampledTokens, 197_600)
+  assert.equal(ft.efficiency.withActivityTokens, 63_100)
+  assert.equal(ft.efficiency.activityShare, 63_100 / 197_600)
+  assert.equal(ft.efficiency.withoutActivityWindows, 2)
+  assert.equal(ft.efficiency.withoutActivityTokens, 134_500)
+  assert.equal(ft.efficiency.ledgerGap, 2_708)
   // No task.completed / task.verified in this fixture: implementation runs to the end, later phases unavailable.
   const impl = ft.phases.find((phase) => phase.key === "implementation")!
   assert.equal(impl.status, "estimated")
@@ -307,4 +431,10 @@ test("run analysis: fixture scenarios degrade cleanly (freetier extends missing 
   const none = buildRunAnalysis(normal.snapshot!, [])
   assert.equal(none.coverage.eventCount, 0)
   assert.equal(none.coverage.partialHistory, true)
+  assert.equal(none.efficiency.status, "unavailable")
+  assert.equal(none.efficiency.sampledTokens, 0)
+  assert.equal(none.efficiency.withActivityTokens, null)
+  assert.equal(none.efficiency.withoutActivityTokens, null)
+  assert.equal(none.efficiency.activityShare, null)
+  assert.equal(none.efficiency.ledgerGap, 84_000)
 })

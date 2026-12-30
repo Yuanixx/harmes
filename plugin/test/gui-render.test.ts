@@ -677,34 +677,41 @@ test("gui: resources screen keeps split totals, overage, missing cost and per-me
   assert.match(legacyText, /未提供金额来源，不显示估算/)
 })
 
-test("gui: analysis screen shows totals, members, phases, metrics, waste and unavailable labels (flat, 360px)", async () => {
+test("gui: analysis screen shows totals, members, phases, metrics, event coverage and unavailable labels (flat, 360px)", async () => {
   const analysis = await setup(getFixture("freetier")!, { screen: "analysis" })
   const { node, text } = analysis.render(360)
   assert.match(text, /运行分析/)
   assert.match(text, /事件 26 条 · 用量采样 3 次 · 已结束/)
   assert.match(text, /总量\n总消耗\n200,308 \/ 200,000 tokens · 100\.2%/)
+  assert.doesNotMatch(text, /迟到消耗|累计消耗/)
   assert.match(text, /缓存读取\n160,256（占分项 80%）/)
   assert.match(text, /模型输出\n3,821（输出 2,312 · 推理 1,509）/)
   for (const label of ["输入（未缓存）", "输出", "推理", "缓存读取", "缓存写入"]) assert.match(text, new RegExp(label))
   assert.match(text, /按成员汇总\nAgent B\n70,754 · 35\.3%/)
   assert.match(text, /Agent C\n66,961 · 33\.4%/)
   assert.match(text, /Agent A\n62,593 · 31\.2%/)
+  assert.match(text, /成员模型不可获得/)
+  assert.doesNotMatch(text, /deepseek-v4\.1-flash-free/, "the manager model is not evidence of a member's model")
   assert.match(text, /执行阶段\n边界取真实事件时间点/)
   for (const label of ["理解目标与环境检查", "文件阅读与代码探索", "代码实现", "测试与修复", "交叉验证"]) {
     assert.match(text, new RegExp(label))
   }
   assert.match(text, /创建团队 → 首次代码修改\n估算\n消耗 0 tokens · 用时 9s · 10 个事件/)
-  assert.match(text, /任务完成 → 交叉验证\n不可获得\n不可获得/)
+  assert.match(text, /任务完成 → 交叉验证\n不可获得\n事件中没有任务完成提交/)
+  assert.doesNotMatch(text, /不可获得\n不可获得/)
   assert.match(text, /预算耗尽前最后几步/)
   assert.match(text, /预算耗尽于/)
   assert.match(text, /这 5 步共消耗 197,600 tokens/)
-  assert.match(text, /潜在浪费/)
+  assert.match(text, /重复操作记录/)
   assert.match(text, /重复读取同一文件\n不可获得/)
   assert.match(text, /重复获取团队状态\n不可获得/)
   assert.match(text, /重复执行相同测试\n不可获得/)
-  assert.match(text, /无有效产出的模型轮次（代理估算）\n估算\n次数 2 · 涉及 134,500 tokens/)
   assert.match(text, /采集建议：/)
-  assert.match(text, /有效工作约 32\.9% · 65,808 tokens/)
+  assert.match(text, /协作事件覆盖\n采样合计\n197,600 tokens/)
+  assert.match(text, /有协作事件\n63,100 tokens（占采样 31\.9%）/)
+  assert.match(text, /未见协作事件\n134,500 tokens（2 个窗口）/)
+  assert.match(text, /账本未覆盖\n2,708 tokens/)
+  assert.doesNotMatch(text, /有效工作|无有效产出|无效重复|潜在浪费|上限估计|65,808 tokens/)
   assert.match(text, /口径与不可获得清单/)
   assert.match(text, /不可获得 \d+ 项/)
   assert.match(text, /本页只读：不调用模型、不修改团队状态/)
@@ -720,7 +727,8 @@ test("gui: analysis screen shows totals, members, phases, metrics, waste and una
   assert.match(legacyText, /不可获得：快照没有团队用量五项拆分/)
   assert.match(legacyText, /阶段未观测/)
   assert.match(legacyText, /无法划分该阶段/)
-  assert.match(legacyText, /有效工作与重复操作比例不可获得/)
+  assert.match(legacyText, /协作事件覆盖\n不可获得/)
+  assert.doesNotMatch(legacyText, /占采样|不可获得\n不可获得\n/)
   assert.match(legacyText, /不可获得 \d+ 项/)
   assert.match(legacyText, /不适用/)
   assertFlatScreen(legacy.render(360).node, "analysis/legacy")
@@ -730,6 +738,39 @@ test("gui: analysis screen shows totals, members, phases, metrics, waste and una
   const runningText = running.render(360).text
   assert.match(runningText, /事件 21 条 · 用量采样 2 次 · 运行中/)
   assert.match(runningText, /预算耗尽前最后几步\n不适用\n团队尚未触发预算耗尽，不适用。/)
+  assert.doesNotMatch(runningText, /账本未覆盖|采样超出账本/)
+})
+
+test("gui: event coverage separates missing samples and samples exceeding the ledger", async () => {
+  const fixture = getFixture("normal")!
+  const events = fixture.events!.filter((event) => event.type !== "usage.sampled")
+  const missing = await setup({ ...fixture, events }, { screen: "analysis" })
+  const missingText = missing.render(360).text
+  assert.match(missingText, /协作事件覆盖\n不可获得\n账本未覆盖\n84,000 tokens/)
+  assert.doesNotMatch(missingText, /占采样|未见协作事件\n/)
+
+  const snapshot = normalizeSnapshot(fixture.snapshot)
+  const budget = { ...snapshot.budget, tokensObserved: 80_000 }
+  const excess = await setup({ ...fixture, snapshot: { ...snapshot, budget } }, { screen: "analysis" })
+  const excessText = excess.render(360).text
+  assert.match(excessText, /采样合计\n84,000 tokens\n有协作事件\n47,000 tokens（占采样 56%）/)
+  assert.match(excessText, /采样超出账本\n4,000 tokens/)
+  assert.doesNotMatch(excessText, /账本未覆盖/)
+})
+
+test("gui: analysis separates settlement from the latest cumulative late usage", async () => {
+  const fixture = getFixture("freetier")!
+  const snapshot = normalizeSnapshot(fixture.snapshot)
+  const late = (seq: number, lateTokens: number, lifetimeTokens: number) => ({
+    teamID: snapshot.teamID, seq, at: snapshot.updatedAt + seq, type: "usage.late_detected", data: { lateTokens, lifetimeTokens },
+  })
+  const events = [...fixture.events!, late(27, 1_000, 201_308), late(28, 49_319, 249_627)]
+  const analysis = await setup({ ...fixture, snapshot: { ...snapshot, eventSeq: 28 }, events }, { screen: "analysis" })
+  const { node, text } = analysis.render(360)
+  assert.match(text, /总量\n结算消耗\n200,308 \/ 200,000 tokens · 100\.2%\n迟到消耗\n49,319 tokens\n累计消耗\n249,627 tokens/)
+  assert.match(text, /占结算消耗/)
+  assertFlatScreen(node, "analysis/late")
+  assertCleanText(text, "analysis/late/360")
 })
 
 test("gui: team info exposes goal criteria, manager, delivery history and the redacted summary", async () => {

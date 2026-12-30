@@ -1,6 +1,6 @@
 /**
  * Run analysis screen: team cost breakdown, per-member usage, execution phases, key timing /
- * consumption metrics, waste signals and the effective-vs-repeated ratio.
+ * consumption metrics, repeated operations and collaboration event coverage.
  *
  * Every number comes from the existing snapshot + events. Anything the data cannot provide is
  * labelled "不可获得" (never estimated into a fake number) and, where useful, paired with a
@@ -44,12 +44,12 @@ function valueRow(
     [
       ui.text(label, { size: 12, color: "text-weak", minW: options.labelW ?? 76, wrap: true }),
       valueNode,
-      statusBadge(ui, status),
+      value === "不可获得" ? null : statusBadge(ui, status),
     ].filter((node): node is UiNode => node !== null),
   )
 }
 
-function phaseRow(ctx: RenderContext, phase: RunAnalysisPhase): UiNode {
+function phaseRow(ctx: RenderContext, phase: RunAnalysisPhase, totalLabel: string): UiNode {
   const { ui } = ctx
   const timing =
     phase.startAt !== null && phase.endAt !== null
@@ -57,7 +57,7 @@ function phaseRow(ctx: RenderContext, phase: RunAnalysisPhase): UiNode {
       : "阶段未观测"
   const tokensText =
     phase.tokens !== null
-      ? `消耗 ${formatInt(phase.tokens)} tokens${phase.share !== null ? ` · 占总消耗 ${formatPercent(phase.share)}` : ""}`
+      ? `消耗 ${formatInt(phase.tokens)} tokens${phase.share !== null ? ` · 占${totalLabel} ${formatPercent(phase.share)}` : ""}`
       : "阶段消耗不可获得"
   return ui.col(
     { w: "full", gap: 2, py: 4 },
@@ -104,7 +104,7 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
   nodes.push(metaText(ui, coverage.note, { wrap: true, color: coverage.partialHistory ? "status-warning" : "text-weaker" }))
   if (analysis.unavailable.length > 0) {
     nodes.push(
-      ui.text(`有 ${analysis.unavailable.length} 项数据不可获得，已在对应位置标注；文末列出口径与采集建议。`, {
+      ui.text(`有 ${analysis.unavailable.length} 项数据不可获得，原因见各项说明。`, {
         size: 12,
         color: "status-warning",
         wrap: true,
@@ -119,7 +119,14 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
     totals.tokenBudget > 0
       ? `${formatInt(totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
       : `${formatInt(totals.tokensObserved)} tokens`
-  nodes.push(valueRow(ui, "总消耗", budgetText, { color: "text-strong" }))
+  const hasLateUsage = totals.lateTokens != null || totals.lifetimeTokens != null
+  const totalLabel = hasLateUsage ? "结算消耗" : "总消耗"
+  nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  if (hasLateUsage) {
+    nodes.push(valueRow(ui, "迟到消耗", totals.lateTokens == null ? "不可获得" : `${formatInt(totals.lateTokens)} tokens`))
+    nodes.push(valueRow(ui, "累计消耗", totals.lifetimeTokens == null ? "不可获得" : `${formatInt(totals.lifetimeTokens)} tokens`))
+    nodes.push(metaText(ui, "累计消耗包含结算后记录的迟到用量。分项、成员和阶段统计按结算口径展示。", { wrap: true }))
+  }
   nodes.push(
     valueRow(
       ui,
@@ -194,7 +201,7 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
       )
     }
   }
-  nodes.push(metaText(ui, "成员用量优先取快照；快照缺失时用事件中的用量采样累计估算，并标注「估算」。", { wrap: true }))
+  nodes.push(metaText(ui, "成员用量优先取快照；快照缺失时用事件中的用量采样累计估算，并标注「估算」。成员模型不可获得：快照未记录各成员使用的模型。", { wrap: true }))
 
   // ---- phases
   nodes.push(divider(ui, { my: 4 }))
@@ -202,7 +209,7 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
   nodes.push(
     metaText(ui, "边界取真实事件时间点；阶段消耗按用量采样事件所属阶段归属，采样是批量的，因此为估算。", { wrap: true }),
   )
-  for (const phase of analysis.phases) nodes.push(phaseRow(ctx, phase))
+  for (const phase of analysis.phases) nodes.push(phaseRow(ctx, phase, totalLabel))
 
   // ---- key metrics
   nodes.push(divider(ui, { my: 4 }))
@@ -216,7 +223,7 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
             { w: "full", align: "center", gap: 6, wrap: true },
             [
               ui.text(metric.label, { size: 13, weight: "medium", color: "text-strong", grow: 1, wrap: true }),
-              statusBadge(ui, metric.status),
+              metric.value === "不可获得" ? null : statusBadge(ui, metric.status),
             ].filter((node): node is UiNode => node !== null),
           ),
           ui.text(metric.value, {
@@ -280,10 +287,10 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
     if (exhaustion.note) nodes.push(emptyLine(ui, exhaustion.note))
   }
 
-  // ---- potential waste
+  // ---- repeated operations
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "潜在浪费"))
-  for (const item of analysis.waste) {
+  nodes.push(sectionLabel(ui, "重复操作记录"))
+  for (const item of analysis.operations) {
     const extra: string[] = []
     if (item.count !== null) extra.push(`次数 ${formatInt(item.count)}`)
     if (item.tokens !== null) extra.push(`涉及 ${formatInt(item.tokens)} tokens`)
@@ -310,49 +317,32 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
     )
   }
 
-  // ---- effective vs repeated ratio
-  const efficiency = analysis.efficiency
+  // ---- collaboration events in sampled usage windows
+  const {
+    status, sampledTokens, withActivityTokens, withoutActivityTokens, withoutActivityWindows, activityShare, ledgerGap, basis,
+  } = analysis.efficiency
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "有效工作与重复操作", statusBadge(ui, efficiency.status)))
-  if (efficiency.effectiveShare !== null && efficiency.effectiveTokens !== null && efficiency.wasteTokens !== null) {
-    nodes.push(
-      ui.text(`有效工作约 ${formatPercent(efficiency.effectiveShare)} · ${formatInt(efficiency.effectiveTokens)} tokens`, {
-        size: 14,
-        weight: "semibold",
-        color: "text-strong",
-        tabular: true,
-        wrap: true,
-      }),
-    )
-    nodes.push(
-      ui.text(`其中可估算的无效重复约 ${formatInt(efficiency.wasteTokens)} tokens（仅含无产出采样窗口）`, {
-        size: 12,
-        color: "text-weak",
-        tabular: true,
-        wrap: true,
-      }),
-    )
-  } else {
-    nodes.push(ui.text("有效工作与重复操作比例不可获得", { size: 13, color: "status-warning", wrap: true }))
+  nodes.push(sectionLabel(ui, "协作事件覆盖", statusBadge(ui, status)))
+  if (activityShare !== null && withActivityTokens !== null && withoutActivityTokens !== null && withoutActivityWindows !== null) {
+    nodes.push(valueRow(ui, "采样合计", `${formatInt(sampledTokens)} tokens`))
+    nodes.push(valueRow(ui, "有协作事件", `${formatInt(withActivityTokens)} tokens（占采样 ${formatPercent(activityShare)}）`))
+    nodes.push(valueRow(ui, "未见协作事件", `${formatInt(withoutActivityTokens)} tokens（${formatInt(withoutActivityWindows)} 个窗口）`))
   }
-  nodes.push(emptyLine(ui, efficiency.basis))
+  if (ledgerGap !== 0) {
+    nodes.push(
+      valueRow(ui, ledgerGap > 0 ? "账本未覆盖" : "采样超出账本", `${formatInt(Math.abs(ledgerGap))} tokens`, {
+        color: "status-warning",
+      }),
+    )
+  }
+  nodes.push(emptyLine(ui, basis))
 
   // ---- basis + unavailable list
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "口径与不可获得清单"))
   if (analysis.unavailable.length > 0) {
     nodes.push(ui.text(`不可获得 ${analysis.unavailable.length} 项`, { size: 12, weight: "medium", color: "status-warning" }))
-    for (const item of analysis.unavailable) {
-      nodes.push(
-        ui.col(
-          { w: "full", gap: 1, py: 2 },
-          [
-            ui.text(item.label, { size: 12, weight: "medium", color: "text-weak", wrap: true }),
-            emptyLine(ui, item.reason),
-          ],
-        ),
-      )
-    }
+    nodes.push(emptyLine(ui, analysis.unavailable.map((item) => item.label).join("；")))
   }
   for (const note of analysis.notes) {
     nodes.push(emptyLine(ui, `· ${note}`))

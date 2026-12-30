@@ -1277,15 +1277,17 @@ test("run analysis is part of every PanelView and keeps measured vs unavailable 
       const partSum = view.analysis.totals.parts.reduce((sum, part) => sum + part.value, 0)
       assert.equal(partSum, view.analysis.totals.breakdownSum)
     }
-    assert.ok(view.analysis.waste.some((item) => item.key === "repeat_read" && item.status === "unavailable" && !!item.suggestion))
+    assert.ok(view.analysis.operations.some((item) => item.key === "repeat_read" && item.status === "unavailable" && !!item.suggestion))
   }
 
   // Fixture-backed numbers agree with the snapshot ledger (no invented split or ratio).
   const freetier = buildPanelView(fixtureSnapshot("freetier"), fixtureEvents("freetier")).analysis
   assert.equal(freetier.totals.tokensObserved, 200_308)
   assert.equal(freetier.totals.cacheRead, 160_256)
-  assert.equal(freetier.efficiency.status, "estimated")
-  assert.ok(freetier.efficiency.effectiveTokens! + freetier.efficiency.wasteTokens! === 200_308)
+  assert.equal(freetier.efficiency.status, "measured")
+  assert.equal(freetier.efficiency.sampledTokens, 197_600)
+  assert.equal(freetier.efficiency.activityShare, 63_100 / 197_600)
+  assert.equal(freetier.efficiency.ledgerGap, 2_708)
 
   const legacy = buildPanelView(fixtureSnapshot("legacy-minimal"), fixtureEvents("legacy-minimal")).analysis
   assert.equal(legacy.totals.hasBreakdown, false)
