@@ -309,6 +309,14 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
   )
   nodes.push(
     navRow(ctx, {
+      label: "运行分析",
+      onPress: () => actions.openAnalysis(),
+      py: 5,
+      children: [ui.text("运行分析", { size: 12, color: "text-weaker", grow: 1 })],
+    }),
+  )
+  nodes.push(
+    navRow(ctx, {
       label: "团队信息",
       onPress: () => actions.openGoal(),
       py: 5,
@@ -411,6 +419,7 @@ function renderTerminalHome(
   ]), divider(ui))
   nodes.push(link("验收证据", () => actions.openAcceptance(), `${deliverables.total} 条记录`))
   nodes.push(link("协作记录", () => actions.openActivity(), `${budget.messagesSpent}${budget.maxMessages > 0 ? ` / ${budget.maxMessages}` : ""} 条消息`))
+  nodes.push(link("运行分析", () => actions.openAnalysis(), "成本与效率"))
   nodes.push(link("团队信息", () => actions.openGoal()))
 
   nodes.push(

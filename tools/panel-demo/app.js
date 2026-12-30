@@ -140,6 +140,9 @@
       openResources: function () {
         c.openResources()
       },
+      openAnalysis: function () {
+        c.openAnalysis()
+      },
       openGoal: function () {
         c.openGoal()
       },
@@ -359,7 +362,7 @@
     if (!screenParam && tab) {
       screenParam = tab === "overview" ? "home" : tab === "results" ? "home" : tab
     }
-    var screen = ["home", "member", "tasks", "activity", "acceptance", "resources", "goal", "issues"].indexOf(screenParam) >= 0 ? screenParam : "home"
+    var screen = ["home", "member", "tasks", "activity", "acceptance", "resources", "analysis", "goal", "issues"].indexOf(screenParam) >= 0 ? screenParam : "home"
     var task = params.get("task")
     var selMember = params.get("selmember")
     if (screen === "member") {
@@ -374,6 +377,8 @@
       c.openAcceptance()
     } else if (screen === "resources") {
       c.openResources()
+    } else if (screen === "analysis") {
+      c.openAnalysis()
     } else if (screen === "goal") {
       c.openGoal()
     } else if (screen === "issues") {
@@ -449,6 +454,14 @@
       hint: "点 Token 预算下的「用量明细」，查看超出预算的 308 个 Token、用量拆分和金额来源说明。选择成员可查看个人用量。",
       run: function (c, a) {
         a.openResources()
+        scrollMainTop()
+      },
+    },
+    {
+      label: "查看运行分析",
+      hint: "运行分析只用现有快照与事件：总消耗、缓存读取、模型输出与五项分项，按成员汇总，五个执行阶段按真实事件时间点划界（消耗为采样估算）。看「关键耗时与耗量」「预算耗尽前最后几步」「潜在浪费」与有效工作占比；数据没有的能力（如重复读取文件、重复获取团队状态、重复执行测试）显眼标注「不可获得」并给出采集建议。",
+      run: function (c, a) {
+        a.openAnalysis()
         scrollMainTop()
       },
     },

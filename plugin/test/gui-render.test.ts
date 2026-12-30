@@ -22,7 +22,7 @@ import { createFakeUi, createFakeView, findAll, visibleText } from "./fake-ui.ts
 import type { FakeNode } from "./fake-ui.ts"
 
 const GUI_DIR = join(process.cwd(), "gui")
-const SCREENS: ScreenName[] = ["home", "member", "tasks", "activity", "acceptance", "resources", "goal", "issues"]
+const SCREENS: ScreenName[] = ["home", "member", "tasks", "activity", "acceptance", "resources", "analysis", "goal", "issues"]
 const WIDTHS = [320, 360, 420, 760, 1100]
 
 const ALLOWED_COLOR = /^(text|bg|surface|border|icon|status|accent|avatar|markdown)(-[a-z0-9-]+)?$/
@@ -66,6 +66,7 @@ async function setup(
     showTaskActivity: (taskID) => record("showTaskActivity", taskID),
     openAcceptance: () => record("openAcceptance"),
     openResources: () => record("openResources"),
+    openAnalysis: () => record("openAnalysis"),
     openGoal: () => record("openGoal"),
     openIssues: () => record("openIssues"),
     toggleActivityItem: (key) => record("toggleActivityItem", key),
@@ -123,6 +124,9 @@ async function setup(
         break
       case "resources":
         controller.openResources()
+        break
+      case "analysis":
+        controller.openAnalysis()
         break
       case "goal":
         controller.openGoal()
@@ -256,6 +260,7 @@ test("gui: every TypeScript file uses erasable syntax only (host strips types, n
     "views/activity.ts",
     "views/acceptance.ts",
     "views/resources.ts",
+    "views/analysis.ts",
     "views/team-info.ts",
     "views/issues.ts",
     "views/panel.ts",
@@ -330,6 +335,8 @@ test("gui: running home matches the simplified design (goal, progress, flat memb
   assert.equal(home.calls.filter((call) => call === "openTasks").length, 2)
   assert.equal(clickText(node, "84k tokens"), true)
   assert.ok(home.calls.includes("openResources"))
+  assert.equal(clickText(node, "运行分析"), true)
+  assert.ok(home.calls.includes("openAnalysis"))
 })
 
 test("gui: member detail shows status, task, files, collaboration and usage, with task back-links", async () => {
@@ -451,9 +458,10 @@ test("gui: terminal home shows verdicts, conclusion sentence, key numbers and re
   assert.equal(clickText(node, "用量明细"), true)
   assert.equal(clickText(node, "验收证据"), true)
   assert.equal(clickText(node, "协作记录"), true)
+  assert.equal(clickText(node, "运行分析"), true)
   assert.equal(clickText(node, "团队信息"), true)
   assert.equal(clickText(node, "复制摘要"), true)
-  assert.deepEqual(terminal.calls, ["openTasks", "openResources", "openAcceptance", "openActivity", "openGoal", "copy"])
+  assert.deepEqual(terminal.calls, ["openTasks", "openResources", "openAcceptance", "openActivity", "openAnalysis", "openGoal", "copy"])
 
   // Dismissing the slim notice keeps the terminal status visible; re-render has no alert.
   assert.equal(clickText(node, "关闭结束提示"), true)
@@ -667,6 +675,61 @@ test("gui: resources screen keeps split totals, overage, missing cost and per-me
   assert.match(legacyText, /暂无拆分/)
   assert.match(legacyText, /宿主未提供 token 分量明细/)
   assert.match(legacyText, /未提供金额来源，不显示估算/)
+})
+
+test("gui: analysis screen shows totals, members, phases, metrics, waste and unavailable labels (flat, 360px)", async () => {
+  const analysis = await setup(getFixture("freetier")!, { screen: "analysis" })
+  const { node, text } = analysis.render(360)
+  assert.match(text, /运行分析/)
+  assert.match(text, /事件 26 条 · 用量采样 3 次 · 已结束/)
+  assert.match(text, /总量\n总消耗\n200,308 \/ 200,000 tokens · 100\.2%/)
+  assert.match(text, /缓存读取\n160,256（占分项 80%）/)
+  assert.match(text, /模型输出\n3,821（输出 2,312 · 推理 1,509）/)
+  for (const label of ["输入（未缓存）", "输出", "推理", "缓存读取", "缓存写入"]) assert.match(text, new RegExp(label))
+  assert.match(text, /按成员汇总\nAgent B\n70,754 · 35\.3%/)
+  assert.match(text, /Agent C\n66,961 · 33\.4%/)
+  assert.match(text, /Agent A\n62,593 · 31\.2%/)
+  assert.match(text, /执行阶段\n边界取真实事件时间点/)
+  for (const label of ["理解目标与环境检查", "文件阅读与代码探索", "代码实现", "测试与修复", "交叉验证"]) {
+    assert.match(text, new RegExp(label))
+  }
+  assert.match(text, /创建团队 → 首次代码修改\n估算\n消耗 0 tokens · 用时 9s · 10 个事件/)
+  assert.match(text, /任务完成 → 交叉验证\n不可获得\n不可获得/)
+  assert.match(text, /预算耗尽前最后几步/)
+  assert.match(text, /预算耗尽于/)
+  assert.match(text, /这 5 步共消耗 197,600 tokens/)
+  assert.match(text, /潜在浪费/)
+  assert.match(text, /重复读取同一文件\n不可获得/)
+  assert.match(text, /重复获取团队状态\n不可获得/)
+  assert.match(text, /重复执行相同测试\n不可获得/)
+  assert.match(text, /无有效产出的模型轮次（代理估算）\n估算\n次数 2 · 涉及 134,500 tokens/)
+  assert.match(text, /采集建议：/)
+  assert.match(text, /有效工作约 32\.9% · 65,808 tokens/)
+  assert.match(text, /口径与不可获得清单/)
+  assert.match(text, /不可获得 \d+ 项/)
+  assert.match(text, /本页只读：不调用模型、不修改团队状态/)
+  assertFlatScreen(node, "analysis")
+  assertCleanText(text, "analysis/freetier/360")
+  assert.equal(clickText(node, "返回"), true)
+  assert.ok(analysis.calls.includes("back"))
+
+  // Legacy / missing data: every gap is visibly marked rather than invented.
+  const legacy = await setup(getFixture("legacy-minimal")!, { screen: "analysis" })
+  const legacyText = legacy.render(360).text
+  assert.match(legacyText, /总量\n总消耗\n0 \/ 1,000 tokens · 0%/)
+  assert.match(legacyText, /不可获得：快照没有团队用量五项拆分/)
+  assert.match(legacyText, /阶段未观测/)
+  assert.match(legacyText, /无法划分该阶段/)
+  assert.match(legacyText, /有效工作与重复操作比例不可获得/)
+  assert.match(legacyText, /不可获得 \d+ 项/)
+  assert.match(legacyText, /不适用/)
+  assertFlatScreen(legacy.render(360).node, "analysis/legacy")
+
+  // Running team: still readable before any terminal state.
+  const running = await setup(getFixture("normal")!, { screen: "analysis" })
+  const runningText = running.render(360).text
+  assert.match(runningText, /事件 21 条 · 用量采样 2 次 · 运行中/)
+  assert.match(runningText, /预算耗尽前最后几步\n不适用\n团队尚未触发预算耗尽，不适用。/)
 })
 
 test("gui: team info exposes goal criteria, manager, delivery history and the redacted summary", async () => {

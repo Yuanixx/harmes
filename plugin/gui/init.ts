@@ -159,6 +159,7 @@ export default plugin.defineWindow((ctx) => {
     showTaskActivity: (taskID) => controller.showTaskActivity(taskID),
     openAcceptance: () => controller.openAcceptance(),
     openResources: () => controller.openResources(),
+    openAnalysis: () => controller.openAnalysis(),
     openGoal: () => controller.openGoal(),
     openIssues: () => controller.openIssues(),
     toggleActivityItem: (key) => controller.toggleActivityItem(key),

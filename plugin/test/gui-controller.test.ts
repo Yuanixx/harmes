@@ -290,6 +290,11 @@ test("controller: team switcher only lists this session's teams; switching loads
   assert.equal(controller.state().screen, "resources")
   controller.goToAttention({ screen: "acceptance" })
   assert.equal(controller.state().screen, "acceptance")
+  controller.openAnalysis()
+  assert.equal(controller.state().screen, "analysis")
+  assert.ok(controller.state().view!.analysis.totals.tokensObserved > 0)
+  controller.back()
+  assert.equal(controller.state().screen, "acceptance")
 })
 
 test("controller: toggleObjective flips the expanded flag; switching team resets it", async () => {

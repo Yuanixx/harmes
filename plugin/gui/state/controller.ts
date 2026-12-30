@@ -27,7 +27,7 @@ import type {
 } from "../model.ts"
 
 /** Single-main-panel + drilldown screens; there are no top tabs in this design. */
-export type ScreenName = "home" | "member" | "tasks" | "activity" | "acceptance" | "resources" | "goal" | "issues"
+export type ScreenName = "home" | "member" | "tasks" | "activity" | "acceptance" | "resources" | "analysis" | "goal" | "issues"
 export type ConnectionState = "connected" | "offline" | "demo" | "unknown"
 export type Phase = "idle" | "loading" | "ready" | "empty" | "forbidden" | "error"
 export type TaskStatusFilter = "all" | "open" | "claimed" | "done" | "verified"
@@ -781,6 +781,11 @@ export class PanelController {
 
   openResources(): void {
     this.pushScreen("resources")
+    this.touch()
+  }
+
+  openAnalysis(): void {
+    this.pushScreen("analysis")
     this.touch()
   }
 

@@ -165,6 +165,7 @@ async function main() {
         "scenario=normal&screen=tasks&theme=dark&width=" + width + "&shot=1",
         "scenario=normal&screen=activity&theme=dark&width=" + width + "&shot=1",
         "scenario=normal&screen=resources&theme=dark&width=" + width + "&shot=1",
+        "scenario=freetier&screen=analysis&theme=dark&width=" + width + "&shot=1",
         "scenario=normal&screen=goal&theme=dark&width=" + width + "&shot=1",
         "scenario=accepted-over-budget&screen=acceptance&theme=dark&width=" + width + "&shot=1",
         "scenario=auth-failure&screen=issues&theme=dark&width=" + width + "&shot=1",
@@ -179,7 +180,7 @@ async function main() {
         assert(m.hasScroller, `${label}: body must scroll`)
       }
     }
-    record("responsive: 360/420/720/1100 × home + 7 detail screens without horizontal overflow; body scrolls", true)
+    record("responsive: 360/420/720/1100 × home + 8 detail screens without horizontal overflow; body scrolls", true)
 
     // ------------------------------------------------- 1. running home + member detail
     await page("scenario=normal&screen=home&theme=dark&width=360&shot=1", 360, 760)
@@ -284,7 +285,7 @@ async function main() {
       assert(/Token 预算\s*含缓存读取/.test(text) && /用量明细\s*缓存读取占 80%/.test(text), "budget identifies cache inclusion and usage link shows its share")
       assert(text.includes("预算耗尽时，仍有 5 项任务未完成互验。"), "plain-language terminal conclusion")
       assert(!text.includes("两行结论不同"), "old two-verdict wording is replaced by the conclusion")
-      assert(text.includes("协作记录") && text.includes("团队信息") && text.includes("复制摘要"), "drilldown rows and copy summary")
+      assert(text.includes("协作记录") && text.includes("团队信息") && text.includes("运行分析") && text.includes("复制摘要"), "drilldown rows and copy summary")
       assert(!text.includes("查看验收证据") && !text.includes("查看资源明细"), "no duplicate acceptance/resources drill rows")
       assert(!/handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|\bt\d+\b/.test(text), "terminal home hides internal jargon")
       assert(await clickText("关闭结束提示", '#panel-root [role="alert"]'), "dismiss notice")
@@ -314,24 +315,59 @@ async function main() {
       record("resources: overage, split, missing cost, per-member links; back stack returns through resources", true)
     }
 
+    // ------------------------------------------------- 3b. run analysis screen (terminal + running)
+    assert(await clickText("运行分析"), "open run analysis from terminal home")
+    await waitText("执行阶段")
+    {
+      const text = await panelText()
+      assert(text.includes("总量") && text.includes("200,308 / 200,000 tokens") && text.includes("100.2%"), "analysis totals share the ledger's exact numbers")
+      assert(text.includes("缓存读取") && text.includes("160,256（占分项 80%）"), "cache read shown with its share")
+      assert(text.includes("模型输出") && text.includes("3,821") && text.includes("输出 2,312") && text.includes("推理 1,509"), "model output split")
+      assert(text.includes("输入（未缓存）") && text.includes("缓存写入"), "all five breakdown parts listed")
+      assert(text.includes("按成员汇总") && text.includes("Agent B") && text.includes("70,754"), "per-member summary")
+      for (const label of ["理解目标与环境检查", "文件阅读与代码探索", "代码实现", "测试与修复", "交叉验证"]) {
+        assert(text.includes(label), `phase ${label} present`)
+      }
+      assert(text.includes("创建团队 → 首次代码修改") && text.includes("任务完成 → 交叉验证"), "key timing/consumption metrics")
+      assert(text.includes("预算耗尽前最后几步") && text.includes("这 5 步共消耗 197,600 tokens"), "last steps before budget exhaustion")
+      assert(text.includes("潜在浪费") && text.includes("重复读取同一文件") && text.includes("重复获取团队状态") && text.includes("重复执行相同测试"), "waste rows present")
+      assert(text.includes("不可获得") && text.includes("采集建议："), "unavailable data is visibly labelled with collection advice")
+      assert(text.includes("有效工作约 32.9%") && text.includes("65,808 tokens"), "effective-vs-repeated ratio estimated with its basis")
+      assert(text.includes("口径与不可获得清单") && text.includes("不可获得 "), "basis and unavailable list shown")
+      assert((await headerTitle()).includes("运行分析"), "screen title is 运行分析")
+      assert(await clickBack(), "back to terminal home from analysis")
+      await waitText("团队执行")
+      record("run analysis: totals/members/phases/metrics/waste/ratio + visible unavailable labels; back returns home", true)
+    }
+    await page("scenario=normal&screen=analysis&theme=dark&width=420&shot=0", 420, 760)
+    await waitText("执行阶段")
+    {
+      const text = await panelText()
+      assert(text.includes("运行中") && text.includes("按成员汇总") && text.includes("执行阶段"), "running team also opens analysis")
+      assert(text.includes("团队尚未触发预算耗尽，不适用。"), "no exhaustion event => explicitly not applicable")
+      assert(text.includes("用量采样 2 次"), "coverage reports how many usage samples were available")
+      record("run analysis: running team entry works with explicit not-applicable exhaustion note", true)
+    }
+
     // ------------------------------------------------- 4. vertical flow steps still demo the new IA
     await page("scenario=freetier&theme=dark&width=420&shot=0", 420, 760)
     await waitText("团队执行")
     for (const [index, text] of [
       [0, "团队执行"],
       [1, "用量拆分（观测增长）"],
-      [2, "查看相关任务"],
-      [3, "任务编号 t1"],
-      [4, "全部活动"],
+      [2, "执行阶段"],
+      [3, "查看相关任务"],
+      [4, "任务编号 t1"],
+      [5, "全部活动"],
     ]) {
       assert(await step(index), `flow step ${index + 1} exists`)
       await waitText(text)
-      if (index === 3) {
+      if (index === 4) {
         const overlapText = await panelText()
-        assert(overlapText.includes("相似度 0.86（启发式评分，不是概率）"), "flow step 4 lands on overlap detail")
+        assert(overlapText.includes("相似度 0.86（启发式评分，不是概率）"), "flow step 5 lands on overlap detail")
       }
     }
-    record("flow guide: 5 steps navigate the new home → resources → member → overlap → activity drills", true)
+    record("flow guide: 6 steps navigate the new home → resources → analysis → member → overlap → activity drills", true)
 
     // ------------------------------------------------- 5. independent acceptance scenarios
     await page("scenario=accepted-over-budget&screen=home&theme=light&width=420&shot=1", 420, 760)
@@ -535,6 +571,7 @@ async function main() {
       files.push(await shot("activity-360x760.png", "scenario=normal&screen=activity&theme=dark&width=360&shot=1", 360, 760))
       files.push(await shot("acceptance-360x760.png", "scenario=accepted-over-budget&screen=acceptance&theme=light&width=360&shot=1", 360, 760))
       files.push(await shot("resources-360x760.png", "scenario=freetier&screen=resources&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("analysis-360x760.png", "scenario=freetier&screen=analysis&theme=dark&width=360&shot=1", 360, 760))
       files.push(await shot("goal-360x760.png", "scenario=normal&screen=goal&theme=dark&width=360&shot=1", 360, 760))
       files.push(await shot("issues-auth-360x760.png", "scenario=auth-failure&screen=issues&theme=dark&width=360&shot=1", 360, 760))
       record("screenshots captured", true, files.map((f) => path.relative(repo, f)).join(", "))

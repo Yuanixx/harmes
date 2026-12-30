@@ -261,6 +261,8 @@ test("team switch clears route stack, selection, filters and expanded state for 
   view.controller.toggleObjective()
   assert.equal(view.controller.state().objectiveExpanded, true)
   view.controller.openResources()
+  view.controller.openAnalysis()
+  assert.equal(view.controller.state().screen, "analysis")
 
   await view.controller.switchTeam("team_demo_legacy")
   const state = view.controller.state()
@@ -281,4 +283,31 @@ test("team switch clears route stack, selection, filters and expanded state for 
   assert.equal(state.activityTaskID, null)
   assert.equal(state.showUsageSamples, false)
   assert.equal(state.notice, null)
+})
+
+test("analysis screen: reachable from home in terminal and running states, keeps the back stack", async () => {
+  const terminal = await open(getFixture("freetier")!)
+  const home = terminal.render(420).node
+  const analysisLink = findAll(home, (node: any) => node.props?.label === "运行分析" && typeof node.props?.onPress === "function")
+  assert.equal(analysisLink.length, 1)
+  analysisLink[0].props.onPress()
+  assert.ok(terminal.calls.includes("openAnalysis"))
+  terminal.controller.openAnalysis()
+  assert.equal(terminal.controller.state().screen, "analysis")
+  assert.equal(terminal.controller.state().stack.at(-1), "home")
+  const text = terminal.render(360).text
+  assert.match(text, /运行分析/)
+  assert.match(text, /总量/)
+  assert.match(text, /执行阶段/)
+  assert.match(text, /不可获得/)
+  terminal.controller.back()
+  assert.equal(terminal.controller.state().screen, "home")
+
+  const running = await open(getFixture("normal")!)
+  running.controller.openAnalysis()
+  assert.equal(running.controller.state().screen, "analysis")
+  const runningText = running.render(360).text
+  assert.match(runningText, /运行中/)
+  assert.match(runningText, /总量/)
+  assert.match(runningText, /按成员汇总/)
 })

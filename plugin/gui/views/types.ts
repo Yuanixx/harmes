@@ -16,6 +16,7 @@ export interface RenderActions {
   showTaskActivity(taskID: string): void
   openAcceptance(): void
   openResources(): void
+  openAnalysis(): void
   openGoal(): void
   openIssues(): void
   toggleActivityItem(key: string): void

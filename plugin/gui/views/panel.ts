@@ -5,7 +5,7 @@
  * Navigation is one main screen + drilldown screens; there are no top tabs.
  */
 
-import { type OverviewView, type PanelSnapshot, type ResultView } from "../model.ts"
+import { type OverviewView, type PanelSnapshot, type ResultView, type RunAnalysisView } from "../model.ts"
 import type { ScreenName } from "../state/controller.ts"
 import type { RenderContext } from "./types.ts"
 import { DETAIL_STACK_BELOW, badge, bodyText, emptyLine, metaText } from "./shared.ts"
@@ -15,6 +15,7 @@ import { renderTasks } from "./tasks.ts"
 import { renderActivity } from "./activity.ts"
 import { renderAcceptance } from "./acceptance.ts"
 import { renderResources } from "./resources.ts"
+import { renderAnalysis } from "./analysis.ts"
 import { renderTeamInfo } from "./team-info.ts"
 import { renderIssues } from "./issues.ts"
 
@@ -92,6 +93,8 @@ function screenTitle(state: RenderContext["state"], snapshot: PanelSnapshot | nu
       return "验收证据"
     case "resources":
       return "资源明细"
+    case "analysis":
+      return "运行分析"
     case "goal":
       return "团队信息"
     case "issues":
@@ -171,7 +174,13 @@ function warningRows(ctx: RenderContext): UiNode[] {
   return rows
 }
 
-function renderBody(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, result: ResultView): UiNode[] {
+function renderBody(
+  ctx: RenderContext,
+  snapshot: PanelSnapshot,
+  overview: OverviewView,
+  result: ResultView,
+  analysis: RunAnalysisView,
+): UiNode[] {
   const { state } = ctx
   switch (state.screen) {
     case "member": {
@@ -187,6 +196,8 @@ function renderBody(ctx: RenderContext, snapshot: PanelSnapshot, overview: Overv
       return renderAcceptance(ctx, result)
     case "resources":
       return renderResources(ctx, overview, result)
+    case "analysis":
+      return renderAnalysis(ctx, analysis)
     case "goal":
       return renderTeamInfo(ctx, overview, result)
     case "issues":
@@ -197,7 +208,13 @@ function renderBody(ctx: RenderContext, snapshot: PanelSnapshot, overview: Overv
   }
 }
 
-function readyScreen(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, result: ResultView): UiNode {
+function readyScreen(
+  ctx: RenderContext,
+  snapshot: PanelSnapshot,
+  overview: OverviewView,
+  result: ResultView,
+  analysis: RunAnalysisView,
+): UiNode {
   const { ui, view, state } = ctx
   const pad = ctx.width < 480 ? 12 : 16
   const footer = state.screen === "home" && !overview.terminal ? renderHomeFooter(ctx, overview) : null
@@ -215,7 +232,7 @@ function readyScreen(ctx: RenderContext, snapshot: PanelSnapshot, overview: Over
       ui.col({ w: "full", px: pad, pt: 8, pb: 2, gap: 4 }, [topBar(ctx, snapshot)]),
       ui.frame(
         { w: "full", grow: 1, scrollY: true, direction: "col", px: pad, pt: 4, pb: 20, gap: 8 },
-        [...warningRows(ctx), ...renderBody(ctx, snapshot, overview, result)],
+        [...warningRows(ctx), ...renderBody(ctx, snapshot, overview, result, analysis)],
       ),
       footer,
     ].filter((node): node is UiNode => node !== null),
@@ -334,7 +351,7 @@ export function renderPanel(ctx: RenderContext): UiNode {
   if (state.phase === "forbidden") return forbiddenScreen(ctx)
   if (state.phase === "error") return errorScreen(ctx)
   if (!state.snapshot || !state.view) return loadingScreen(ctx)
-  return readyScreen(ctx, state.snapshot, state.view.overview, state.view.result)
+  return readyScreen(ctx, state.snapshot, state.view.overview, state.view.result, state.view.analysis)
 }
 
 export { ROOT_KEYS }

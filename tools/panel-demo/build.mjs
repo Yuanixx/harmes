@@ -35,6 +35,7 @@ const MODULES = [
   "views/activity",
   "views/acceptance",
   "views/resources",
+  "views/analysis",
   "views/team-info",
   "views/issues",
   "views/panel",

@@ -2285,6 +2285,7 @@ export interface PanelView {
   tasks: TasksView
   activity: ActivityView
   result: ResultView
+  analysis: RunAnalysisView
 }
 
 export function buildPanelView(
@@ -2297,6 +2298,755 @@ export function buildPanelView(
     tasks: buildTasks(snapshot),
     activity: buildActivity(snapshot, events, activityFilter),
     result: buildResultView(snapshot, events),
+    analysis: buildRunAnalysis(snapshot, events),
+  }
+}
+
+// ------------------------------------------------------------------ run analysis (cost & efficiency)
+
+/**
+ * Team run-cost analysis built only from the existing snapshot + events.
+ * Exact numbers come from the snapshot ledger and usage samples; anything the event stream does
+ * not contain (per-request model calls, file reads, team_observe calls, test commands) is marked
+ * unavailable with a collection suggestion instead of being fabricated.
+ */
+
+export type RunAnalysisStatus = "measured" | "estimated" | "unavailable" | "not_applicable"
+
+export interface RunAnalysisPart {
+  key: keyof TokenBreakdown
+  label: string
+  value: number
+  share: number
+}
+
+export interface RunAnalysisTotals {
+  status: "measured" | "unavailable"
+  tokensObserved: number
+  tokenBudget: number
+  budgetRatio: number | null
+  input: number | null
+  output: number | null
+  reasoning: number | null
+  cacheRead: number | null
+  cacheWrite: number | null
+  /** output + reasoning (undefined when no breakdown). */
+  generated: number | null
+  breakdownSum: number | null
+  uncovered: number | null
+  cacheReadShare: number | null
+  hasBreakdown: boolean
+  parts: RunAnalysisPart[]
+  note: string
+}
+
+export interface RunAnalysisMember {
+  id: string
+  name: string
+  role: string
+  status: RunAnalysisStatus
+  tokensObserved: number | null
+  share: number | null
+  breakdown: TokenBreakdown | null
+  breakdownSource: "snapshot" | "usage_events" | null
+  note: string
+}
+
+export type RunAnalysisPhaseKey = "understanding" | "exploration" | "implementation" | "testing" | "verification"
+
+export interface RunAnalysisPhase {
+  key: RunAnalysisPhaseKey
+  label: string
+  status: RunAnalysisStatus
+  startAt: number | null
+  endAt: number | null
+  durationMs: number | null
+  startAnchor: string
+  endAnchor: string
+  tokens: number | null
+  share: number | null
+  eventCount: number
+  note: string
+}
+
+export interface RunAnalysisMetric {
+  key: string
+  label: string
+  status: RunAnalysisStatus
+  tokens: number | null
+  durationMs: number | null
+  steps: number | null
+  value: string
+  note: string
+}
+
+export interface RunAnalysisStep {
+  seq: number
+  at: number
+  type: string
+  text: string
+  tokens: number | null
+}
+
+export interface RunAnalysisExhaustion {
+  status: RunAnalysisStatus
+  at: number | null
+  steps: RunAnalysisStep[]
+  tokens: number | null
+  note: string
+}
+
+export interface RunAnalysisWaste {
+  key: string
+  label: string
+  status: RunAnalysisStatus
+  count: number | null
+  tokens: number | null
+  detail: string
+  suggestion: string | null
+}
+
+export interface RunAnalysisEfficiency {
+  status: RunAnalysisStatus
+  effectiveTokens: number | null
+  wasteTokens: number | null
+  effectiveShare: number | null
+  basis: string
+}
+
+export interface RunAnalysisCoverage {
+  eventCount: number
+  usageSampleEvents: number
+  usagePoints: number
+  firstSeq: number | null
+  lastSeq: number | null
+  snapshotEventSeq: number
+  partialHistory: boolean
+  note: string
+}
+
+export interface RunAnalysisUnavailable {
+  key: string
+  label: string
+  reason: string
+}
+
+export interface RunAnalysisView {
+  teamID: string
+  status: string
+  terminal: boolean
+  totals: RunAnalysisTotals
+  members: RunAnalysisMember[]
+  phases: RunAnalysisPhase[]
+  metrics: {
+    firstCodeModification: RunAnalysisMetric
+    completionToVerification: RunAnalysisMetric
+  }
+  beforeExhaustion: RunAnalysisExhaustion
+  waste: RunAnalysisWaste[]
+  efficiency: RunAnalysisEfficiency
+  coverage: RunAnalysisCoverage
+  unavailable: RunAnalysisUnavailable[]
+  notes: string[]
+}
+
+const RUN_PART_LABELS: Array<{ key: keyof TokenBreakdown; label: string }> = [
+  { key: "input", label: "输入（未缓存）" },
+  { key: "output", label: "输出" },
+  { key: "reasoning", label: "推理" },
+  { key: "cacheRead", label: "缓存读取" },
+  { key: "cacheWrite", label: "缓存写入" },
+]
+
+function addBreakdown(base: TokenBreakdown | null, extra: TokenBreakdown): TokenBreakdown {
+  if (!base) return { ...extra }
+  return {
+    input: base.input + extra.input,
+    output: base.output + extra.output,
+    reasoning: base.reasoning + extra.reasoning,
+    cacheRead: base.cacheRead + extra.cacheRead,
+    cacheWrite: base.cacheWrite + extra.cacheWrite,
+  }
+}
+
+function orderedTeamEvents(snapshot: PanelSnapshot, events: PanelEvent[]): PanelEvent[] {
+  const seen = new Set<number>()
+  const list: PanelEvent[] = []
+  for (const raw of Array.isArray(events) ? events : []) {
+    if (!raw || typeof raw !== "object") continue
+    const seq = toNum(raw.seq, NaN)
+    if (!Number.isFinite(seq) || seq <= 0) continue
+    if (snapshot.teamID && raw.teamID && raw.teamID !== snapshot.teamID) continue
+    if (seen.has(seq)) continue
+    seen.add(seq)
+    list.push(raw)
+  }
+  list.sort((a, b) => a.seq - b.seq || toNum(a.at) - toNum(b.at))
+  return list
+}
+
+interface RunUsagePoint {
+  seq: number
+  at: number
+  delta: number
+}
+
+interface RunMemberEvidence {
+  tokens: number
+  breakdown: TokenBreakdown | null
+}
+
+interface RunUsageEvidence {
+  points: RunUsagePoint[]
+  sampleEvents: number
+  memberEvidence: Map<string, RunMemberEvidence>
+}
+
+function collectUsageEvidence(ordered: PanelEvent[]): RunUsageEvidence {
+  const points: RunUsagePoint[] = []
+  const memberEvidence = new Map<string, RunMemberEvidence>()
+  let sampleEvents = 0
+  for (const event of ordered) {
+    if (event.type !== "usage.sampled") continue
+    sampleEvents += 1
+    const data = isRecord(event.data) ? event.data : {}
+    const members = Array.isArray(data.members) ? data.members.filter(isRecord) : []
+    let memberDeltaSum = 0
+    for (const sample of members) {
+      const memberID = toStr(sample.memberID)
+      const delta = Math.max(0, toNum(sample.delta))
+      if (!memberID || delta <= 0) continue
+      memberDeltaSum += delta
+      const deltaSplit = normalizeBreakdown(sample.breakdownDelta)
+      const current = memberEvidence.get(memberID) ?? { tokens: 0, breakdown: null }
+      current.tokens += delta
+      if (deltaSplit) current.breakdown = addBreakdown(current.breakdown, deltaSplit)
+      memberEvidence.set(memberID, current)
+    }
+    // Members may carry a cumulative split even when this reading had no per-delta split.
+    for (const sample of members) {
+      const memberID = toStr(sample.memberID)
+      const cumulative = normalizeBreakdown(sample.breakdown)
+      if (!memberID || !cumulative) continue
+      const current = memberEvidence.get(memberID) ?? { tokens: Math.max(0, toNum(sample.memberTokens)), breakdown: null }
+      if (current.tokens === 0) current.tokens = Math.max(0, toNum(sample.memberTokens))
+      if (!current.breakdown) current.breakdown = cumulative
+      memberEvidence.set(memberID, current)
+    }
+    const declared = Math.max(0, toNum(data.totalDelta))
+    const delta = declared > 0 ? declared : memberDeltaSum
+    if (delta > 0) points.push({ seq: event.seq, at: toNum(event.at), delta })
+  }
+  return { points, sampleEvents, memberEvidence }
+}
+
+function sumPoints(points: RunUsagePoint[], afterSeq: number, throughSeq: number): number {
+  let total = 0
+  for (const point of points) {
+    if (point.seq > afterSeq && point.seq <= throughSeq) total += point.delta
+  }
+  return total
+}
+
+function previewList(items: string[], max = 3): string {
+  if (items.length <= max) return items.join("、")
+  return `${items.slice(0, max).join("、")} 等 ${items.length} 项`
+}
+
+const RUN_PROGRESS_TYPES: ReadonlySet<string> = new Set([
+  "task.created",
+  "task.claimed",
+  "task.released",
+  "task.completed",
+  "task.verified",
+  "message",
+  "file.locked",
+  "file.unlocked",
+  "file.lock_transferred",
+  "goal.updated",
+])
+
+export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] = []): RunAnalysisView {
+  const ordered = orderedTeamEvents(snapshot, events)
+  const evidence = collectUsageEvidence(ordered)
+  const tokensObserved = Math.max(0, toNum(snapshot.budget.tokensObserved))
+  const tokenBudget = Math.max(0, toNum(snapshot.budget.tokenBudget))
+  const breakdownRaw = normalizeBreakdown(snapshot.budget.usage?.breakdown)
+  const breakdownSum = breakdownRaw ? breakdownTotal(breakdownRaw) : 0
+  const hasBreakdown = !!breakdownRaw && breakdownSum > 0
+  const uncovered = hasBreakdown ? Math.max(0, tokensObserved - breakdownSum) : null
+  const parts: RunAnalysisPart[] = hasBreakdown && breakdownRaw
+    ? RUN_PART_LABELS.map(({ key, label }) => ({
+        key,
+        label,
+        value: breakdownRaw[key],
+        share: breakdownSum > 0 ? breakdownRaw[key] / breakdownSum : 0,
+      }))
+    : []
+  const totals: RunAnalysisTotals = {
+    status: hasBreakdown ? "measured" : "unavailable",
+    tokensObserved,
+    tokenBudget,
+    budgetRatio: tokenBudget > 0 ? tokensObserved / tokenBudget : null,
+    input: breakdownRaw ? breakdownRaw.input : null,
+    output: breakdownRaw ? breakdownRaw.output : null,
+    reasoning: breakdownRaw ? breakdownRaw.reasoning : null,
+    cacheRead: breakdownRaw ? breakdownRaw.cacheRead : null,
+    cacheWrite: breakdownRaw ? breakdownRaw.cacheWrite : null,
+    generated: breakdownRaw ? breakdownRaw.output + breakdownRaw.reasoning : null,
+    breakdownSum: hasBreakdown ? breakdownSum : null,
+    uncovered,
+    cacheReadShare: hasBreakdown && breakdownRaw && breakdownSum > 0 ? breakdownRaw.cacheRead / breakdownSum : null,
+    hasBreakdown,
+    parts,
+    note: hasBreakdown
+      ? uncovered !== null && uncovered > 0
+        ? `五项分项合计 ${formatInt(breakdownSum)}，与总消耗相差 ${formatInt(uncovered)}（无分项，可能来自账本迁移或旧数据）。`
+        : "五项分项来自快照的团队用量账本；缓存读取计入总消耗。"
+      : "不可获得：快照没有团队用量五项拆分，模型输出与各分项无法展示；不会从总量倒推。",
+  }
+
+  // ---- per-member summary (snapshot first, event samples as fallback)
+  const members: RunAnalysisMember[] = []
+  const seenMembers = new Set<string>()
+  for (const member of snapshot.members) {
+    seenMembers.add(member.id)
+    const sampled = evidence.memberEvidence.get(member.id)
+    const usage = member.usage
+    let tokens: number | null = usage ? Math.max(0, usage.tokensObserved) : null
+    let status: RunAnalysisStatus = usage ? "measured" : "unavailable"
+    const notes: string[] = []
+    if (tokens === null && sampled) {
+      tokens = sampled.tokens
+      status = "estimated"
+      notes.push("快照没有该成员用量，按事件中的用量采样累计估算。")
+    }
+    const breakdown = usage?.breakdown ?? sampled?.breakdown ?? null
+    const breakdownSource = usage?.breakdown ? "snapshot" : sampled?.breakdown ? "usage_events" : null
+    if (breakdownSource === "usage_events") notes.push("五项分项来自事件采样累计，属于估算。")
+    if (tokens === null) notes.push("快照与事件中都没有该成员用量数据。")
+    if (tokens !== null && !breakdown) notes.push("该成员没有五项分项（宿主未提供拆分）。")
+    members.push({
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      status,
+      tokensObserved: tokens,
+      share: tokens !== null && tokensObserved > 0 ? tokens / tokensObserved : null,
+      breakdown,
+      breakdownSource,
+      note: notes.join(" "),
+    })
+  }
+  for (const [id, sampled] of evidence.memberEvidence) {
+    if (seenMembers.has(id)) continue
+    members.push({
+      id,
+      name: id,
+      role: "未知成员",
+      status: "estimated",
+      tokensObserved: sampled.tokens,
+      share: tokensObserved > 0 ? sampled.tokens / tokensObserved : null,
+      breakdown: sampled.breakdown,
+      breakdownSource: sampled.breakdown ? "usage_events" : null,
+      note: "快照中没有该成员；用量来自事件采样。",
+    })
+  }
+  members.sort((a, b) => (b.tokensObserved ?? -1) - (a.tokensObserved ?? -1) || a.id.localeCompare(b.id))
+
+  // ---- execution phases (boundaries are real event timestamps, in stream order)
+  const created = ordered.find((event) => event.type === "team.created")
+  const startEvent = created ?? ordered[0]
+  const startIndex = startEvent ? ordered.indexOf(startEvent) : -1
+  const createdFallback = !created && !!startEvent
+  const startAt = created
+    ? toNum(created.at)
+    : snapshot.createdAt > 0
+      ? snapshot.createdAt
+      : startEvent
+        ? toNum(startEvent.at)
+        : 0
+  const lastEventAt = ordered.length > 0 ? toNum(ordered[ordered.length - 1].at) : 0
+  const analysisEnd = Math.max(startAt, lastEventAt, toNum(snapshot.updatedAt))
+
+  const anchorTypes = ["task.claimed", "file.locked", "task.completed", "task.verified"]
+  const anchors: Array<{ index: number; event: PanelEvent } | null> = []
+  let cursor = startIndex
+  for (const type of anchorTypes) {
+    let found: { index: number; event: PanelEvent } | null = null
+    if (cursor >= 0) {
+      for (let i = cursor + 1; i < ordered.length; i++) {
+        if (ordered[i].type === type) {
+          found = { index: i, event: ordered[i] }
+          break
+        }
+      }
+    }
+    anchors.push(found)
+    if (found) cursor = found.index
+  }
+  const phaseSpecs: Array<{
+    key: RunAnalysisPhaseKey
+    label: string
+    startAnchor: string
+    endAnchor: string
+    endType: string
+  }> = [
+    { key: "understanding", label: "理解目标与环境检查", startAnchor: "团队创建", endAnchor: "首次认领任务", endType: "task.claimed" },
+    { key: "exploration", label: "文件阅读与代码探索", startAnchor: "首次认领任务", endAnchor: "首次锁定工作文件", endType: "file.locked" },
+    { key: "implementation", label: "代码实现", startAnchor: "首次锁定工作文件", endAnchor: "首个任务完成提交", endType: "task.completed" },
+    { key: "testing", label: "测试与修复", startAnchor: "首个任务完成提交", endAnchor: "首次任务验证通过", endType: "task.verified" },
+    { key: "verification", label: "交叉验证", startAnchor: "首次任务验证通过", endAnchor: "分析结束", endType: "" },
+  ]
+  const phases: RunAnalysisPhase[] = phaseSpecs.map((spec, index) => {
+    const prevBoundary = index === 0 ? null : anchors[index - 1]
+    const endBoundary = index < 4 ? anchors[index] : null
+    const hasStart = index === 0 ? startIndex >= 0 : !!prevBoundary
+    if (!hasStart) {
+      return {
+        key: spec.key,
+        label: spec.label,
+        status: "unavailable",
+        startAt: null,
+        endAt: null,
+        durationMs: null,
+        startAnchor: spec.startAnchor,
+        endAnchor: spec.endAnchor,
+        tokens: null,
+        share: null,
+        eventCount: 0,
+        note: `未观察到起始锚点「${spec.startAnchor}」，无法划分该阶段。`,
+      }
+    }
+    const rangeStartIndex = index === 0 ? startIndex : prevBoundary!.index + 1
+    const rangeEndIndex = endBoundary ? endBoundary.index : ordered.length - 1
+    const phaseStartAt = index === 0 ? startAt : toNum(prevBoundary!.event.at)
+    const phaseEndAt = endBoundary ? toNum(endBoundary.event.at) : analysisEnd
+    const lowerSeq = index === 0 ? ordered[startIndex].seq - 1 : prevBoundary!.event.seq
+    const upperSeq = endBoundary ? endBoundary.event.seq : Number.POSITIVE_INFINITY
+    const tokens = evidence.points.length > 0 ? sumPoints(evidence.points, lowerSeq, upperSeq) : null
+    const notes: string[] = []
+    if (createdFallback && index === 0) notes.push("未观察到团队创建事件，以最早事件作为阶段起点。")
+    if (index < 4 && !endBoundary) notes.push(`未观察到「${spec.endAnchor}」事件（${spec.endType}），本阶段延续至分析结束。`)
+    if (tokens === null) notes.push("事件中没有正增量的用量采样，阶段消耗不可获得；时间边界仍来自真实事件。")
+    else if (tokens === 0) notes.push("阶段内没有观测到正增量的用量采样；0 仅为采样口径下的结果，不代表实际零消耗。")
+    return {
+      key: spec.key,
+      label: spec.label,
+      status: tokens === null ? "unavailable" : "estimated",
+      startAt: phaseStartAt,
+      endAt: phaseEndAt,
+      durationMs: Math.max(0, phaseEndAt - phaseStartAt),
+      startAnchor: spec.startAnchor,
+      endAnchor: spec.endAnchor,
+      tokens,
+      share: tokens !== null && tokensObserved > 0 ? tokens / tokensObserved : null,
+      eventCount: Math.max(0, rangeEndIndex - rangeStartIndex + 1),
+      note: notes.join(" "),
+    }
+  })
+  const attributedTokens = phases.reduce((sum, phase) => sum + (phase.tokens ?? 0), 0)
+
+  // ---- key metrics
+  const firstLock = created ? ordered.find((event) => event.seq > created.seq && event.type === "file.locked") : ordered.find((event) => event.type === "file.locked")
+  let firstCodeModification: RunAnalysisMetric
+  if (!firstLock || !startEvent) {
+    firstCodeModification = {
+      key: "first_code_modification",
+      label: "创建团队 → 首次代码修改",
+      status: "unavailable",
+      tokens: null,
+      durationMs: null,
+      steps: null,
+      value: "不可获得",
+      note: firstLock
+        ? "缺少团队创建时间，无法计算区间。"
+        : "事件中没有文件锁定（file.locked）记录；现有数据不含真实文件写入/工具调用明细，无法确定首次代码修改。",
+    }
+  } else {
+    const lowerSeq = created ? created.seq : ordered[0].seq - 1
+    const tokens = evidence.points.length > 0 ? sumPoints(evidence.points, lowerSeq, firstLock.seq) : null
+    const durationMs = Math.max(0, toNum(firstLock.at) - startAt)
+    const steps = ordered.filter((event) => event.seq > lowerSeq && event.seq <= firstLock.seq).length
+    firstCodeModification = {
+      key: "first_code_modification",
+      label: "创建团队 → 首次代码修改",
+      status: "estimated",
+      tokens,
+      durationMs,
+      steps,
+      value:
+        (tokens !== null ? `消耗 ${formatInt(tokens)} tokens` : "消耗不可获得") +
+        ` · 用时 ${formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
+      note:
+        "现有事件没有逐次工具调用/文件写入明细；以首次文件锁定（file.locked）作为「首次代码修改」的代理边界，区间消耗按用量采样归属，属于估算。" +
+        (tokens === 0 ? "区间内没有观测到正增量的用量采样，0 不代表实际零消耗。" : ""),
+    }
+  }
+
+  const firstCompletion = ordered.find((event) => event.type === "task.completed")
+  const firstVerificationAfter =
+    firstCompletion !== undefined
+      ? ordered.find((event) => event.type === "task.verified" && event.seq > firstCompletion.seq)
+      : undefined
+  let completionToVerification: RunAnalysisMetric
+  if (!firstCompletion) {
+    completionToVerification = {
+      key: "completion_to_verification",
+      label: "任务完成 → 交叉验证",
+      status: "unavailable",
+      tokens: null,
+      durationMs: null,
+      steps: null,
+      value: "不可获得",
+      note: "事件中没有任务完成提交（task.completed）记录，无法计算完成到验证的区间。",
+    }
+  } else if (!firstVerificationAfter) {
+    completionToVerification = {
+      key: "completion_to_verification",
+      label: "任务完成 → 交叉验证",
+      status: "unavailable",
+      tokens: null,
+      durationMs: null,
+      steps: null,
+      value: "尚未观察到交叉验证",
+      note: "观察到任务完成提交，但之后没有任务验证通过（task.verified）事件，无法计算完成→交叉验证的消耗。",
+    }
+  } else {
+    const tokens = evidence.points.length > 0 ? sumPoints(evidence.points, firstCompletion.seq, firstVerificationAfter.seq) : null
+    const durationMs = Math.max(0, toNum(firstVerificationAfter.at) - toNum(firstCompletion.at))
+    const steps = ordered.filter((event) => event.seq > firstCompletion.seq && event.seq <= firstVerificationAfter.seq).length
+    completionToVerification = {
+      key: "completion_to_verification",
+      label: "任务完成 → 交叉验证",
+      status: "estimated",
+      tokens,
+      durationMs,
+      steps,
+      value:
+        (tokens !== null ? `消耗 ${formatInt(tokens)} tokens` : "消耗不可获得") +
+        ` · 用时 ${formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
+      note:
+        "以首次任务完成提交（task.completed）到其后首次任务验证通过（task.verified）之间的用量采样归属；无法区分单个任务的验证等待。" +
+        (tokens === 0 ? "区间内没有观测到正增量的用量采样，0 不代表实际零消耗。" : ""),
+    }
+  }
+
+  // ---- steps before budget exhaustion
+  const exhausted = [...ordered].reverse().find((event) => event.type === "budget.exhausted")
+  let beforeExhaustion: RunAnalysisExhaustion
+  if (!exhausted) {
+    const terminal = isTerminalStatus(snapshot.status)
+    beforeExhaustion = {
+      status: "not_applicable",
+      at: null,
+      steps: [],
+      tokens: null,
+      note: terminal ? "该团队未触发预算耗尽，不适用。" : "团队尚未触发预算耗尽，不适用。",
+    }
+  } else {
+    const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage."))
+    const recent = executable.slice(-5)
+    const usageAvailable = evidence.points.length > 0
+    const steps: RunAnalysisStep[] = recent.map((event, index) => {
+      const next = index + 1 < recent.length ? recent[index + 1].seq : exhausted.seq
+      const item = describeEvent(event, snapshot, ordered)
+      return {
+        seq: event.seq,
+        at: toNum(event.at),
+        type: event.type,
+        text: activityPlainText(item, snapshot),
+        tokens: usageAvailable ? sumPoints(evidence.points, event.seq, next) : null,
+      }
+    })
+    const windowStartSeq = recent.length > 0 ? recent[0].seq : exhausted.seq
+    const tokens = usageAvailable ? sumPoints(evidence.points, windowStartSeq, exhausted.seq) : null
+    beforeExhaustion = {
+      status: usageAvailable ? "measured" : "unavailable",
+      at: toNum(exhausted.at),
+      steps,
+      tokens,
+      note: usageAvailable
+        ? `取预算耗尽前最后 ${steps.length} 个非用量事件；每步之后的消耗按用量采样归属（估算）。`
+        : "预算耗尽前的事件可列出，但事件中没有正增量的用量采样，步骤消耗不可获得。",
+    }
+  }
+
+  // ---- potential waste: measure what the event stream actually has
+  const lockEvents = ordered.filter((event) => event.type === "file.locked")
+  const lockCounts = new Map<string, number>()
+  for (const event of lockEvents) {
+    const data = isRecord(event.data) ? event.data : {}
+    const path = toStr(data.path).replace(/\\/g, "/").trim() || "(未记录路径)"
+    lockCounts.set(path, (lockCounts.get(path) ?? 0) + 1)
+  }
+  const repeatedLocks = [...lockCounts.entries()].filter(([, count]) => count > 1)
+  const repeatedLockExtra = repeatedLocks.reduce((sum, [, count]) => sum + (count - 1), 0)
+  const pointBySeq = new Map<number, RunUsagePoint>()
+  for (const point of evidence.points) pointBySeq.set(point.seq, point)
+  let noOutputWindows = 0
+  let noOutputTokens = 0
+  let progressSeen = false
+  for (const event of ordered) {
+    if (event.type === "usage.sampled") {
+      const point = pointBySeq.get(event.seq)
+      if (point && point.delta > 0 && !progressSeen) {
+        noOutputWindows += 1
+        noOutputTokens += point.delta
+      }
+      progressSeen = false
+    } else if (RUN_PROGRESS_TYPES.has(event.type)) {
+      progressSeen = true
+    }
+  }
+  const hasUsageEvidence = evidence.points.length > 0
+  const waste: RunAnalysisWaste[] = [
+    {
+      key: "repeat_read",
+      label: "重复读取同一文件",
+      status: "unavailable",
+      count: null,
+      tokens: null,
+      detail: "现有事件没有逐次文件读取或工具调用明细，无法统计同一文件被重复读取的次数。",
+      suggestion: "建议在工具层记录每次文件读取（成员、路径、时间、内容哈希/长度），再按路径与内容哈希去重统计。",
+    },
+    {
+      key: "repeated_file_locks",
+      label: "重复锁定同一工作文件（可测代理）",
+      status: "measured",
+      count: repeatedLockExtra,
+      tokens: null,
+      detail:
+        lockEvents.length === 0
+          ? "事件中没有文件锁定记录。"
+          : repeatedLocks.length === 0
+            ? `共 ${lockEvents.length} 次文件锁定，未观察到同一路径被重复锁定。`
+            : `同一路径被重复锁定 ${repeatedLockExtra} 次：${previewList(repeatedLocks.map(([path, count]) => `${path}×${count}`))}。锁定只代表开始处理文件，不等于重复读取。`,
+      suggestion: null,
+    },
+    {
+      key: "repeat_observe",
+      label: "重复获取团队状态",
+      status: "unavailable",
+      count: null,
+      tokens: null,
+      detail: "现有事件没有 team_observe 工具调用记录，无法统计重复获取团队状态的次数。",
+      suggestion: "建议记录每次团队状态观察（成员、时间、是否带上次游标、返回内容是否变化），按无变化的连续观察计数。",
+    },
+    {
+      key: "repeat_test",
+      label: "重复执行相同测试",
+      status: "unavailable",
+      count: null,
+      tokens: null,
+      detail: "现有事件没有命令或测试执行记录，无法统计相同测试被重复执行的次数。",
+      suggestion: "建议记录每次 shell/测试执行的命令、工作目录与退出码，归一化命令后统计重复执行。",
+    },
+    {
+      key: "no_output_rounds",
+      label: "无有效产出的模型轮次（代理估算）",
+      status: hasUsageEvidence ? "estimated" : "unavailable",
+      count: hasUsageEvidence ? noOutputWindows : null,
+      tokens: hasUsageEvidence ? noOutputTokens : null,
+      detail: hasUsageEvidence
+        ? `精确的模型轮次不可获得（无逐次模型请求事件）；代理估算：${noOutputWindows} 个有消耗的用量采样窗口（共 ${formatInt(noOutputTokens)} tokens）内没有任何任务、消息或文件事件。`
+        : "没有用量采样事件，无法估算；精确的模型轮次本身不可获得（无逐次模型请求事件）。",
+      suggestion: "建议记录每次模型请求的起止时间与请求 ID，并关联对应工具调用或任务变更后精确判定。",
+    },
+  ]
+
+  let efficiency: RunAnalysisEfficiency
+  if (!hasUsageEvidence || tokensObserved <= 0) {
+    efficiency = {
+      status: "unavailable",
+      effectiveTokens: null,
+      wasteTokens: null,
+      effectiveShare: null,
+      basis: "缺少正增量的用量采样或总消耗为 0，无法计算有效工作与重复操作比例。",
+    }
+  } else {
+    const wasteTokens = Math.min(tokensObserved, noOutputTokens)
+    const effectiveTokens = Math.max(0, tokensObserved - wasteTokens)
+    efficiency = {
+      status: "estimated",
+      effectiveTokens,
+      wasteTokens,
+      effectiveShare: effectiveTokens / tokensObserved,
+      basis: "仅计入可估算的「无产出用量采样窗口」；重复读取、重复获取团队状态、重复执行测试因缺少工具调用明细标为不可获得，未计入，因此有效占比是上限估计。",
+    }
+  }
+
+  const firstSeq = ordered.length > 0 ? ordered[0].seq : null
+  const lastSeq = ordered.length > 0 ? ordered[ordered.length - 1].seq : null
+  const partialHistory =
+    (firstSeq !== null && firstSeq > 1) || (snapshot.eventSeq > 0 && (lastSeq ?? 0) < snapshot.eventSeq)
+  const coverage: RunAnalysisCoverage = {
+    eventCount: ordered.length,
+    usageSampleEvents: evidence.sampleEvents,
+    usagePoints: evidence.points.length,
+    firstSeq,
+    lastSeq,
+    snapshotEventSeq: snapshot.eventSeq,
+    partialHistory,
+    note:
+      ordered.length === 0
+        ? "没有可用事件：阶段划分、区间消耗与浪费分析均不可获得。"
+        : partialHistory
+          ? `事件历史可能不完整（起始序号 #${firstSeq ?? "?"}，快照序号 #${snapshot.eventSeq}）；早期阶段边界与消耗归属可能缺失。`
+          : `数据覆盖事件 #${firstSeq}–#${lastSeq}（共 ${ordered.length} 条，其中用量采样 ${evidence.sampleEvents} 次）。`,
+  }
+
+  const unavailable: RunAnalysisUnavailable[] = []
+  if (!hasBreakdown) unavailable.push({ key: "totals.breakdown", label: "总量 · 五项分项与模型输出", reason: totals.note })
+  for (const member of members) {
+    if (member.status === "unavailable") {
+      unavailable.push({ key: `member.${member.id}`, label: `成员 · ${member.name}`, reason: member.note || "缺少成员用量数据。" })
+    }
+  }
+  for (const phase of phases) {
+    if (phase.status === "unavailable") {
+      unavailable.push({ key: `phase.${phase.key}`, label: `执行阶段 · ${phase.label}`, reason: phase.note || "阶段数据不可获得。" })
+    }
+  }
+  for (const metric of [firstCodeModification, completionToVerification]) {
+    if (metric.status === "unavailable") unavailable.push({ key: `metric.${metric.key}`, label: metric.label, reason: metric.note })
+  }
+  if (beforeExhaustion.status === "unavailable") {
+    unavailable.push({ key: "exhaustion", label: "预算耗尽前最后几步", reason: beforeExhaustion.note })
+  }
+  for (const item of waste) {
+    if (item.status === "unavailable") unavailable.push({ key: `waste.${item.key}`, label: `潜在浪费 · ${item.label}`, reason: item.detail })
+  }
+  if (efficiency.status === "unavailable") unavailable.push({ key: "efficiency", label: "有效工作与重复操作比例", reason: efficiency.basis })
+
+  const notes = [
+    "总量、按成员用量与五项分项来自快照账本；事件中的用量采样（usage.sampled）用于按时间归属与补充估算。",
+    "执行阶段边界依次取真实事件：团队创建 → 首次认领任务（task.claimed）→ 首次锁定工作文件（file.locked）→ 首个任务完成提交（task.completed）→ 首次任务验证通过（task.verified）→ 分析结束。",
+    "阶段消耗按用量采样事件（usage.sampled）的团队增量归入其所在阶段；采样是批量的而不是逐次模型调用，因此阶段消耗与区间消耗均为估算。",
+    "首次代码修改以首次 file.locked 作为代理边界：现有事件不含逐次工具调用或文件写入明细。",
+    "重复读取文件、重复获取团队状态、重复执行相同测试因缺少工具调用事件标为不可获得，只给出采集建议，不编造数字。",
+    "无有效产出的模型轮次以「有消耗但期间没有任何任务/消息/文件事件的用量采样窗口」作为代理估算。",
+    "按成员逐轮模型调用的 Token 消耗不可获得：现有事件只有批量用量采样，没有逐次模型请求记录。",
+  ]
+  if (attributedTokens !== tokensObserved && hasUsageEvidence) {
+    notes.push(`阶段归属合计 ${formatInt(attributedTokens)} tokens，与总消耗 ${formatInt(tokensObserved)} 相差 ${formatInt(Math.max(0, tokensObserved - attributedTokens))}（采样缺失或账本迁移，未归入任何阶段）。`)
+  }
+  notes.push("不预估金额与预算耗尽时间；金额仅在快照提供来源时另行展示。")
+
+  return {
+    teamID: snapshot.teamID,
+    status: snapshot.status,
+    terminal: isTerminalStatus(snapshot.status),
+    totals,
+    members,
+    phases,
+    metrics: { firstCodeModification, completionToVerification },
+    beforeExhaustion,
+    waste,
+    efficiency,
+    coverage,
+    unavailable,
+    notes,
   }
 }
 

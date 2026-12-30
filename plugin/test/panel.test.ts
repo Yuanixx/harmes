@@ -1259,3 +1259,36 @@ test("conclusion text: terminal verdicts per deliverable state, null while activ
   const running = fixtureSnapshot("normal")
   assert.equal(buildConclusionText(running, { status: "none" }), null)
 })
+
+test("run analysis is part of every PanelView and keeps measured vs unavailable fields distinct", () => {
+  for (const fixture of PANEL_FIXTURES) {
+    const snapshot = normalizeSnapshot(fixture.snapshot, fixture.teamID)
+    const events = (fixture.events ?? []).map(normalizeEvent).filter((event): event is PanelEvent => event !== null)
+    const view = buildPanelView(snapshot, events)
+    assert.ok(view.analysis, `${fixture.id}: analysis view is built`)
+    assert.equal(view.analysis.totals.tokensObserved, snapshot.budget.tokensObserved)
+    assert.equal(view.analysis.phases.length, 5)
+    assert.ok(view.analysis.phases.every((phase) => phase.tokens === null || Number.isFinite(phase.tokens)))
+    if (!view.analysis.totals.hasBreakdown) {
+      assert.equal(view.analysis.totals.cacheRead, null)
+      assert.equal(view.analysis.totals.generated, null)
+      assert.ok(view.analysis.unavailable.some((item) => item.key === "totals.breakdown"))
+    } else {
+      const partSum = view.analysis.totals.parts.reduce((sum, part) => sum + part.value, 0)
+      assert.equal(partSum, view.analysis.totals.breakdownSum)
+    }
+    assert.ok(view.analysis.waste.some((item) => item.key === "repeat_read" && item.status === "unavailable" && !!item.suggestion))
+  }
+
+  // Fixture-backed numbers agree with the snapshot ledger (no invented split or ratio).
+  const freetier = buildPanelView(fixtureSnapshot("freetier"), fixtureEvents("freetier")).analysis
+  assert.equal(freetier.totals.tokensObserved, 200_308)
+  assert.equal(freetier.totals.cacheRead, 160_256)
+  assert.equal(freetier.efficiency.status, "estimated")
+  assert.ok(freetier.efficiency.effectiveTokens! + freetier.efficiency.wasteTokens! === 200_308)
+
+  const legacy = buildPanelView(fixtureSnapshot("legacy-minimal"), fixtureEvents("legacy-minimal")).analysis
+  assert.equal(legacy.totals.hasBreakdown, false)
+  assert.equal(legacy.efficiency.status, "unavailable")
+  assert.equal(legacy.metrics.firstCodeModification.tokens, null)
+})
