@@ -61,6 +61,8 @@ export interface PanelUiState {
   taskHintsOnly: boolean
   taskStatusFilter: TaskStatusFilter
   showDependencyGraph: boolean
+  /** True when the user expanded the truncated team objective on the home header. */
+  objectiveExpanded: boolean
   expandedActivityKey: string | null
   activityMember: string
   activityKind: ActivityKind | "all"
@@ -128,6 +130,7 @@ export class PanelController {
   private taskHintsOnly = false
   private taskStatusFilter: TaskStatusFilter = "all"
   private showDependencyGraph = false
+  private objectiveExpanded = false
   private expandedActivityKey: string | null = null
   private activityMember = "all"
   private activityKind: ActivityKind | "all" = "all"
@@ -198,6 +201,7 @@ export class PanelController {
       taskHintsOnly: this.taskHintsOnly,
       taskStatusFilter: this.taskStatusFilter,
       showDependencyGraph: this.showDependencyGraph,
+      objectiveExpanded: this.objectiveExpanded,
       expandedActivityKey: this.expandedActivityKey,
       activityMember: this.activityMember,
       activityKind: this.activityKind,
@@ -290,6 +294,7 @@ export class PanelController {
     this.taskDetailOpen = false
     this.selectedMemberID = null
     this.expandedActivityKey = null
+    this.objectiveExpanded = false
   }
 
   /** Releases data when the panel closes; a later open reloads from scratch. */
@@ -824,6 +829,12 @@ export class PanelController {
 
   toggleDependencyGraph(): void {
     this.showDependencyGraph = !this.showDependencyGraph
+    this.touch()
+  }
+
+  /** Expands or collapses the full team objective behind the short home title. */
+  toggleObjective(): void {
+    this.objectiveExpanded = !this.objectiveExpanded
     this.touch()
   }
 

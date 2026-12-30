@@ -292,6 +292,22 @@ test("controller: team switcher only lists this session's teams; switching loads
   assert.equal(controller.state().screen, "acceptance")
 })
 
+test("controller: toggleObjective flips the expanded flag; switching team resets it", async () => {
+  const manager = getFixture("normal")!
+  const free = getFixture("freetier")!
+  const { controller } = await open(null, { fixtures: [manager, free], session: manager.viewerSessionID })
+  assert.equal(controller.state().objectiveExpanded, false)
+  controller.toggleObjective()
+  assert.equal(controller.state().objectiveExpanded, true)
+  controller.toggleObjective()
+  assert.equal(controller.state().objectiveExpanded, false)
+
+  controller.toggleObjective()
+  assert.equal(controller.state().objectiveExpanded, true)
+  await controller.switchTeam(free.teamID!)
+  assert.equal(controller.state().objectiveExpanded, false)
+})
+
 test("controller: release() frees data and a later open reloads from scratch", async () => {
   const fixture = getFixture("normal")!
   const { controller } = await open(fixture)

@@ -212,6 +212,16 @@ test("indicator model: terminal and paused states override counters", () => {
   assert.equal(paused.tone, "warning")
   assert.match(paused.title, /原因 等待用户确认/)
 
+  const finalizing = buildIndicatorView([summary({ status: "finalizing" })])!
+  assert.equal(finalizing.label, "正在结算")
+  assert.equal(finalizing.tone, "accent")
+  assert.match(finalizing.title, /正在结算/)
+
+  const failed = buildIndicatorView([summary({ status: "failed" })])!
+  assert.equal(failed.label, "执行失败")
+  assert.equal(failed.tone, "danger")
+  assert.match(failed.title, /执行失败/)
+
   const unknown = buildIndicatorView([summary({ status: "mystery" })])!
   assert.equal(unknown.label, "mystery")
   assert.equal("tone" in unknown, false)

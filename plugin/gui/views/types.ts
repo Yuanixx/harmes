@@ -24,6 +24,7 @@ export interface RenderActions {
   toggleTaskHintsOnly(): void
   clearTaskFilters(): void
   toggleDependencyGraph(): void
+  toggleObjective(): void
   setActivityMember(memberID: string): void
   setActivityKind(kind: ActivityKind | "all"): void
   setActivityTask(taskID: string | null): void

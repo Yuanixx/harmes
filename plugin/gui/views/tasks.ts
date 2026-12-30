@@ -5,6 +5,8 @@
 
 import {
   taskStatusView,
+  formatClock,
+  isMergedTask,
   type PanelSnapshot,
   type TaskCard,
   type TaskOverlap,
@@ -23,7 +25,7 @@ import {
 } from "./shared.ts"
 
 function statusLabelOf(task: TaskCard): string {
-  return taskStatusView(task.status).label
+  return taskStatusView(task.status, task.closure).label
 }
 
 function naturalHints(task: TaskCard, snapshot: PanelSnapshot): string[] {
@@ -53,12 +55,15 @@ export function renderTasks(ctx: RenderContext, snapshot: PanelSnapshot): UiNode
   const filtered = cards.filter((card) =>
     matchesFilters(card, state.taskOwnerFilter, state.taskStatusFilter, state.taskHintsOnly, snapshot),
   )
-  const selected = state.selectedTaskID ? cards.find((card) => card.id === state.selectedTaskID) ?? null : null
+  const selected = state.selectedTaskID
+    ? [...cards, ...tasksView.closed].find((card) => card.id === state.selectedTaskID) ?? null
+    : null
   const wide = ctx.width >= DETAIL_STACK_BELOW
   const showDetail = selected !== null && (state.taskDetailOpen || wide)
 
   const listNodes = buildListNodes(ctx, snapshot, cards, filtered)
-  const detailNodes = selected ? buildDetailNodes(ctx, snapshot, selected, filtered.some((card) => card.id === selected.id)) : []
+  const visibleInFilter = selected !== null && (selected.status === "cancelled" || filtered.some((card) => card.id === selected.id))
+  const detailNodes = selected ? buildDetailNodes(ctx, snapshot, selected, visibleInFilter) : []
 
   if (wide && showDetail && selected) {
     return ui.row(
@@ -81,11 +86,14 @@ function buildListNodes(ctx: RenderContext, snapshot: PanelSnapshot, cards: Task
   const filterActive = state.taskOwnerFilter !== "all" || state.taskStatusFilter !== "all" || state.taskHintsOnly
   const hintCount = cards.filter((card) => naturalHints(card, snapshot).length > 0).length
 
+  const summary = filterActive
+    ? `显示 ${filtered.length} / 全部 ${counts.total} · 已提交 ${counts.submitted}/${counts.total} · 已验证 ${counts.verified}/${counts.total}`
+    : `全部 ${counts.total} · 已提交 ${counts.submitted}/${counts.total} · 已验证 ${counts.verified}/${counts.total}`
   nodes.push(
     ui.row(
       { w: "full", align: "center", gap: 6, wrap: true },
       [
-        ui.text(filterActive ? `显示 ${filtered.length} / 全部 ${cards.length}` : `全部 ${cards.length}`, {
+        ui.text(summary, {
           size: 12,
           color: "text-weak",
           grow: 1,
@@ -135,13 +143,11 @@ function buildListNodes(ctx: RenderContext, snapshot: PanelSnapshot, cards: Task
 
   if (cards.length === 0) {
     nodes.push(emptyLine(ui, "团队还没有任务。"))
-    return nodes
-  }
-  if (filtered.length === 0) {
+  } else if (filtered.length === 0) {
     nodes.push(emptyLine(ui, "没有符合筛选的任务。"))
   } else {
     for (const card of filtered) {
-      const status = taskStatusView(card.status)
+      const status = taskStatusView(card.status, card.closure)
       const hints = naturalHints(card, snapshot)
       const selected = state.selectedTaskID === card.id
       nodes.push(
@@ -174,7 +180,8 @@ function buildListNodes(ctx: RenderContext, snapshot: PanelSnapshot, cards: Task
     }
   }
 
-  if (state.selectedTaskID && !filtered.some((card) => card.id === state.selectedTaskID)) {
+  const selectedClosed = state.selectedTaskID ? tasksView.closed.some((card) => card.id === state.selectedTaskID) : false
+  if (state.selectedTaskID && !selectedClosed && !filtered.some((card) => card.id === state.selectedTaskID)) {
     nodes.push(
       ui.row(
         { w: "full", align: "center", gap: 6, wrap: true, py: 4 },
@@ -184,6 +191,47 @@ function buildListNodes(ctx: RenderContext, snapshot: PanelSnapshot, cards: Task
         ],
       ),
     )
+  }
+
+  if (tasksView.closed.length > 0) {
+    nodes.push(divider(ui, { my: 4 }))
+    nodes.push(sectionLabel(ui, `已合并/已撤销 ${tasksView.closed.length}`))
+    nodes.push(metaText(ui, "已合并或已撤销的任务不计入进度与已验证统计，仅保留查阅。", { wrap: true }))
+    for (const card of tasksView.closed) {
+      const status = taskStatusView(card.status, card.closure)
+      const closure = card.closure
+      const operatorName =
+        snapshot.members.find((member) => member.id === closure?.by)?.name ?? closure?.by ?? "未记录"
+      const merged = isMergedTask(card)
+      const targetTitle = closure?.supersededBy
+        ? snapshot.tasks.find((task) => task.id === closure.supersededBy)?.title ?? closure.supersededBy
+        : null
+      const subParts: string[] = []
+      if (merged) subParts.push(`→ ${targetTitle ?? closure!.supersededBy}`)
+      subParts.push(`操作者 ${operatorName}`)
+      if (closure?.reason) subParts.push(`原因：${closure.reason}`)
+      nodes.push(
+        navRow(ctx, {
+          label: `任务：${card.title}，${status.label}`,
+          onPress: () => actions.selectTask(card.id),
+          selected: state.selectedTaskID === card.id,
+          align: "start",
+          py: 6,
+          children: [
+            ui.col({ grow: 1, gap: 2 }, [
+              ui.text(card.title, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
+              ui.row(
+                { w: "full", align: "center", gap: 6, wrap: true },
+                [
+                  ui.text(status.label, { size: 12, color: toneColor(status.tone) }),
+                  ...subParts.map((part) => ui.text(`· ${part}`, { size: 12, color: "text-weak", wrap: true })),
+                ],
+              ),
+            ]),
+          ],
+        }),
+      )
+    }
   }
 
   if (tasksView.edges.length > 0) {
@@ -234,6 +282,7 @@ function buildDependencyNodes(
   return edges.map((edge) => {
     const from = cards.find((card) => card.id === edge.from)
     const to = cards.find((card) => card.id === edge.to)
+    const toStatus = taskStatusView(to?.status ?? "open", to?.closure)
     return navRow(ctx, {
       label: `依赖 ${edge.from} → ${edge.to}${edge.pending ? "，尚未满足" : ""}`,
       onPress: () => actions.openTask(edge.to),
@@ -241,7 +290,7 @@ function buildDependencyNodes(
       children: [
         ui.col({ grow: 1, gap: 1 }, [
           ui.text(`${from?.title ?? edge.from} → ${to?.title ?? edge.to}`, { size: 12, color: "text-base", wrap: true }),
-          ui.text(edge.pending ? "尚未满足" : "已满足", { size: 12, color: edge.pending ? "status-warning" : "text-weaker" }),
+          ui.text(`${edge.pending ? "尚未满足" : "已满足"} · ${toStatus.label}`, { size: 12, color: edge.pending ? "status-warning" : "text-weaker" }),
         ]),
       ],
     })
@@ -251,7 +300,7 @@ function buildDependencyNodes(
 function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: TaskCard, visibleInFilter: boolean): UiNode[] {
   const { ui, view, actions } = ctx
   const nodes: UiNode[] = []
-  const status = taskStatusView(card.status)
+  const status = taskStatusView(card.status, card.closure)
 
   if (!visibleInFilter) {
     nodes.push(
@@ -301,7 +350,7 @@ function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: Tas
   } else {
     for (const depID of card.deps) {
       const dep = snapshot.tasks.find((task) => task.id === depID)
-      const depStatus = taskStatusView(dep?.status ?? "open")
+      const depStatus = taskStatusView(dep?.status ?? "open", dep?.closure)
       nodes.push(
         navRow(ctx, {
           label: `前置任务 ${depID}：${dep?.title ?? depID}，${depStatus.label}`,
@@ -356,6 +405,55 @@ function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: Tas
     } else {
       nodes.push(metaText(ui, "尚未通过其他成员验证；未验证任务不计入已完成。", { wrap: true }))
     }
+  } else if (card.status === "cancelled") {
+    const closure = card.closure
+    const operatorName = snapshot.members.find((member) => member.id === closure?.by)?.name ?? closure?.by ?? "未记录"
+    nodes.push(sectionLabel(ui, "合并/撤销记录"))
+    nodes.push(
+      ui.row(
+        { w: "full", align: "center", gap: 6, wrap: true },
+        [ui.text(status.label, { size: 12, color: toneColor(status.tone) })],
+      ),
+    )
+    nodes.push(
+      keyValue(ui, "操作者", operatorName, { color: closure?.by ? "text-base" : "status-warning", labelW: 76 }),
+    )
+    nodes.push(
+      keyValue(ui, "原因", closure?.reason || "未记录", {
+        color: closure?.reason ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
+    nodes.push(
+      keyValue(ui, "证据", closure?.evidence || "未记录", {
+        mono: true,
+        color: closure?.evidence ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
+    if (closure?.supersededBy) {
+      const target = snapshot.tasks.find((task) => task.id === closure.supersededBy)
+      const targetLabel = target?.title ?? closure.supersededBy
+      nodes.push(
+        navRow(ctx, {
+          label: `合并目标：${targetLabel}`,
+          onPress: () => actions.openTask(closure.supersededBy!),
+          py: 4,
+          children: [
+            ui.col({ grow: 1, gap: 1 }, [
+              ui.text("合并目标", { size: 12, color: "text-weak" }),
+              ui.text(targetLabel, { size: 12, color: "text-base", wrap: true, ...(target ? {} : { mono: true }) }),
+            ]),
+          ],
+        }),
+      )
+    }
+    nodes.push(
+      keyValue(ui, "时间", closure?.at ? formatClock(closure.at) : "未记录", {
+        color: closure?.at ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
   } else {
     nodes.push(emptyLine(ui, "任务尚未完成，暂无完成摘要与验证信息。"))
   }
@@ -387,7 +485,7 @@ function renderOverlap(ctx: RenderContext, snapshot: PanelSnapshot, card: TaskCa
   const otherID = overlap.a === card.id ? overlap.b : overlap.a
   const other = snapshot.tasks.find((task) => task.id === otherID)
   const otherTitle = other?.title || (overlap.a === card.id ? overlap.titles.b : overlap.titles.a) || otherID
-  const otherStatus = taskStatusView(other?.status ?? "open")
+  const otherStatus = taskStatusView(other?.status ?? "open", other?.closure)
   return ui.col(
     { w: "full", gap: 4, pt: 6, pb: 4 },
     [

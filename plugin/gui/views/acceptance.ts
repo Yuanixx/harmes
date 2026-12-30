@@ -27,7 +27,15 @@ export function renderAcceptance(ctx: RenderContext, result: ResultView): UiNode
     ),
   )
 
-  if (result.conclusionsDiffer) {
+  if (result.conclusion) {
+    nodes.push(
+      ui.text(result.conclusion, {
+        size: 13,
+        color: result.conclusionsDiffer ? "status-warning" : "text-base",
+        wrap: true,
+      }),
+    )
+  } else if (result.conclusionsDiffer) {
     nodes.push(
       ui.text(`两行结论不同，分别成立：团队执行为「${result.teamExecution.statusLabel}」，交付验收为「${deliverables.status === "passed" ? "通过" : deliverables.status === "failed" ? "未通过" : deliverables.label}」。`, {
         size: 12,

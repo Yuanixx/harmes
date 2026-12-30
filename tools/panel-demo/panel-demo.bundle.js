@@ -27,7 +27,7 @@ __define("model", () => {
 
                                                                                    
                                                          
-                                                                                              
+                                                                                                                        
 
                                  
                
@@ -74,6 +74,29 @@ __define("model", () => {
                    
                      
                          
+                                                                                                 
+                       
+ 
+
+                              
+            
+            
+                
+                  
+                                                                                             
+                       
+ 
+
+/** Settlement bookkeeping the runtime exposes while a team is `finalizing`. */
+                                  
+                    
+                     
+                                                                                                  
+                                   
+                          
+                    
+                  
+                      
  
 
                                 
@@ -162,6 +185,8 @@ __define("model", () => {
                                 
                                                 
                                                                                     
+                                                                                 
+                              
                                                                                                    
                                                                    
                   
@@ -194,7 +219,7 @@ __define("model", () => {
            
                    
                   
-                                                                                           
+                                                                                                               
                     
                    
    
@@ -318,15 +343,17 @@ function breakdownTotal(b                )         {
 }
 
 function isTerminalStatus(status        )          {
-  return status === "completed" || status === "cancelled" || status === "budget_exhausted"
+  return status === "completed" || status === "cancelled" || status === "budget_exhausted" || status === "failed"
 }
 
 const STATUS_LABELS                                                = {
   running: { label: "运行中", tone: "accent" },
   paused: { label: "已暂停", tone: "warning" },
+  finalizing: { label: "正在结算", tone: "accent" },
   completed: { label: "已完成", tone: "success" },
   cancelled: { label: "已取消", tone: "neutral" },
   budget_exhausted: { label: "预算耗尽", tone: "danger" },
+  failed: { label: "执行失败", tone: "danger" },
 }
 
 function statusView(status        )                                                   {
@@ -359,7 +386,7 @@ const INDICATOR_BUDGET_DANGER_RATIO = 0.95
  * - `null` hides the pill (no visible team, forbidden or offline).
  * - `teams` arrives already scoped by `panelAccess(sessionID)` and sorted manager-first /
  *   newest-first by the server, so `teams[0]` matches the panel's default team.
- * - Priority: terminal states (预算耗尽 / 已取消 / 已完成) > 已暂停 > 成员异常 > 预算临近
+ * - Priority: terminal states (预算耗尽 / 已取消 / 已完成 / 执行失败) > 正在结算 > 已暂停 > 成员异常 > 预算临近
  *   > 待验证 > 疑似重叠 > 运行中. Only `panelScope` fields are read; no snapshot is fetched.
  */
 function buildIndicatorView(
@@ -406,6 +433,14 @@ function buildIndicatorView(
     label = "已完成"
     shortLabel = label
     tone = "success"
+  } else if (statusCode === "failed") {
+    label = "执行失败"
+    shortLabel = label
+    tone = "danger"
+  } else if (statusCode === "finalizing") {
+    label = "正在结算"
+    shortLabel = label
+    tone = "accent"
   } else if (statusCode === "paused") {
     label = "已暂停"
     shortLabel = label
@@ -480,7 +515,25 @@ const TASK_STATUS                                                = {
   verified: { label: "已验证", tone: "success" },
 }
 
-function taskStatusView(status        )                                {
+/** Only the four working statuses count toward progress; closed tasks are excluded. */
+function isActiveTask(task                    )          {
+  return task.status !== "cancelled"
+}
+
+/** A cancelled task that was merged into another task (closure.supersededBy). */
+function isMergedTask(task                                           )          {
+  return task.status === "cancelled" && !!task.closure?.supersededBy
+}
+
+/** A cancelled task that was withdrawn without a merge target. */
+function isRevokedTask(task                                           )          {
+  return task.status === "cancelled" && !task.closure?.supersededBy
+}
+
+function taskStatusView(status        , closure              )                                {
+  if (status === "cancelled") {
+    return closure?.supersededBy ? { label: "已合并", tone: "neutral" } : { label: "已撤销", tone: "neutral" }
+  }
   return TASK_STATUS[status] ?? { label: status || "未知", tone: "neutral" }
 }
 
@@ -523,18 +576,33 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
     }
   })
   const tasksRaw = Array.isArray(record.tasks) ? record.tasks : []
-  const tasks              = tasksRaw.filter(isRecord).map((t) => ({
-    id: toStr(t.id),
-    title: toStr(t.title, "(无标题)"),
-    status: toStr(t.status, "open"),
-    ...(typeof t.owner === "string" ? { owner: t.owner } : {}),
-    createdBy: toStr(t.createdBy),
-    deps: toStrArray(t.deps),
-    ...(typeof t.summary === "string" ? { summary: t.summary } : {}),
-    ...(typeof t.evidence === "string" ? { evidence: t.evidence } : {}),
-    ...(typeof t.verifiedBy === "string" ? { verifiedBy: t.verifiedBy } : {}),
-    ...(typeof t.verifyEvidence === "string" ? { verifyEvidence: t.verifyEvidence } : {}),
-  }))
+  const tasks              = tasksRaw.filter(isRecord).map((t) => {
+    const closureRaw = isRecord(t.closure) ? t.closure : undefined
+    const closure                          = closureRaw
+      ? {
+          by: toStr(closureRaw.by),
+          at: toNum(closureRaw.at),
+          reason: toStr(closureRaw.reason),
+          evidence: toStr(closureRaw.evidence),
+          ...(typeof closureRaw.supersededBy === "string" && closureRaw.supersededBy.length > 0
+            ? { supersededBy: closureRaw.supersededBy }
+            : {}),
+        }
+      : undefined
+    return {
+      id: toStr(t.id),
+      title: toStr(t.title, "(无标题)"),
+      status: toStr(t.status, "open"),
+      ...(typeof t.owner === "string" ? { owner: t.owner } : {}),
+      createdBy: toStr(t.createdBy),
+      deps: toStrArray(t.deps),
+      ...(typeof t.summary === "string" ? { summary: t.summary } : {}),
+      ...(typeof t.evidence === "string" ? { evidence: t.evidence } : {}),
+      ...(typeof t.verifiedBy === "string" ? { verifiedBy: t.verifiedBy } : {}),
+      ...(typeof t.verifyEvidence === "string" ? { verifyEvidence: t.verifyEvidence } : {}),
+      ...(closure ? { closure } : {}),
+    }
+  })
   const budgetRaw = isRecord(record.budget) ? record.budget : {}
   const ledger = isRecord(budgetRaw.usage) ? budgetRaw.usage : undefined
   const budgetBreakdown = normalizeBreakdown(ledger?.breakdown) ?? normalizeBreakdown(budgetRaw.breakdown)
@@ -658,6 +726,20 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
           ...(typeof costRaw.source === "string" ? { source: costRaw.source } : {}),
         }
       : undefined
+  const settlementRaw = isRecord(record.settlement) ? record.settlement : undefined
+  const settlement                              = settlementRaw
+    ? {
+        ...(typeof settlementRaw.startedAt === "number" ? { startedAt: settlementRaw.startedAt } : {}),
+        ...(typeof settlementRaw.baseReason === "string" ? { baseReason: settlementRaw.baseReason } : {}),
+        ...(settlementRaw.executionStopped === true || settlementRaw.executionStopped === false || settlementRaw.executionStopped === null
+          ? { executionStopped: settlementRaw.executionStopped                   }
+          : {}),
+        ...(typeof settlementRaw.usageConfirmed === "boolean" ? { usageConfirmed: settlementRaw.usageConfirmed } : {}),
+        ...(typeof settlementRaw.assurance === "string" ? { assurance: settlementRaw.assurance } : {}),
+        ...(typeof settlementRaw.outcome === "string" ? { outcome: settlementRaw.outcome } : {}),
+        ...(typeof settlementRaw.finalizedAt === "number" ? { finalizedAt: settlementRaw.finalizedAt } : {}),
+      }
+    : undefined
   return {
     teamID,
     status: toStr(record.status, "running"),
@@ -683,6 +765,7 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
         }
       : {}),
     ...(usageCost ? { usageCost } : {}),
+    ...(settlement ? { settlement } : {}),
     eventSeq: Math.max(0, toNum(record.eventSeq)),
     createdAt: toNum(record.createdAt),
     updatedAt: toNum(record.updatedAt),
@@ -916,7 +999,21 @@ function buildMembers(snapshot               )               {
 
                             
                                                                                                                     
-                                                                                          
+                                                                                        
+           
+                 
+                
+                   
+                
+                    
+                                                                           
+                     
+                     
+                  
+                   
+   
+                                                                                                    
+                    
                                                               
                                                                          
                          
@@ -931,11 +1028,23 @@ function buildTasks(snapshot               )            {
     overlapMap.set(overlap.a, [...(overlapMap.get(overlap.a) ?? []), overlap.b])
     overlapMap.set(overlap.b, [...(overlapMap.get(overlap.b) ?? []), overlap.a])
   }
+  // Follow merge chains (a merged task points at its replacement) so dependencies never resolve
+  // to a closed task.
+  const resolveTask = (id        )                        => {
+    let current = byID.get(id)
+    for (let hop = 0; current && current.status === "cancelled" && current.closure?.supersededBy && hop < 8; hop++) {
+      const next = byID.get(current.closure.supersededBy)
+      if (!next || next === current) break
+      current = next
+    }
+    return current
+  }
+  const isDepPending = (dep        )          => {
+    const target = resolveTask(dep)
+    return !target || (target.status !== "done" && target.status !== "verified")
+  }
   const cards             = snapshot.tasks.map((task) => {
-    const depsPending = task.deps.filter((dep) => {
-      const target = byID.get(dep)
-      return !target || (target.status !== "done" && target.status !== "verified")
-    })
+    const depsPending = task.deps.filter((dep) => isDepPending(dep))
     const ownerOffline = !!task.owner && memberStatus.get(task.owner) === "offline"
     const hints           = []
     if (task.status === "open" && depsPending.length > 0) hints.push(`依赖未满足：${depsPending.join(", ")}`)
@@ -960,6 +1069,8 @@ function buildTasks(snapshot               )            {
       locks: snapshot.fileLocks.filter((lock) => lock.taskID === task.id).map((lock) => lock.path),
     }
   })
+  const active = cards.filter(isActiveTask)
+  const closed = cards.filter((task) => task.status === "cancelled")
   const statusOrder                                                  = ["open", "claimed", "done", "verified"]
   const columns = statusOrder.map((status) => {
     const meta = taskStatusView(status)
@@ -967,21 +1078,28 @@ function buildTasks(snapshot               )            {
       status,
       label: meta.label,
       tone: meta.tone,
-      tasks: cards.filter((task) => (TASK_STATUS[task.status] ? task.status : "open") === status),
+      // Unknown statuses are NOT folded into "open": only the literal status matches a column.
+      tasks: active.filter((task) => task.status === status),
     }
   })
+  const done = active.filter((t) => t.status === "done").length
+  const verified = active.filter((t) => t.status === "verified").length
   const counts = {
-    total: snapshot.tasks.length,
-    open: cards.filter((t) => t.status === "open").length,
-    claimed: cards.filter((t) => t.status === "claimed").length,
-    done: cards.filter((t) => t.status === "done").length,
-    verified: cards.filter((t) => t.status === "verified").length,
+    total: active.length,
+    open: active.filter((t) => t.status === "open").length,
+    claimed: active.filter((t) => t.status === "claimed").length,
+    done,
+    verified,
+    submitted: done + verified,
+    cancelled: closed.length,
+    merged: closed.filter(isMergedTask).length,
+    revoked: closed.filter(isRevokedTask).length,
   }
   const edges                     = []
   for (const task of snapshot.tasks) {
+    if (!isActiveTask(task)) continue
     for (const dep of task.deps) {
-      const target = byID.get(dep)
-      edges.push({ from: dep, to: task.id, pending: !target || (target.status !== "done" && target.status !== "verified") })
+      edges.push({ from: dep, to: task.id, pending: isDepPending(dep) })
     }
   }
   const locks = snapshot.fileLocks.map((lock) => ({
@@ -989,7 +1107,7 @@ function buildTasks(snapshot               )            {
     ownerName: memberName.get(lock.owner) ?? lock.owner,
     ...(lock.taskID && byID.get(lock.taskID) ? { taskTitle: byID.get(lock.taskID) .title } : {}),
   }))
-  return { columns, counts, edges, locks, overlaps: snapshot.overlaps }
+  return { columns, counts, closed, edges, locks, overlaps: snapshot.overlaps }
 }
 
 // ------------------------------------------------------------------ diagnostics (separate from real state)
@@ -1209,14 +1327,14 @@ function buildAttention(snapshot               , events               = [])     
   }
 
   if (status.terminal) {
-    const unfinished = snapshot.tasks.filter((task) => task.status !== "verified")
+    const unfinished = snapshot.tasks.filter((task) => isActiveTask(task) && task.status !== "verified")
     if (unfinished.length > 0) {
       items.push({
         id: "tasks:unfinished",
         severity: "medium",
         tone: "warning",
         title: `${unfinished.length} 项任务未通过验证`,
-        detail: `未验证任务：${unfinished.map((task) => `「${task.title}」（${taskStatusView(task.status).label}）`).join("、")}。`,
+        detail: `未验证任务：${unfinished.map((task) => `「${task.title}」（${taskStatusView(task.status, task.closure).label}）`).join("、")}。`,
         target: { screen: "tasks" },
       })
     }
@@ -1859,7 +1977,11 @@ function buildActivity(snapshot               , events              , filter    
                    
                        
                          
+                                                                                 
+                          
                       
+                          
+                       
                                                                                                          
                
                                                                   
@@ -1896,19 +2018,56 @@ function buildActivity(snapshot               , events              , filter    
    
                                                                                             
                             
+                                                                                                                 
+                           
                      
  
+
+/** Builds the one-sentence terminal conclusion from real state only (never from templates alone). */
+function buildConclusionText(
+  snapshot               ,
+  deliverables                                            ,
+)                {
+  if (!isTerminalStatus(snapshot.status)) return null
+  const active = snapshot.tasks.filter(isActiveTask)
+  const verified = active.filter((task) => task.status === "verified").length
+  const pending = active.length - verified
+  const delivery =
+    deliverables.status === "passed"
+      ? "交付物已通过独立验收"
+      : deliverables.status === "failed"
+        ? "交付物未通过独立验收"
+        : deliverables.status === "mixed"
+          ? "交付物只有部分通过独立验收"
+          : deliverables.status === "insufficient"
+            ? "交付物验收证据不足"
+            : "尚无独立验收记录"
+  let execution        
+  if (snapshot.status === "completed") {
+    execution = pending > 0 ? `团队已结束，仍有 ${pending} 项任务未完成互验` : "团队已完成全部互验"
+  } else if (snapshot.status === "budget_exhausted") {
+    execution = pending > 0 ? `预算耗尽时，团队还有 ${pending} 项任务未完成互验` : "团队因预算耗尽结束"
+  } else if (snapshot.status === "cancelled") {
+    execution = "团队已取消"
+  } else if (snapshot.status === "failed") {
+    execution = snapshot.reason ? `团队执行失败（${snapshot.reason}）` : "团队执行失败"
+  } else {
+    execution = `团队${statusView(snapshot.status).label}`
+  }
+  return `${delivery}；${execution}。`
+}
 
 function buildResultView(snapshot               , events               = [])             {
   const status = statusView(snapshot.status)
   const budget = buildBudget(snapshot, events)
-  const unfinished = snapshot.tasks
+  const activeTasks = snapshot.tasks.filter(isActiveTask)
+  const unfinished = activeTasks
     .filter((task) => task.status !== "verified")
     .map((task) => ({
       id: task.id,
       title: task.title,
       status: task.status,
-      statusLabel: taskStatusView(task.status).label,
+      statusLabel: taskStatusView(task.status, task.closure).label,
       ...(task.owner ? { owner: task.owner } : {}),
     }))
   const deliveredHistory = events.filter((event) => event.type === "team.result_delivered")
@@ -2003,8 +2162,11 @@ function buildResultView(snapshot               , events               = [])    
       ...(snapshot.reason ? { reason: snapshot.reason } : {}),
       ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
       rewardLabel: snapshot.reward === undefined ? "—" : String(snapshot.reward),
-      verifiedTasks: snapshot.tasks.filter((task) => task.status === "verified").length,
-      totalTasks: snapshot.tasks.length,
+      verifiedTasks: activeTasks.filter((task) => task.status === "verified").length,
+      submittedTasks: activeTasks.filter((task) => task.status === "done" || task.status === "verified").length,
+      totalTasks: activeTasks.length,
+      cancelledTasks: snapshot.tasks.length - activeTasks.length,
+      mergedTasks: snapshot.tasks.filter(isMergedTask).length,
       unfinished,
       delivery,
       terminalKey: status.terminal ? `${snapshot.teamID}:terminal:${snapshot.status}` : "",
@@ -2024,6 +2186,7 @@ function buildResultView(snapshot               , events               = [])    
     },
     resource,
     conclusionsDiffer,
+    conclusion: buildConclusionText(snapshot, { status: deliverableStatus }),
     summaryText: "",
   }
   result.summaryText = buildCopySummary(snapshot, result)
@@ -2051,6 +2214,10 @@ function buildCopySummary(snapshot               , result            )         {
     lines.push(`未完成：${result.teamExecution.unfinished.map((task) => `${task.id}（${task.statusLabel}）`).join("、")}`)
   }
   lines.push(`独立交付验收：${result.deliverables.label}`)
+  if (result.conclusion) lines.push(`结论：${result.conclusion}`)
+  if (result.teamExecution.cancelledTasks > 0) {
+    lines.push(`已合并/已撤销：${result.teamExecution.cancelledTasks} 项（不计入进度）`)
+  }
   lines.push(
     `资源：tokens ${formatInt(snapshot.budget.tokensObserved)} / ${formatInt(snapshot.budget.tokenBudget)}（${budget.percentLabel}）· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`,
   )
@@ -2662,11 +2829,13 @@ function summarizeSnapshot(
       members: snapshot.members.length,
       online: snapshot.members.filter((m) => m.status !== "offline").length,
       tasks: {
-        total: snapshot.tasks.length,
+        // Same active-task scope as the server's panelScope (cancelled tasks never count).
+        total: snapshot.tasks.filter(isActiveTask).length,
         open: snapshot.tasks.filter((t) => t.status === "open").length,
         claimed: snapshot.tasks.filter((t) => t.status === "claimed").length,
         done: snapshot.tasks.filter((t) => t.status === "done").length,
         verified: snapshot.tasks.filter((t) => t.status === "verified").length,
+        cancelled: snapshot.tasks.filter((t) => t.status === "cancelled").length,
       },
       overlaps: snapshot.overlaps.length,
       ...(unread !== undefined ? { unread } : {}),
@@ -2842,7 +3011,7 @@ function createFixtureDataSource(fixtures                ) {
   return api
 }
 
-return { EventStreamSync, INDICATOR_BUDGET_DANGER_RATIO, INDICATOR_BUDGET_WARN_RATIO, INDICATOR_ICON, KNOWN_EVENT_TYPES, RequestGuard, ScopedCache, TERMINAL_NOTICE_NOTE, TerminalNoticeTracker, activityPlainText, breakdownTotal, buildActivity, buildActivityItems, buildAttention, buildBudget, buildCopySummary, buildIndicatorView, buildMembers, buildOverview, buildPanelView, buildResultView, buildTasks, createFixtureDataSource, createRpcDataSource, decodeRpcResponse, dedupeEvents, diagnose, eventKind, formatClock, formatCompactTokens, formatDuration, formatInt, formatModel, formatPercent, formatRelativeTime, isAuthErrorMessage, isHomeActivity, isTerminalStatus, memberStatusView, mergeEvents, normalizeBreakdown, normalizeEvent, normalizeSnapshot, redactSummary, statusView, summarizeSnapshot, taskStatusView }
+return { EventStreamSync, INDICATOR_BUDGET_DANGER_RATIO, INDICATOR_BUDGET_WARN_RATIO, INDICATOR_ICON, KNOWN_EVENT_TYPES, RequestGuard, ScopedCache, TERMINAL_NOTICE_NOTE, TerminalNoticeTracker, activityPlainText, breakdownTotal, buildActivity, buildActivityItems, buildAttention, buildBudget, buildConclusionText, buildCopySummary, buildIndicatorView, buildMembers, buildOverview, buildPanelView, buildResultView, buildTasks, createFixtureDataSource, createRpcDataSource, decodeRpcResponse, dedupeEvents, diagnose, eventKind, formatClock, formatCompactTokens, formatDuration, formatInt, formatModel, formatPercent, formatRelativeTime, isActiveTask, isAuthErrorMessage, isHomeActivity, isMergedTask, isRevokedTask, isTerminalStatus, memberStatusView, mergeEvents, normalizeBreakdown, normalizeEvent, normalizeSnapshot, redactSummary, statusView, summarizeSnapshot, taskStatusView }
 })
 __define("scope", () => {
 /**
@@ -3796,6 +3965,151 @@ function buildForeign()               {
   }
 }
 
+// ------------------------------------------------------------------ 11. merged duplicates + revoked task, terminal over budget
+
+function buildMergedProgress()               {
+  const teamID = "team_demo_merged"
+  const A = "ses_demo_merged_a"
+  const B = "ses_demo_merged_b"
+  const base = T0 + 1_000_000
+  const splitA = bd(21_000, 1_600, 1_100, 85_800, 500)
+  const splitB = bd(19_000, 1_400, 900, 82_200, 630)
+  const totalSplit = bd(40_000, 3_000, 2_000, 168_000, 1_130)
+  const OBJECTIVE =
+    "双人协作解一道封闭排程题，交付写在 Harms 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
+
+  const tasks              = [
+    {
+      id: "t1",
+      title: "确定排程约束与交付物清单",
+      status: "done",
+      owner: "A",
+      createdBy: "A",
+      deps: [],
+      summary: "梳理封闭排程题的约束条件与交付物",
+      evidence: "schedule/constraints.md",
+    },
+    {
+      id: "t2",
+      title: "编排五场报告的顺序与相互依赖",
+      status: "done",
+      owner: "B",
+      createdBy: "B",
+      deps: ["t1", "t3"],
+      summary: "按 A–E 五场排定先后顺序与依赖",
+      evidence: "schedule/reports.md",
+    },
+    {
+      id: "t3",
+      title: "重复：确定排程约束与交付物清单",
+      status: "cancelled",
+      createdBy: "A",
+      deps: [],
+      closure: {
+        by: "A",
+        at: base + 700,
+        reason: "与排程约束任务重复，合并为同一任务",
+        evidence: "重复任务合并记录",
+        supersededBy: "t1",
+      },
+    },
+    {
+      id: "t4",
+      title: "重复：编排五场报告的顺序与相互依赖",
+      status: "cancelled",
+      createdBy: "B",
+      deps: ["t3"],
+      closure: {
+        by: "B",
+        at: base + 720,
+        reason: "与已合并任务重复，合并进其合并目标",
+        evidence: "重复任务合并记录",
+        supersededBy: "t3",
+      },
+    },
+  ]
+  const members                = [
+    member("A", "Agent A", "offline", { unread: 0, usage: { baseline: 0, lastObserved: 110_000, tokensObserved: 110_000 }, breakdown: splitA }),
+    member("B", "Agent B", "offline", { unread: 0, usage: { baseline: 0, lastObserved: 104_130, tokensObserved: 104_130 }, breakdown: splitB }),
+  ]
+  const messages                 = [
+    msg("m1", 1, base + 800, "A", ["B"], "broadcast", "先对齐约束清单，再排五场报告的顺序；重复任务合并到原任务。", {
+      deliveries: [{ memberID: "B", ok: true }],
+      readBy: [],
+    }),
+  ]
+  const acceptance                          = [
+    {
+      id: "a1",
+      at: base + 90_000,
+      source: "external-verifier",
+      status: "passed",
+      summary: "排程题交付物与五场报告安排通过核对",
+      evidence: "verifier.log#L1-L20",
+    },
+  ]
+  const events               = [
+    mkEvent(teamID, 1, base, "team.created", { data: { objective: OBJECTIVE, members: ["A", "B"] } }),
+    mkEvent(teamID, 2, base + 10, "team.bootstrapped", { data: { members: 2 } }),
+    mkEvent(teamID, 3, base + 200, "task.created", { memberID: "A", taskID: "t1", data: { title: "确定排程约束与交付物清单", deps: [] } }),
+    mkEvent(teamID, 4, base + 220, "task.created", { memberID: "B", taskID: "t2", data: { title: "编排五场报告的顺序与相互依赖", deps: ["t1", "t3"] } }),
+    mkEvent(teamID, 5, base + 240, "task.created", { memberID: "A", taskID: "t3", data: { title: "重复：确定排程约束与交付物清单", deps: [] } }),
+    mkEvent(teamID, 6, base + 260, "task.created", { memberID: "B", taskID: "t4", data: { title: "重复：编排五场报告的顺序与相互依赖", deps: ["t3"] } }),
+    mkEvent(teamID, 7, base + 300, "task.claimed", { memberID: "A", taskID: "t1" }),
+    mkEvent(teamID, 8, base + 320, "task.claimed", { memberID: "B", taskID: "t2" }),
+    mkEvent(teamID, 9, base + 600, "task.completed", { memberID: "A", taskID: "t1", data: { summary: "梳理封闭排程题的约束条件与交付物", evidence: "schedule/constraints.md" } }),
+    mkEvent(teamID, 10, base + 620, "task.completed", { memberID: "B", taskID: "t2", data: { summary: "按 A–E 五场排定先后顺序与依赖", evidence: "schedule/reports.md" } }),
+    mkEvent(teamID, 11, base + 700, "task.merged", { memberID: "A", taskID: "t3", data: { supersededBy: "t1", reason: "重复任务" } }),
+    mkEvent(teamID, 12, base + 720, "task.merged", { memberID: "B", taskID: "t4", data: { supersededBy: "t3", reason: "重复任务" } }),
+    mkEvent(teamID, 13, base + 800, "message", { memberID: "A", messageID: "m1", data: { from: "A", to: ["B"], performative: "broadcast", refs: [] } }),
+    mkEvent(teamID, 14, base + 1_000, "usage.sampled", { data: { source: "mutation", totalDelta: 214_130, teamTokensObserved: 214_130, tokenBudget: 200_000, members: [] } }),
+    mkEvent(teamID, 15, base + 27_580, "member.offline", { memberID: "A", data: { reason: "budget_exhausted" } }),
+    mkEvent(teamID, 16, base + 27_585, "member.offline", { memberID: "B", data: { reason: "budget_exhausted" } }),
+    mkEvent(teamID, 17, base + 27_590, "budget.exhausted", {
+      data: {
+        reason: "observed token usage reached the team budget",
+        trigger: "observed_tokens",
+        tokensObserved: 214_130,
+        tokenBudget: 200_000,
+        messagesSpent: 1,
+        maxMessages: 200,
+      },
+    }),
+    mkEvent(teamID, 18, base + 27_600, "team.result_delivered", {
+      data: { sessionID: MANAGER, status: "budget_exhausted", reward: 0, deliveryKey: `${teamID}:result:budget_exhausted`, idempotencyKey: `harmes-result-${teamID}` },
+    }),
+  ]
+  const snapshot = finish(teamID, events, {
+    status: "budget_exhausted",
+    reason: "observed token usage reached the team budget",
+    reward: 0,
+    goal: goal(OBJECTIVE, ["五场报告 A–E 各出现一次", "排程顺序与依赖写进任务摘要与证据"], ["封闭排程：不引入外部新增任务"]),
+    manager: { sessionID: MANAGER, agent: "build", model: { providerID: "demo", id: "demo-model" }, createdAt: base + 200, resultDeliveredAt: base + 27_600 },
+    members,
+    tasks,
+    budget: { tokenBudget: 200_000, tokensObserved: 214_130, messagesSpent: 1, maxMessages: 200, messageUnits: 90, usage: { breakdown: totalSplit } },
+    fileLocks: [],
+    overlaps: [],
+    world: { intents: members.map((m) => ({ memberID: m.id, name: m.name, status: m.status, locks: [], unread: m.unread })), overlaps: [] },
+    recentMessages: messages,
+    independentAcceptance: acceptance,
+    resultDelivery: { deliveredAt: base + 27_600, idempotencyKey: `harmes-result-${teamID}` },
+    eventSeq: 0,
+    createdAt: base,
+    updatedAt: base + 27_600,
+  })
+  return {
+    id: "merged-progress",
+    name: "重复任务合并 · 超预算终态",
+    description: "2 名成员、4 任务（2 done 活跃 + 2 已合并，t4→t3→t1 合并链）；214,130 / 200,000，1 条独立验收 passed，budget_exhausted。",
+    demo: true,
+    viewerSessionID: MANAGER,
+    teamID,
+    snapshot,
+    events,
+  }
+}
+
 // ------------------------------------------------------------------ exports
 
 const PANEL_FIXTURES                 = [
@@ -3811,6 +4125,7 @@ const PANEL_FIXTURES                 = [
   buildLegacyMinimal(),
   buildForbidden(),
   buildForeign(),
+  buildMergedProgress(),
 ]
 
 
@@ -3951,6 +4266,8 @@ const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("mo
                         
                                     
                               
+                                                                                     
+                            
                                     
                         
                                     
@@ -4018,6 +4335,7 @@ class PanelController {
           taskHintsOnly = false
           taskStatusFilter                   = "all"
           showDependencyGraph = false
+          objectiveExpanded = false
           expandedActivityKey                = null
           activityMember = "all"
           activityKind                       = "all"
@@ -4088,6 +4406,7 @@ class PanelController {
       taskHintsOnly: this.taskHintsOnly,
       taskStatusFilter: this.taskStatusFilter,
       showDependencyGraph: this.showDependencyGraph,
+      objectiveExpanded: this.objectiveExpanded,
       expandedActivityKey: this.expandedActivityKey,
       activityMember: this.activityMember,
       activityKind: this.activityKind,
@@ -4180,6 +4499,7 @@ class PanelController {
     this.taskDetailOpen = false
     this.selectedMemberID = null
     this.expandedActivityKey = null
+    this.objectiveExpanded = false
   }
 
   /** Releases data when the panel closes; a later open reloads from scratch. */
@@ -4717,6 +5037,12 @@ class PanelController {
     this.touch()
   }
 
+  /** Expands or collapses the full team objective behind the short home title. */
+  toggleObjective()       {
+    this.objectiveExpanded = !this.objectiveExpanded
+    this.touch()
+  }
+
   setActivityMember(memberID        )       {
     if (this.activityMember === memberID) return
     this.activityMember = memberID
@@ -4839,6 +5165,7 @@ __define("views/types", () => {
                              
                           
                                
+                         
                                            
                                                    
                                               
@@ -5280,7 +5607,7 @@ __define("views/home", () => {
  * Technical records stay in the drilldown screens; this surface stays natural-language.
  */
 
-const { activityPlainText, formatCompactTokens, formatPercent, formatRelativeTime, statusView } = __require("model")
+const { activityPlainText, formatClock, formatCompactTokens, formatInt, formatRelativeTime, statusView } = __require("model")
 const { chevron, divider, emptyLine, inlinePress, issueSubtitle, keyValue, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
 function statusText(status        , statusLabel        )         {
   return status === "running" ? "正在运行" : statusLabel
@@ -5292,6 +5619,35 @@ function memberTaskLine(member            )         {
   if (member.offline) return task ? `离线 · ${task}` : "离线"
   if (task) return `当前任务：${task}`
   return "等待任务"
+}
+
+function objectiveHeader(ctx               , overview              )           {
+  const { ui, view, actions, state } = ctx
+  const raw = overview.objective.trim()
+  const size = ctx.width < 480 ? 16 : 17
+  if (!raw) {
+    return [
+      ui.text("（未填写团队目标）", { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
+    ]
+  }
+  const narrow = ctx.width < 480
+  const maxLen = narrow ? 18 : 28
+  const needsToggle = raw.length > maxLen || raw.includes("\n")
+  if (!needsToggle) {
+    return [ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })]
+  }
+  const expanded = state.objectiveExpanded
+  const label = expanded ? "收起完整目标" : "展开完整目标"
+  const press = view.Handler(() => actions.toggleObjective())
+  const title = expanded
+    ? ui.text(raw, { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
+    : ui.text(truncate(raw, maxLen), { size, weight: "semibold", color: "text-strong", wrap: true, selectable: true })
+  const target = ui.frame(
+    { w: "full", direction: "col", gap: 2, role: "button", label, onPress: press },
+    [title],
+  )
+  const toggle = ui.button({ text: label, variant: "ghost", size: "small", onPress: press })
+  return [target, toggle]
 }
 
 function noticeRow(ctx               , statusLabel        )                {
@@ -5328,7 +5684,12 @@ function issuesSection(ctx               , overview              , terminal     
   const { ui, actions } = ctx
   const offline = overview.members.filter((member) => member.offline).length
   const items = terminal
-    ? overview.attention.filter((item) => item.id.startsWith("diagnostic:") || item.id === "result:not_delivered")
+    ? overview.attention.filter(
+        (item) =>
+          item.id.startsWith("diagnostic:") ||
+          item.id === "result:not_delivered" ||
+          item.id === "tasks:unfinished",
+      )
     : overview.attention.filter((item) => item.severity === "high" || item.severity === "medium")
   if (items.length === 0) return []
   const shown = items.slice(0, 2)
@@ -5377,38 +5738,90 @@ function teamSwitcher(ctx               , overview              )               
     value: overview.teamID,
     options: state.scopeTeams.map((team) => ({
       value: team.teamID,
-      label: `${truncate(team.objective || team.teamID, narrow ? 18 : 34)} · ${statusView(team.status).label}`,
+      label: `${truncate(team.teamID, narrow ? 14 : 22)} · ${statusView(team.status).label}`,
     })),
     onChange: view.Handler((ev) => actions.selectTeam(ev.value ?? overview.teamID)),
   })
+}
+
+/** Settlement checklist shown while the team is still finalizing (members stopped, usage locked). */
+function settlementRows(ctx               )           {
+  const settlement = ctx.state.snapshot?.settlement ?? {}
+  const { ui } = ctx
+  const nodes           = [sectionLabel(ui, "结算清单")]
+  const row = (icon        , color        , text        )         =>
+    ui.row({ w: "full", align: "center", gap: 6, py: 2 }, [
+      ui.icon(icon, { size: 14, color }),
+      ui.text(text, { size: 12, color, grow: 1, wrap: true }),
+    ])
+
+  if (settlement.executionStopped === true) {
+    nodes.push(row("circle-check", "status-success", "成员已停止执行"))
+  } else if (settlement.executionStopped === false) {
+    nodes.push(row("warning", "status-warning", "仍有成员在执行，等待停止"))
+  } else {
+    nodes.push(row("info", "text-weak", "正在确认成员是否停止"))
+  }
+
+  if (settlement.usageConfirmed === true) {
+    nodes.push(row("circle-check", "status-success", "最终用量已确认"))
+  } else {
+    nodes.push(row("info", "text-weak", "正在核对最终用量"))
+  }
+
+  if (settlement.assurance === "confirmed") {
+    nodes.push(row("circle-check", "status-success", "结算确认：宿主已确认"))
+  } else if (settlement.assurance === "best_effort") {
+    nodes.push(row("warning", "status-warning", "结算确认：尽力确认（无宿主权威信号）"))
+  } else {
+    nodes.push(row("info", "text-weak", "结算确认：尚不确定"))
+  }
+
+  if (settlement.baseReason) {
+    const mapped =
+      settlement.baseReason === "all tasks verified"
+        ? "全部任务已通过验证"
+        : settlement.baseReason === "all active tasks verified"
+          ? "全部有效任务已通过验证"
+          : settlement.baseReason
+    nodes.push(row("info", "text-weak", `结束原因：${mapped}`))
+  }
+  if (typeof settlement.startedAt === "number") {
+    nodes.push(row("info", "text-weak", `开始结算：${formatClock(settlement.startedAt)}`))
+  }
+  return nodes
 }
 
 function renderHome(ctx               , snapshot               , overview              , result            )           {
   const { ui, state } = ctx
   const status = statusText(overview.status, overview.statusLabel)
   const meta = `${overview.members.length} 个成员 · ${status} · 只读`
-
-  const objective         = ui.text(overview.objective || "（未填写团队目标）", {
-    size: ctx.width < 480 ? 16 : 17,
-    weight: "semibold",
-    color: "text-strong",
-    wrap: true,
-    maxLines: 3,
-    selectable: true,
-  })
+  const objectiveNodes = objectiveHeader(ctx, overview)
   const metaLine         = metaText(ui, meta, { wrap: true })
   const switcher = teamSwitcher(ctx, overview)
   const notice = noticeRow(ctx, overview.statusLabel)
 
+  const titleHead           = [...objectiveNodes, metaLine, switcher].filter(
+    (node)                 => node !== null,
+  )
+
   if (overview.terminal) {
-    return renderTerminalHome(ctx, snapshot, overview, result, [objective, metaLine, notice, switcher].filter((node)                 => node !== null))
+    const head           = [notice, ...titleHead].filter((node)                 => node !== null)
+    return renderTerminalHome(ctx, snapshot, overview, result, head)
   }
-  return renderActiveHome(ctx, snapshot, overview, [objective, metaLine, notice, switcher].filter((node)                 => node !== null))
+  const head           = [...objectiveNodes, metaLine, notice, switcher].filter(
+    (node)                 => node !== null,
+  )
+  return renderActiveHome(ctx, snapshot, overview, head)
 }
 
 function renderActiveHome(ctx               , snapshot               , overview              , head          )           {
   const { ui, actions, state } = ctx
   const nodes           = [...head]
+
+  if (overview.status === "finalizing") {
+    nodes.push(...settlementRows(ctx))
+  }
 
   const total = overview.tasks.total
   const verified = overview.tasks.verified
@@ -5519,6 +5932,7 @@ function renderTerminalHome(
   const nodes           = [...head]
   const execution = result.teamExecution
   const deliverables = result.deliverables
+  const budget = overview.budget
 
   const verdict =
     deliverables.status === "passed"
@@ -5531,19 +5945,25 @@ function renderTerminalHome(
             ? { text: "证据不足", color: "status-warning" }
             : { text: "尚无记录", color: "text-weak" }
 
-  nodes.push(
-    keyValue(ui, "团队执行", execution.statusLabel, { color: toneColor(execution.statusTone), labelW: 88 }),
-  )
   nodes.push(keyValue(ui, "交付验收", verdict.text, { color: verdict.color, labelW: 88 }))
-  if (result.conclusionsDiffer) {
-    nodes.push(ui.text("两行结论不同，分别成立。", { size: 12, color: "status-warning", wrap: true }))
+
+  const conclusionText =
+    result.conclusion ?? (result.conclusionsDiffer ? "两行结论不同，分别成立。" : null)
+  if (conclusionText) {
+    nodes.push(
+      ui.text(conclusionText, {
+        size: 13,
+        wrap: true,
+        color: result.conclusionsDiffer ? "status-warning" : "text-base",
+      }),
+    )
   }
+
+  nodes.push(keyValue(ui, "团队执行", execution.statusLabel, { color: "status-warning", labelW: 88 }))
 
   nodes.push(...issuesSection(ctx, overview, true))
   nodes.push(divider(ui, { my: 4 }))
 
-  const verified = execution.verifiedTasks
-  const totalTasks = execution.totalTasks
   const acceptanceTotal = deliverables.total
   const acceptanceValue = acceptanceTotal > 0 ? `${deliverables.passed} / ${acceptanceTotal}` : "—"
   const acceptanceColor =
@@ -5554,31 +5974,65 @@ function renderTerminalHome(
         : deliverables.status === "mixed" || deliverables.status === "insufficient"
           ? "status-warning"
           : "text-weak"
-  const cacheShare = overview.budget.breakdown.cacheReadShare
   const tokenColor =
-    overview.budget.tone === "danger"
+    budget.tone === "danger"
       ? "status-danger"
-      : overview.budget.tone === "warning"
+      : budget.tone === "warning"
         ? "status-warning"
         : "text-base"
 
-  const metric = (label        , value        , color        , onPress            )         =>
+  const metricRow = (label        , value        , color        , subtitle        , onPress            )         =>
     navRow(ctx, {
       label: `${label} ${value}`,
       onPress,
       py: 6,
       children: [
-        ui.text(label, { size: 13, color: "text-weak", grow: 1 }),
-        ui.text(value, { size: 13, weight: "medium", color, tabular: true, noWrap: true }),
+        ui.col({ grow: 1, gap: 1 }, [
+          ui.row({ w: "full", align: "center", gap: 8 }, [
+            ui.text(label, { size: 13, color: "text-weak" }),
+            ui.text(value, { size: 13, weight: "medium", color, tabular: true, noWrap: true }),
+          ]),
+          ui.text(subtitle, { size: 12, color: "text-weaker", wrap: true }),
+        ]),
       ],
     })
 
-  nodes.push(metric("已验证任务", `${verified} / ${totalTasks}`, "text-base", () => actions.openTasks()))
-  nodes.push(metric("独立验收", acceptanceValue, acceptanceColor, () => actions.openAcceptance()))
-  nodes.push(metric("Token 消耗", formatCompactTokens(overview.budget.tokensObserved), tokenColor, () => actions.openResources()))
-  nodes.push(metric("缓存读取", cacheShare !== null ? formatPercent(cacheShare) : "—", "text-base", () => actions.openResources()))
+  const submittedSubtitle =
+    `已提交 ${execution.submittedTasks} / ${execution.totalTasks}` +
+    (execution.cancelledTasks > 0 ? ` · 已合并/已撤销 ${execution.cancelledTasks} 项不计入` : "")
+  nodes.push(
+    metricRow(
+      "已验证任务",
+      `${execution.verifiedTasks} / ${execution.totalTasks}`,
+      "text-base",
+      submittedSubtitle,
+      () => actions.openTasks(),
+    ),
+  )
+
+  const acceptanceSubtitle =
+    deliverables.total > 0
+      ? `来自 ${deliverables.total} 条独立验收记录，与团队互验分开统计`
+      : `尚无独立验收记录`
+  nodes.push(
+    metricRow("独立验收", acceptanceValue, acceptanceColor, acceptanceSubtitle, () => actions.openAcceptance()),
+  )
+
+  const tokenSubtitle =
+    `预算 ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}` +
+    (budget.overBy > 0 ? ` · 超额 ${formatInt(budget.overBy)}` : "")
+  nodes.push(
+    metricRow(
+      "Token 消耗",
+      formatCompactTokens(budget.tokensObserved),
+      tokenColor,
+      tokenSubtitle,
+      () => actions.openResources(),
+    ),
+  )
 
   nodes.push(divider(ui, { my: 4 }))
+
   const drill = (label        , onPress            , muted = false)         =>
     navRow(ctx, {
       label,
@@ -5586,10 +6040,18 @@ function renderTerminalHome(
       py: 6,
       children: [ui.text(label, { size: 13, color: muted ? "text-weaker" : "text-base", grow: 1 })],
     })
-  nodes.push(drill("查看验收证据", () => actions.openAcceptance()))
   nodes.push(drill("查看协作记录", () => actions.openActivity()))
-  nodes.push(drill("查看资源明细", () => actions.openResources()))
   nodes.push(drill("团队信息", () => actions.openGoal(), true))
+
+  nodes.push(
+    ui.button({
+      text: "复制摘要",
+      variant: "outline",
+      size: "small",
+      onPress: ctx.view.Handler(() => actions.copySummary()),
+    }),
+  )
+  nodes.push(metaText(ui, "摘要已脱敏，不含凭据"))
   return nodes
 }
 
@@ -5762,10 +6224,10 @@ __define("views/tasks", () => {
  * task detail with natural warnings. Raw identifiers and overlap diagnostics live in the detail.
  */
 
-const { taskStatusView } = __require("model")
+const { taskStatusView, formatClock, isMergedTask } = __require("model")
 const { DETAIL_STACK_BELOW, divider, emptyLine, keyValue, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
 function statusLabelOf(task          )         {
-  return taskStatusView(task.status).label
+  return taskStatusView(task.status, task.closure).label
 }
 
 function naturalHints(task          , snapshot               )           {
@@ -5795,12 +6257,15 @@ function renderTasks(ctx               , snapshot               )         {
   const filtered = cards.filter((card) =>
     matchesFilters(card, state.taskOwnerFilter, state.taskStatusFilter, state.taskHintsOnly, snapshot),
   )
-  const selected = state.selectedTaskID ? cards.find((card) => card.id === state.selectedTaskID) ?? null : null
+  const selected = state.selectedTaskID
+    ? [...cards, ...tasksView.closed].find((card) => card.id === state.selectedTaskID) ?? null
+    : null
   const wide = ctx.width >= DETAIL_STACK_BELOW
   const showDetail = selected !== null && (state.taskDetailOpen || wide)
 
   const listNodes = buildListNodes(ctx, snapshot, cards, filtered)
-  const detailNodes = selected ? buildDetailNodes(ctx, snapshot, selected, filtered.some((card) => card.id === selected.id)) : []
+  const visibleInFilter = selected !== null && (selected.status === "cancelled" || filtered.some((card) => card.id === selected.id))
+  const detailNodes = selected ? buildDetailNodes(ctx, snapshot, selected, visibleInFilter) : []
 
   if (wide && showDetail && selected) {
     return ui.row(
@@ -5823,11 +6288,14 @@ function buildListNodes(ctx               , snapshot               , cards      
   const filterActive = state.taskOwnerFilter !== "all" || state.taskStatusFilter !== "all" || state.taskHintsOnly
   const hintCount = cards.filter((card) => naturalHints(card, snapshot).length > 0).length
 
+  const summary = filterActive
+    ? `显示 ${filtered.length} / 全部 ${counts.total} · 已提交 ${counts.submitted}/${counts.total} · 已验证 ${counts.verified}/${counts.total}`
+    : `全部 ${counts.total} · 已提交 ${counts.submitted}/${counts.total} · 已验证 ${counts.verified}/${counts.total}`
   nodes.push(
     ui.row(
       { w: "full", align: "center", gap: 6, wrap: true },
       [
-        ui.text(filterActive ? `显示 ${filtered.length} / 全部 ${cards.length}` : `全部 ${cards.length}`, {
+        ui.text(summary, {
           size: 12,
           color: "text-weak",
           grow: 1,
@@ -5877,13 +6345,11 @@ function buildListNodes(ctx               , snapshot               , cards      
 
   if (cards.length === 0) {
     nodes.push(emptyLine(ui, "团队还没有任务。"))
-    return nodes
-  }
-  if (filtered.length === 0) {
+  } else if (filtered.length === 0) {
     nodes.push(emptyLine(ui, "没有符合筛选的任务。"))
   } else {
     for (const card of filtered) {
-      const status = taskStatusView(card.status)
+      const status = taskStatusView(card.status, card.closure)
       const hints = naturalHints(card, snapshot)
       const selected = state.selectedTaskID === card.id
       nodes.push(
@@ -5916,7 +6382,8 @@ function buildListNodes(ctx               , snapshot               , cards      
     }
   }
 
-  if (state.selectedTaskID && !filtered.some((card) => card.id === state.selectedTaskID)) {
+  const selectedClosed = state.selectedTaskID ? tasksView.closed.some((card) => card.id === state.selectedTaskID) : false
+  if (state.selectedTaskID && !selectedClosed && !filtered.some((card) => card.id === state.selectedTaskID)) {
     nodes.push(
       ui.row(
         { w: "full", align: "center", gap: 6, wrap: true, py: 4 },
@@ -5926,6 +6393,47 @@ function buildListNodes(ctx               , snapshot               , cards      
         ],
       ),
     )
+  }
+
+  if (tasksView.closed.length > 0) {
+    nodes.push(divider(ui, { my: 4 }))
+    nodes.push(sectionLabel(ui, `已合并/已撤销 ${tasksView.closed.length}`))
+    nodes.push(metaText(ui, "已合并或已撤销的任务不计入进度与已验证统计，仅保留查阅。", { wrap: true }))
+    for (const card of tasksView.closed) {
+      const status = taskStatusView(card.status, card.closure)
+      const closure = card.closure
+      const operatorName =
+        snapshot.members.find((member) => member.id === closure?.by)?.name ?? closure?.by ?? "未记录"
+      const merged = isMergedTask(card)
+      const targetTitle = closure?.supersededBy
+        ? snapshot.tasks.find((task) => task.id === closure.supersededBy)?.title ?? closure.supersededBy
+        : null
+      const subParts           = []
+      if (merged) subParts.push(`→ ${targetTitle ?? closure .supersededBy}`)
+      subParts.push(`操作者 ${operatorName}`)
+      if (closure?.reason) subParts.push(`原因：${closure.reason}`)
+      nodes.push(
+        navRow(ctx, {
+          label: `任务：${card.title}，${status.label}`,
+          onPress: () => actions.selectTask(card.id),
+          selected: state.selectedTaskID === card.id,
+          align: "start",
+          py: 6,
+          children: [
+            ui.col({ grow: 1, gap: 2 }, [
+              ui.text(card.title, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
+              ui.row(
+                { w: "full", align: "center", gap: 6, wrap: true },
+                [
+                  ui.text(status.label, { size: 12, color: toneColor(status.tone) }),
+                  ...subParts.map((part) => ui.text(`· ${part}`, { size: 12, color: "text-weak", wrap: true })),
+                ],
+              ),
+            ]),
+          ],
+        }),
+      )
+    }
   }
 
   if (tasksView.edges.length > 0) {
@@ -5976,6 +6484,7 @@ function buildDependencyNodes(
   return edges.map((edge) => {
     const from = cards.find((card) => card.id === edge.from)
     const to = cards.find((card) => card.id === edge.to)
+    const toStatus = taskStatusView(to?.status ?? "open", to?.closure)
     return navRow(ctx, {
       label: `依赖 ${edge.from} → ${edge.to}${edge.pending ? "，尚未满足" : ""}`,
       onPress: () => actions.openTask(edge.to),
@@ -5983,7 +6492,7 @@ function buildDependencyNodes(
       children: [
         ui.col({ grow: 1, gap: 1 }, [
           ui.text(`${from?.title ?? edge.from} → ${to?.title ?? edge.to}`, { size: 12, color: "text-base", wrap: true }),
-          ui.text(edge.pending ? "尚未满足" : "已满足", { size: 12, color: edge.pending ? "status-warning" : "text-weaker" }),
+          ui.text(`${edge.pending ? "尚未满足" : "已满足"} · ${toStatus.label}`, { size: 12, color: edge.pending ? "status-warning" : "text-weaker" }),
         ]),
       ],
     })
@@ -5993,7 +6502,7 @@ function buildDependencyNodes(
 function buildDetailNodes(ctx               , snapshot               , card          , visibleInFilter         )           {
   const { ui, view, actions } = ctx
   const nodes           = []
-  const status = taskStatusView(card.status)
+  const status = taskStatusView(card.status, card.closure)
 
   if (!visibleInFilter) {
     nodes.push(
@@ -6043,7 +6552,7 @@ function buildDetailNodes(ctx               , snapshot               , card     
   } else {
     for (const depID of card.deps) {
       const dep = snapshot.tasks.find((task) => task.id === depID)
-      const depStatus = taskStatusView(dep?.status ?? "open")
+      const depStatus = taskStatusView(dep?.status ?? "open", dep?.closure)
       nodes.push(
         navRow(ctx, {
           label: `前置任务 ${depID}：${dep?.title ?? depID}，${depStatus.label}`,
@@ -6098,6 +6607,55 @@ function buildDetailNodes(ctx               , snapshot               , card     
     } else {
       nodes.push(metaText(ui, "尚未通过其他成员验证；未验证任务不计入已完成。", { wrap: true }))
     }
+  } else if (card.status === "cancelled") {
+    const closure = card.closure
+    const operatorName = snapshot.members.find((member) => member.id === closure?.by)?.name ?? closure?.by ?? "未记录"
+    nodes.push(sectionLabel(ui, "合并/撤销记录"))
+    nodes.push(
+      ui.row(
+        { w: "full", align: "center", gap: 6, wrap: true },
+        [ui.text(status.label, { size: 12, color: toneColor(status.tone) })],
+      ),
+    )
+    nodes.push(
+      keyValue(ui, "操作者", operatorName, { color: closure?.by ? "text-base" : "status-warning", labelW: 76 }),
+    )
+    nodes.push(
+      keyValue(ui, "原因", closure?.reason || "未记录", {
+        color: closure?.reason ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
+    nodes.push(
+      keyValue(ui, "证据", closure?.evidence || "未记录", {
+        mono: true,
+        color: closure?.evidence ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
+    if (closure?.supersededBy) {
+      const target = snapshot.tasks.find((task) => task.id === closure.supersededBy)
+      const targetLabel = target?.title ?? closure.supersededBy
+      nodes.push(
+        navRow(ctx, {
+          label: `合并目标：${targetLabel}`,
+          onPress: () => actions.openTask(closure.supersededBy ),
+          py: 4,
+          children: [
+            ui.col({ grow: 1, gap: 1 }, [
+              ui.text("合并目标", { size: 12, color: "text-weak" }),
+              ui.text(targetLabel, { size: 12, color: "text-base", wrap: true, ...(target ? {} : { mono: true }) }),
+            ]),
+          ],
+        }),
+      )
+    }
+    nodes.push(
+      keyValue(ui, "时间", closure?.at ? formatClock(closure.at) : "未记录", {
+        color: closure?.at ? "text-base" : "status-warning",
+        labelW: 76,
+      }),
+    )
   } else {
     nodes.push(emptyLine(ui, "任务尚未完成，暂无完成摘要与验证信息。"))
   }
@@ -6129,7 +6687,7 @@ function renderOverlap(ctx               , snapshot               , card        
   const otherID = overlap.a === card.id ? overlap.b : overlap.a
   const other = snapshot.tasks.find((task) => task.id === otherID)
   const otherTitle = other?.title || (overlap.a === card.id ? overlap.titles.b : overlap.titles.a) || otherID
-  const otherStatus = taskStatusView(other?.status ?? "open")
+  const otherStatus = taskStatusView(other?.status ?? "open", other?.closure)
   return ui.col(
     { w: "full", gap: 4, pt: 6, pb: 4 },
     [
@@ -6383,7 +6941,15 @@ function renderAcceptance(ctx               , result            )           {
     ),
   )
 
-  if (result.conclusionsDiffer) {
+  if (result.conclusion) {
+    nodes.push(
+      ui.text(result.conclusion, {
+        size: 13,
+        color: result.conclusionsDiffer ? "status-warning" : "text-base",
+        wrap: true,
+      }),
+    )
+  } else if (result.conclusionsDiffer) {
     nodes.push(
       ui.text(`两行结论不同，分别成立：团队执行为「${result.teamExecution.statusLabel}」，交付验收为「${deliverables.status === "passed" ? "通过" : deliverables.status === "failed" ? "未通过" : deliverables.label}」。`, {
         size: 12,
@@ -6928,7 +7494,7 @@ function readyScreen(ctx               , snapshot               , overview      
     [
       ui.col({ w: "full", px: pad, pt: 8, pb: 2, gap: 4 }, [topBar(ctx, snapshot)]),
       ui.frame(
-        { w: "full", grow: 1, scrollY: true, direction: "col", px: pad, pt: 4, pb: 12, gap: 8 },
+        { w: "full", grow: 1, scrollY: true, direction: "col", px: pad, pt: 4, pb: 20, gap: 8 },
         [...warningRows(ctx), ...renderBody(ctx, snapshot, overview, result)],
       ),
       footer,

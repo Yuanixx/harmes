@@ -145,7 +145,7 @@ async function main() {
         [1100, 760],
       ]) {
         await page(`scenario=${scenario}&screen=home&theme=dark&width=${width}&shot=1`, width, height)
-        await waitText(scenario === "normal" ? "构建可复用的 Markdown 解析库" : "开发 Python 待办事项管理工具")
+        await waitText(scenario === "normal" ? "正在运行 · 只读" : "开发 Python 待办事项管理工具")
         const m = await bodyMetrics()
         assert(m.ratio >= 0.65, `${scenario} home ${width}×${height}: body is ${(m.ratio * 100).toFixed(1)}% of panel, need >= 65% (${m.bodyH}/${m.panelH})`)
         assert(m.scrollW <= width, `${scenario} home ${width}: horizontal page overflow (${m.scrollW})`)
@@ -178,9 +178,16 @@ async function main() {
 
     // ------------------------------------------------- 1. running home + member detail
     await page("scenario=normal&screen=home&theme=dark&width=360&shot=1", 360, 760)
-    await waitText("构建可复用的 Markdown 解析库")
+    await waitText("正在运行 · 只读")
     {
       const text = await panelText()
+      assert(text.includes("构建可复用的 Markdown 解…") && text.includes("展开完整目标"), "long objective collapses to a short title with an expand affordance")
+      assert(await clickText("展开完整目标"), "expand full objective")
+      await waitText("构建可复用的 Markdown 解析库")
+      assert((await panelText()).includes("收起完整目标"), "expanded objective offers collapse")
+      assert(await clickText("收起完整目标"), "collapse objective")
+      await waitGone("收起完整目标")
+      assert((await panelText()).includes("构建可复用的 Markdown 解…"), "objective collapses back to the short title")
       assert(text.includes("3 个成员 · 正在运行 · 只读"), "natural meta line with read-only")
       assert(text.includes("1 / 5"), "verified progress 1 / 5")
       assert(text.includes("正在实现解析器 src/parser.py") && text.includes("正在编写解析器测试 tests/test_parser.py") && text.includes("等待任务"), "member task lines in natural language")
@@ -207,7 +214,7 @@ async function main() {
       assert((await clickBack()), "back from filtered tasks")
       await waitText("正在工作")
       assert(await clickBack(), "back from member")
-      await waitText("构建可复用的 Markdown 解析库")
+      await waitText("正在运行 · 只读")
       record("member: status, current task, files, natural collaboration, usage and back stack", true)
     }
 
@@ -230,7 +237,7 @@ async function main() {
       assert(await clickBack(), "back closes narrow task detail first")
       await waitText("全部 5")
       assert(await clickBack(), "back returns home")
-      await waitText("构建可复用的 Markdown 解析库")
+      await waitText("正在运行 · 只读")
       record("tasks: flat natural list, detail keeps raw ids, narrow back closes detail then returns home", true)
     }
 
@@ -260,17 +267,22 @@ async function main() {
       assert((await alertCount()) === 1 && (await alertHasClose()), "one slim terminal notice with close")
       assert(text.includes("团队已结束 · 预算耗尽"), "notice text")
       assert(text.includes("交付验收") && text.includes("尚无记录"), "acceptance verdict line")
-      assert(text.includes("0 / 5") && text.includes("独立验收") && text.includes("—"), "verified/acceptance metrics")
-      assert(text.includes("200.3k") && text.includes("80%"), "compact token/cache numbers")
-      assert(text.includes("查看验收证据") && text.includes("查看协作记录") && text.includes("查看资源明细"), "drilldown rows")
+      assert(text.indexOf("交付验收") < text.indexOf("团队执行"), "acceptance verdict comes before team execution")
+      assert(text.includes("0 / 5") && text.includes("已提交 0 / 5") && text.includes("独立验收") && text.includes("—"), "verified/acceptance metrics with basis subtitle")
+      assert(text.includes("200.3k") && text.includes("预算 200,000 tokens") && text.includes("100.2%") && text.includes("超额 308"), "compact token metric with budget denominator and overage")
+      assert(!text.includes("缓存读取"), "no standalone cache-read metric row")
+      assert(text.includes("尚无独立验收记录；预算耗尽时，团队还有 5 项任务未完成互验。"), "plain-language terminal conclusion")
+      assert(!text.includes("两行结论不同"), "old two-verdict wording is replaced by the conclusion")
+      assert(text.includes("查看协作记录") && text.includes("团队信息") && text.includes("复制摘要"), "drilldown rows and copy summary")
+      assert(!text.includes("查看验收证据") && !text.includes("查看资源明细"), "no duplicate acceptance/resources drill rows")
       assert(!/handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|\bt\d+\b/.test(text), "terminal home hides internal jargon")
       assert(await clickText("关闭"), "dismiss notice")
       await c.sleep(80)
       assert((await alertCount()) === 0, "notice dismissed")
       assert((await panelText()).includes("团队执行"), "terminal summary remains after dismissing notice")
-      record("terminal home: verdicts, key numbers, drilldowns and single dismissible notice", true)
+      record("terminal home: verdicts, conclusion, metrics with basis, drilldowns and single dismissible notice", true)
     }
-    assert(await clickText("查看资源明细"), "open resources")
+    assert(await clickText("Token 消耗"), "open resources from the token metric row")
     await waitText("用量拆分（观测增长）")
     {
       const text = await panelText()
@@ -314,9 +326,10 @@ async function main() {
     await waitText("通过 ✓")
     {
       const text = await panelText()
-      assert(text.includes("6 / 6") && text.includes("180.5k") && text.includes("87.5%"), "accepted home metrics")
-      assert(text.includes("两行结论不同，分别成立。"), "two independent verdicts")
-      assert(await clickText("查看验收证据"), "open acceptance")
+      assert(text.includes("6 / 6") && text.includes("180.5k") && text.includes("预算 180,000 tokens") && text.includes("超额 500"), "accepted home metrics with denominator and overage")
+      assert(text.includes("交付物已通过独立验收；团队因预算耗尽结束。"), "single plain-language conclusion")
+      assert(text.indexOf("交付验收") < text.indexOf("团队执行"), "acceptance verdict comes first")
+      assert(await clickText("独立验收"), "open acceptance from the acceptance metric row")
       await waitText("验收记录")
       const acc = await panelText()
       assert(acc.includes("记录数量") && acc.includes("6 条") && acc.includes("external-verifier"), "acceptance counts and source")
@@ -329,9 +342,9 @@ async function main() {
     {
       const text = await panelText()
       assert(text.includes("已完成") && text.includes("交付验收") && text.includes("尚无记录"), "completed but unaccepted home")
-      assert(text.includes("两行结论不同，分别成立。"), "independent verdict wording")
+      assert(text.includes("尚无独立验收记录；团队已完成全部互验。"), "conclusion keeps acceptance distinct from team execution")
       assert(!text.includes("独立验收通过"), "never infer acceptance from completed")
-      assert(await clickText("查看验收证据"), "open acceptance")
+      assert(await clickText("独立验收"), "open acceptance from the acceptance metric row")
       await waitText("暂无验收记录")
       const acc = await panelText()
       assert(acc.includes("尚无独立验收记录") && acc.includes("0 条"), "empty acceptance honest")

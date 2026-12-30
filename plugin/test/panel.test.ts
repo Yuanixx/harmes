@@ -14,7 +14,9 @@ import {
   buildActivity,
   buildAttention,
   buildBudget,
+  buildConclusionText,
   buildCopySummary,
+  buildIndicatorView,
   buildMembers,
   buildOverview,
   buildPanelView,
@@ -29,13 +31,18 @@ import {
   formatInt,
   formatPercent,
   formatRelativeTime,
+  isActiveTask,
   isHomeActivity,
+  isMergedTask,
+  isRevokedTask,
+  isTerminalStatus,
   mergeEvents,
   normalizeEvent,
   normalizeSnapshot,
   redactSummary,
   statusView,
   summarizeSnapshot,
+  taskStatusView,
 } from "../gui/model.ts"
 import type { PanelEvent, PanelFixture, PanelSnapshot, TokenBreakdown } from "../gui/model.ts"
 import { DEMO_SCENARIOS, PANEL_FIXTURES, getFixture, getScenario } from "../gui/fixtures.ts"
@@ -66,7 +73,7 @@ test("panel fixtures: all nine scenarios exist and every fixture normalises and 
     const events = (fixture.events ?? []).map(normalizeEvent).filter((event): event is PanelEvent => event !== null)
     const view = buildPanelView(snapshot, events)
     assert.ok(view.overview.objective.length > 0)
-    assert.equal(view.tasks.counts.total, snapshot.tasks.length)
+    assert.equal(view.tasks.counts.total, snapshot.tasks.filter((task) => task.status !== "cancelled").length)
     assert.ok(view.activity.allCount >= events.length - 1)
     assert.ok(view.result.summaryText.includes(snapshot.teamID))
   }
@@ -663,8 +670,9 @@ test("RPC data source: structured errors map to forbidden/error, cache keys isol
 
 test("tasks view: blocked hints are additional to the four statuses; offline owner stays claimed; missing evidence is labelled", () => {
   const normal = buildTasks(fixtureSnapshot("normal"))
-  assert.deepEqual(normal.counts, { total: 5, open: 1, claimed: 2, done: 1, verified: 1 })
+  assert.deepEqual(normal.counts, { total: 5, open: 1, claimed: 2, done: 1, verified: 1, submitted: 2, cancelled: 0, merged: 0, revoked: 0 })
   assert.deepEqual(normal.columns.map((column) => [column.status, column.tasks.length]), [["open", 1], ["claimed", 2], ["done", 1], ["verified", 1]])
+  assert.deepEqual(normal.closed, [], "normal fixture has no cancelled tasks")
   const t3 = normal.columns[0].tasks[0]
   assert.equal(t3.id, "t3")
   assert.deepEqual(t3.depsPending, ["t1", "t2"])
@@ -1031,4 +1039,218 @@ test("natural-language helpers: relative time, compact tokens and plain activity
   const budgetItem = budgetAttention.find((item) => item.id === "budget:exhausted")!
   assert.equal(/reward/.test(budgetItem.detail), false)
   assert.equal(budgetItem.target?.screen, "resources")
+})
+
+// ------------------------------------------------------------------ merged-progress fixture
+
+test("merged-progress: active-task scope, merged chain, closed section and conclusion", () => {
+  const snapshot = fixtureSnapshot("merged-progress")
+  const events = fixtureEvents("merged-progress")
+  assert.equal(snapshot.status, "budget_exhausted")
+  assert.equal(snapshot.budget.tokensObserved, 214_130)
+  assert.equal(snapshot.budget.tokenBudget, 200_000)
+  assert.equal(snapshot.updatedAt - snapshot.createdAt, 27_600)
+  assert.equal(snapshot.independentAcceptance.length, 1)
+  assert.equal(snapshot.independentAcceptance[0].status, "passed")
+
+  const tasks = buildTasks(snapshot)
+  assert.deepEqual(tasks.counts, { total: 2, open: 0, claimed: 0, done: 2, verified: 0, submitted: 2, cancelled: 2, merged: 2, revoked: 0 })
+  // Four working columns contain only active tasks; cancelled tasks live in `closed`.
+  for (const column of tasks.columns) {
+    assert.equal(column.tasks.every((task) => task.status !== "cancelled"), true, `${column.label} column must exclude cancelled tasks`)
+  }
+  assert.equal(tasks.closed.length, 2)
+  assert.deepEqual(tasks.closed.map((task) => task.id).sort(), ["t3", "t4"])
+  // Merge chain: t4 → t3 → t1; every supersededBy resolves to an existing task.
+  const byID = new Map(snapshot.tasks.map((task) => [task.id, task]))
+  for (const closed of tasks.closed) {
+    const target = closed.closure?.supersededBy
+    assert.ok(target && byID.has(target), `${closed.id} supersededBy points at an existing task`)
+  }
+  assert.equal(byID.get("t3")!.closure!.supersededBy, "t1")
+  assert.equal(byID.get("t4")!.closure!.supersededBy, "t3")
+  // The dependency edge t3 → t2 follows the chain to t1 (done), so it is not pending.
+  const edge = tasks.edges.find((item) => item.from === "t3" && item.to === "t2")!
+  assert.equal(edge.pending, false)
+
+  const result = buildResultView(snapshot, events)
+  const exec = result.teamExecution
+  assert.equal(exec.verifiedTasks, 0)
+  assert.equal(exec.totalTasks, 2)
+  assert.equal(exec.submittedTasks, 2)
+  assert.equal(exec.cancelledTasks, 2)
+  assert.ok(exec.mergedTasks >= 1)
+  // Unfinished list never includes cancelled (merged/revoked) tasks.
+  assert.deepEqual(exec.unfinished.map((task) => task.id).sort(), ["t1", "t2"])
+  assert.equal(exec.unfinished.every((task) => task.status !== "cancelled"), true)
+
+  // Attention's unfinished entry counts only active, unverified tasks.
+  const attention = buildAttention(snapshot, events)
+  const unfinished = attention.find((item) => item.id === "tasks:unfinished")!
+  assert.ok(unfinished, "terminal unfinished attention item exists")
+  assert.match(unfinished.detail, /确定排程约束与交付物清单/)
+  assert.match(unfinished.detail, /编排五场报告的顺序与相互依赖/)
+  assert.doesNotMatch(unfinished.detail, /重复：/)
+  assert.equal(result.deliverables.status, "passed")
+  assert.equal(result.conclusion, "交付物已通过独立验收；预算耗尽时，团队还有 2 项任务未完成互验。")
+  assert.match(result.summaryText, /结论：交付物已通过独立验收；/)
+  assert.match(result.summaryText, /已合并\/已撤销：2 项（不计入进度）/)
+})
+
+// ------------------------------------------------------------------ finalizing / failed status
+
+test("finalizing is a non-terminal settlement state: status mapping, indicator and null conclusion", () => {
+  const status = statusView("finalizing")
+  assert.equal(status.label, "正在结算")
+  assert.equal(status.tone, "accent")
+  assert.equal(status.terminal, false)
+  assert.equal(isTerminalStatus("finalizing"), false)
+
+  const base = fixtureSnapshot("normal")
+  const finalizing = normalizeSnapshot({
+    ...base,
+    status: "finalizing",
+    settlement: {
+      startedAt: 1_798_559_480_000,
+      baseReason: "all active tasks verified",
+      executionStopped: false,
+      usageConfirmed: false,
+      assurance: "best_effort",
+    },
+  })
+  assert.equal(finalizing.status, "finalizing")
+  assert.equal(finalizing.settlement?.executionStopped, false)
+  assert.equal(buildConclusionText(finalizing, { status: "none" }), null)
+  const result = buildResultView(finalizing, [])
+  assert.equal(result.conclusion, null)
+
+  const indicator = buildIndicatorView([
+    {
+      teamID: "team_demo_finalizing",
+      objective: "结算中的团队",
+      status: "finalizing",
+      role: "manager",
+      createdAt: 1,
+      updatedAt: 2,
+      eventSeq: 1,
+      counts: { members: 2, online: 2, tasks: { total: 2, open: 0, claimed: 0, done: 1, verified: 1 }, overlaps: 0 },
+      budget: { tokenBudget: 200_000, tokensObserved: 84_000, messagesSpent: 3, maxMessages: 100 },
+    },
+  ])!
+  assert.equal(indicator.label, "正在结算")
+  assert.equal(indicator.tone, "accent")
+})
+
+test("failed is a terminal danger state: indicator precedence and failure conclusion", () => {
+  assert.equal(isTerminalStatus("failed"), true)
+  const status = statusView("failed")
+  assert.equal(status.label, "执行失败")
+  assert.equal(status.tone, "danger")
+  assert.equal(status.terminal, true)
+
+  const base = fixtureSnapshot("normal")
+  const failed = normalizeSnapshot({ ...base, status: "failed", reason: "runtime interrupted" })
+  assert.equal(buildConclusionText(failed, { status: "none" }), "尚无独立验收记录；团队执行失败（runtime interrupted）。")
+  const noReason = normalizeSnapshot({ ...base, status: "failed" })
+  assert.equal(buildConclusionText(noReason, { status: "none" }), "尚无独立验收记录；团队执行失败。")
+  const result = buildResultView(failed, [])
+  assert.equal(result.conclusion, "尚无独立验收记录；团队执行失败（runtime interrupted）。")
+
+  const indicator = buildIndicatorView([
+    {
+      teamID: "team_demo_failed",
+      objective: "失败的团队",
+      status: "failed",
+      role: "manager",
+      createdAt: 1,
+      updatedAt: 2,
+      eventSeq: 1,
+      counts: { members: 2, online: 2, tasks: { total: 2, open: 0, claimed: 0, done: 1, verified: 1 }, overlaps: 0 },
+      budget: { tokenBudget: 200_000, tokensObserved: 84_000, messagesSpent: 3, maxMessages: 100 },
+    },
+  ])!
+  assert.equal(indicator.label, "执行失败")
+  assert.equal(indicator.tone, "danger")
+})
+
+// ------------------------------------------------------------------ closure / settlement passthrough
+
+test("normalizeSnapshot passes closure (merged/revoked) and settlement fields through", () => {
+  const base = fixtureSnapshot("normal")
+  const raw = {
+    ...base,
+    tasks: [
+      {
+        id: "t1",
+        title: "活跃任务",
+        status: "done",
+        owner: "A",
+        createdBy: "A",
+        deps: [],
+      },
+      {
+        id: "t3",
+        title: "合并任务",
+        status: "cancelled",
+        createdBy: "A",
+        deps: [],
+        closure: { by: "A", at: 1000, reason: "重复", evidence: "dup of t1", supersededBy: "t1" },
+      },
+      {
+        id: "t4",
+        title: "撤销任务",
+        status: "cancelled",
+        createdBy: "B",
+        deps: [],
+        closure: { by: "B", at: 1001, reason: "不再需要", evidence: "withdrawn" },
+      },
+    ],
+    settlement: {
+      startedAt: 1_798_559_480_000,
+      baseReason: "all active tasks verified",
+      executionStopped: null,
+      usageConfirmed: false,
+      assurance: "best_effort",
+      outcome: "all_active_verified",
+      finalizedAt: 1_798_559_500_000,
+    },
+  }
+  const snapshot = normalizeSnapshot(raw, "team_demo_passthrough")
+  const merged = snapshot.tasks.find((task) => task.id === "t3")!
+  const revoked = snapshot.tasks.find((task) => task.id === "t4")!
+  assert.deepEqual(merged.closure, { by: "A", at: 1000, reason: "重复", evidence: "dup of t1", supersededBy: "t1" })
+  assert.deepEqual(revoked.closure, { by: "B", at: 1001, reason: "不再需要", evidence: "withdrawn" })
+  assert.equal("supersededBy" in revoked.closure!, false, "revoked closure must not carry supersededBy")
+  assert.equal(isMergedTask(merged), true)
+  assert.equal(isRevokedTask(revoked), true)
+  assert.equal(isActiveTask(merged), false)
+
+  const settlement = snapshot.settlement!
+  assert.equal(settlement.startedAt, 1_798_559_480_000)
+  assert.equal(settlement.baseReason, "all active tasks verified")
+  assert.equal(settlement.executionStopped, null)
+  assert.equal(settlement.usageConfirmed, false)
+  assert.equal(settlement.assurance, "best_effort")
+  assert.equal(settlement.outcome, "all_active_verified")
+  assert.equal(settlement.finalizedAt, 1_798_559_500_000)
+})
+
+test("task closure labels: merged shows 已合并, revoked shows 已撤销", () => {
+  const merged = { status: "cancelled" as const, closure: { by: "A", at: 1, reason: "r", evidence: "e", supersededBy: "t1" } }
+  const revoked = { status: "cancelled" as const, closure: { by: "B", at: 2, reason: "r", evidence: "e" } }
+  assert.equal(taskStatusView("cancelled", merged.closure).label, "已合并")
+  assert.equal(taskStatusView("cancelled", revoked.closure).label, "已撤销")
+  assert.equal(taskStatusView("cancelled").label, "已撤销")
+  assert.equal(taskStatusView("done").label, "已完成待验证")
+})
+
+test("conclusion text: terminal verdicts per deliverable state, null while active", () => {
+  const accepted = fixtureSnapshot("accepted-over-budget")
+  assert.equal(buildConclusionText(accepted, { status: "passed" }), "交付物已通过独立验收；团队因预算耗尽结束。")
+  const freetier = fixtureSnapshot("freetier")
+  assert.equal(buildConclusionText(freetier, { status: "none" }), "尚无独立验收记录；预算耗尽时，团队还有 5 项任务未完成互验。")
+  const completed = fixtureSnapshot("completed-unaccepted")
+  assert.equal(buildConclusionText(completed, { status: "none" }), "尚无独立验收记录；团队已完成全部互验。")
+  const running = fixtureSnapshot("normal")
+  assert.equal(buildConclusionText(running, { status: "none" }), null)
 })

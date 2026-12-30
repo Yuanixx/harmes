@@ -891,6 +891,151 @@ function buildForeign(): PanelFixture {
   }
 }
 
+// ------------------------------------------------------------------ 11. merged duplicates + revoked task, terminal over budget
+
+function buildMergedProgress(): PanelFixture {
+  const teamID = "team_demo_merged"
+  const A = "ses_demo_merged_a"
+  const B = "ses_demo_merged_b"
+  const base = T0 + 1_000_000
+  const splitA = bd(21_000, 1_600, 1_100, 85_800, 500)
+  const splitB = bd(19_000, 1_400, 900, 82_200, 630)
+  const totalSplit = bd(40_000, 3_000, 2_000, 168_000, 1_130)
+  const OBJECTIVE =
+    "双人协作解一道封闭排程题，交付写在 Harms 任务摘要和证据中。A、B、C、D、E 五场报告各一次，占满第 1 至 5 场。"
+
+  const tasks: PanelTask[] = [
+    {
+      id: "t1",
+      title: "确定排程约束与交付物清单",
+      status: "done",
+      owner: "A",
+      createdBy: "A",
+      deps: [],
+      summary: "梳理封闭排程题的约束条件与交付物",
+      evidence: "schedule/constraints.md",
+    },
+    {
+      id: "t2",
+      title: "编排五场报告的顺序与相互依赖",
+      status: "done",
+      owner: "B",
+      createdBy: "B",
+      deps: ["t1", "t3"],
+      summary: "按 A–E 五场排定先后顺序与依赖",
+      evidence: "schedule/reports.md",
+    },
+    {
+      id: "t3",
+      title: "重复：确定排程约束与交付物清单",
+      status: "cancelled",
+      createdBy: "A",
+      deps: [],
+      closure: {
+        by: "A",
+        at: base + 700,
+        reason: "与排程约束任务重复，合并为同一任务",
+        evidence: "重复任务合并记录",
+        supersededBy: "t1",
+      },
+    },
+    {
+      id: "t4",
+      title: "重复：编排五场报告的顺序与相互依赖",
+      status: "cancelled",
+      createdBy: "B",
+      deps: ["t3"],
+      closure: {
+        by: "B",
+        at: base + 720,
+        reason: "与已合并任务重复，合并进其合并目标",
+        evidence: "重复任务合并记录",
+        supersededBy: "t3",
+      },
+    },
+  ]
+  const members: PanelMember[] = [
+    member("A", "Agent A", "offline", { unread: 0, usage: { baseline: 0, lastObserved: 110_000, tokensObserved: 110_000 }, breakdown: splitA }),
+    member("B", "Agent B", "offline", { unread: 0, usage: { baseline: 0, lastObserved: 104_130, tokensObserved: 104_130 }, breakdown: splitB }),
+  ]
+  const messages: PanelMessage[] = [
+    msg("m1", 1, base + 800, "A", ["B"], "broadcast", "先对齐约束清单，再排五场报告的顺序；重复任务合并到原任务。", {
+      deliveries: [{ memberID: "B", ok: true }],
+      readBy: [],
+    }),
+  ]
+  const acceptance: PanelAcceptanceRecord[] = [
+    {
+      id: "a1",
+      at: base + 90_000,
+      source: "external-verifier",
+      status: "passed",
+      summary: "排程题交付物与五场报告安排通过核对",
+      evidence: "verifier.log#L1-L20",
+    },
+  ]
+  const events: PanelEvent[] = [
+    mkEvent(teamID, 1, base, "team.created", { data: { objective: OBJECTIVE, members: ["A", "B"] } }),
+    mkEvent(teamID, 2, base + 10, "team.bootstrapped", { data: { members: 2 } }),
+    mkEvent(teamID, 3, base + 200, "task.created", { memberID: "A", taskID: "t1", data: { title: "确定排程约束与交付物清单", deps: [] } }),
+    mkEvent(teamID, 4, base + 220, "task.created", { memberID: "B", taskID: "t2", data: { title: "编排五场报告的顺序与相互依赖", deps: ["t1", "t3"] } }),
+    mkEvent(teamID, 5, base + 240, "task.created", { memberID: "A", taskID: "t3", data: { title: "重复：确定排程约束与交付物清单", deps: [] } }),
+    mkEvent(teamID, 6, base + 260, "task.created", { memberID: "B", taskID: "t4", data: { title: "重复：编排五场报告的顺序与相互依赖", deps: ["t3"] } }),
+    mkEvent(teamID, 7, base + 300, "task.claimed", { memberID: "A", taskID: "t1" }),
+    mkEvent(teamID, 8, base + 320, "task.claimed", { memberID: "B", taskID: "t2" }),
+    mkEvent(teamID, 9, base + 600, "task.completed", { memberID: "A", taskID: "t1", data: { summary: "梳理封闭排程题的约束条件与交付物", evidence: "schedule/constraints.md" } }),
+    mkEvent(teamID, 10, base + 620, "task.completed", { memberID: "B", taskID: "t2", data: { summary: "按 A–E 五场排定先后顺序与依赖", evidence: "schedule/reports.md" } }),
+    mkEvent(teamID, 11, base + 700, "task.merged", { memberID: "A", taskID: "t3", data: { supersededBy: "t1", reason: "重复任务" } }),
+    mkEvent(teamID, 12, base + 720, "task.merged", { memberID: "B", taskID: "t4", data: { supersededBy: "t3", reason: "重复任务" } }),
+    mkEvent(teamID, 13, base + 800, "message", { memberID: "A", messageID: "m1", data: { from: "A", to: ["B"], performative: "broadcast", refs: [] } }),
+    mkEvent(teamID, 14, base + 1_000, "usage.sampled", { data: { source: "mutation", totalDelta: 214_130, teamTokensObserved: 214_130, tokenBudget: 200_000, members: [] } }),
+    mkEvent(teamID, 15, base + 27_580, "member.offline", { memberID: "A", data: { reason: "budget_exhausted" } }),
+    mkEvent(teamID, 16, base + 27_585, "member.offline", { memberID: "B", data: { reason: "budget_exhausted" } }),
+    mkEvent(teamID, 17, base + 27_590, "budget.exhausted", {
+      data: {
+        reason: "observed token usage reached the team budget",
+        trigger: "observed_tokens",
+        tokensObserved: 214_130,
+        tokenBudget: 200_000,
+        messagesSpent: 1,
+        maxMessages: 200,
+      },
+    }),
+    mkEvent(teamID, 18, base + 27_600, "team.result_delivered", {
+      data: { sessionID: MANAGER, status: "budget_exhausted", reward: 0, deliveryKey: `${teamID}:result:budget_exhausted`, idempotencyKey: `harmes-result-${teamID}` },
+    }),
+  ]
+  const snapshot = finish(teamID, events, {
+    status: "budget_exhausted",
+    reason: "observed token usage reached the team budget",
+    reward: 0,
+    goal: goal(OBJECTIVE, ["五场报告 A–E 各出现一次", "排程顺序与依赖写进任务摘要与证据"], ["封闭排程：不引入外部新增任务"]),
+    manager: { sessionID: MANAGER, agent: "build", model: { providerID: "demo", id: "demo-model" }, createdAt: base + 200, resultDeliveredAt: base + 27_600 },
+    members,
+    tasks,
+    budget: { tokenBudget: 200_000, tokensObserved: 214_130, messagesSpent: 1, maxMessages: 200, messageUnits: 90, usage: { breakdown: totalSplit } },
+    fileLocks: [],
+    overlaps: [],
+    world: { intents: members.map((m) => ({ memberID: m.id, name: m.name, status: m.status, locks: [], unread: m.unread })), overlaps: [] },
+    recentMessages: messages,
+    independentAcceptance: acceptance,
+    resultDelivery: { deliveredAt: base + 27_600, idempotencyKey: `harmes-result-${teamID}` },
+    eventSeq: 0,
+    createdAt: base,
+    updatedAt: base + 27_600,
+  })
+  return {
+    id: "merged-progress",
+    name: "重复任务合并 · 超预算终态",
+    description: "2 名成员、4 任务（2 done 活跃 + 2 已合并，t4→t3→t1 合并链）；214,130 / 200,000，1 条独立验收 passed，budget_exhausted。",
+    demo: true,
+    viewerSessionID: MANAGER,
+    teamID,
+    snapshot,
+    events,
+  }
+}
+
 // ------------------------------------------------------------------ exports
 
 export const PANEL_FIXTURES: PanelFixture[] = [
@@ -906,6 +1051,7 @@ export const PANEL_FIXTURES: PanelFixture[] = [
   buildLegacyMinimal(),
   buildForbidden(),
   buildForeign(),
+  buildMergedProgress(),
 ]
 
 export interface DemoScenario {

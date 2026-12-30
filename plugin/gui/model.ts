@@ -12,7 +12,7 @@
 
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info"
 export type Severity = "high" | "medium" | "low" | "info"
-export type TeamStatus = "running" | "paused" | "completed" | "cancelled" | "budget_exhausted"
+export type TeamStatus = "running" | "paused" | "finalizing" | "completed" | "cancelled" | "budget_exhausted" | "failed"
 
 export interface TokenBreakdown {
   input: number
@@ -59,6 +59,29 @@ export interface PanelTask {
   evidence?: string
   verifiedBy?: string
   verifyEvidence?: string
+  /** Set when a task was closed without being verified (merged into another task or revoked). */
+  closure?: TaskClosure
+}
+
+export interface TaskClosure {
+  by: string
+  at: number
+  reason: string
+  evidence: string
+  /** Target task id when this task was merged as a duplicate; absent when it was revoked. */
+  supersededBy?: string
+}
+
+/** Settlement bookkeeping the runtime exposes while a team is `finalizing`. */
+export interface PanelSettlement {
+  startedAt?: number
+  baseReason?: string
+  /** true = members observed stopped, false = still executing, null/undefined = not yet known. */
+  executionStopped?: boolean | null
+  usageConfirmed?: boolean
+  assurance?: string
+  outcome?: string
+  finalizedAt?: number
 }
 
 export interface PanelFileLock {
@@ -147,6 +170,8 @@ export interface PanelSnapshot {
   recentMessages: PanelMessage[]
   independentAcceptance: PanelAcceptanceRecord[]
   resultDelivery?: { deliveredAt?: number; error?: string; idempotencyKey?: string }
+  /** Present while the runtime is settling final usage (status `finalizing`). */
+  settlement?: PanelSettlement
   /** Optional cost figure; only present when the data source actually has one (never invented). */
   usageCost?: { amount: number; currency: string; source?: string }
   eventSeq: number
@@ -179,7 +204,7 @@ export interface PanelTeamSummary {
   counts: {
     members: number
     online: number
-    tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+    tasks: { total: number; open: number; claimed: number; done: number; verified: number; cancelled?: number }
     overlaps: number
     unread?: number
   }
@@ -303,15 +328,17 @@ export function breakdownTotal(b: TokenBreakdown): number {
 }
 
 export function isTerminalStatus(status: string): boolean {
-  return status === "completed" || status === "cancelled" || status === "budget_exhausted"
+  return status === "completed" || status === "cancelled" || status === "budget_exhausted" || status === "failed"
 }
 
 const STATUS_LABELS: Record<string, { label: string; tone: Tone }> = {
   running: { label: "运行中", tone: "accent" },
   paused: { label: "已暂停", tone: "warning" },
+  finalizing: { label: "正在结算", tone: "accent" },
   completed: { label: "已完成", tone: "success" },
   cancelled: { label: "已取消", tone: "neutral" },
   budget_exhausted: { label: "预算耗尽", tone: "danger" },
+  failed: { label: "执行失败", tone: "danger" },
 }
 
 export function statusView(status: string): { label: string; tone: Tone; terminal: boolean } {
@@ -344,7 +371,7 @@ export const INDICATOR_BUDGET_DANGER_RATIO = 0.95
  * - `null` hides the pill (no visible team, forbidden or offline).
  * - `teams` arrives already scoped by `panelAccess(sessionID)` and sorted manager-first /
  *   newest-first by the server, so `teams[0]` matches the panel's default team.
- * - Priority: terminal states (预算耗尽 / 已取消 / 已完成) > 已暂停 > 成员异常 > 预算临近
+ * - Priority: terminal states (预算耗尽 / 已取消 / 已完成 / 执行失败) > 正在结算 > 已暂停 > 成员异常 > 预算临近
  *   > 待验证 > 疑似重叠 > 运行中. Only `panelScope` fields are read; no snapshot is fetched.
  */
 export function buildIndicatorView(
@@ -391,6 +418,14 @@ export function buildIndicatorView(
     label = "已完成"
     shortLabel = label
     tone = "success"
+  } else if (statusCode === "failed") {
+    label = "执行失败"
+    shortLabel = label
+    tone = "danger"
+  } else if (statusCode === "finalizing") {
+    label = "正在结算"
+    shortLabel = label
+    tone = "accent"
   } else if (statusCode === "paused") {
     label = "已暂停"
     shortLabel = label
@@ -465,7 +500,25 @@ const TASK_STATUS: Record<string, { label: string; tone: Tone }> = {
   verified: { label: "已验证", tone: "success" },
 }
 
-export function taskStatusView(status: string): { label: string; tone: Tone } {
+/** Only the four working statuses count toward progress; closed tasks are excluded. */
+export function isActiveTask(task: { status: string }): boolean {
+  return task.status !== "cancelled"
+}
+
+/** A cancelled task that was merged into another task (closure.supersededBy). */
+export function isMergedTask(task: { status: string; closure?: TaskClosure }): boolean {
+  return task.status === "cancelled" && !!task.closure?.supersededBy
+}
+
+/** A cancelled task that was withdrawn without a merge target. */
+export function isRevokedTask(task: { status: string; closure?: TaskClosure }): boolean {
+  return task.status === "cancelled" && !task.closure?.supersededBy
+}
+
+export function taskStatusView(status: string, closure?: TaskClosure): { label: string; tone: Tone } {
+  if (status === "cancelled") {
+    return closure?.supersededBy ? { label: "已合并", tone: "neutral" } : { label: "已撤销", tone: "neutral" }
+  }
   return TASK_STATUS[status] ?? { label: status || "未知", tone: "neutral" }
 }
 
@@ -508,18 +561,33 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
     }
   })
   const tasksRaw = Array.isArray(record.tasks) ? record.tasks : []
-  const tasks: PanelTask[] = tasksRaw.filter(isRecord).map((t) => ({
-    id: toStr(t.id),
-    title: toStr(t.title, "(无标题)"),
-    status: toStr(t.status, "open"),
-    ...(typeof t.owner === "string" ? { owner: t.owner } : {}),
-    createdBy: toStr(t.createdBy),
-    deps: toStrArray(t.deps),
-    ...(typeof t.summary === "string" ? { summary: t.summary } : {}),
-    ...(typeof t.evidence === "string" ? { evidence: t.evidence } : {}),
-    ...(typeof t.verifiedBy === "string" ? { verifiedBy: t.verifiedBy } : {}),
-    ...(typeof t.verifyEvidence === "string" ? { verifyEvidence: t.verifyEvidence } : {}),
-  }))
+  const tasks: PanelTask[] = tasksRaw.filter(isRecord).map((t) => {
+    const closureRaw = isRecord(t.closure) ? t.closure : undefined
+    const closure: TaskClosure | undefined = closureRaw
+      ? {
+          by: toStr(closureRaw.by),
+          at: toNum(closureRaw.at),
+          reason: toStr(closureRaw.reason),
+          evidence: toStr(closureRaw.evidence),
+          ...(typeof closureRaw.supersededBy === "string" && closureRaw.supersededBy.length > 0
+            ? { supersededBy: closureRaw.supersededBy }
+            : {}),
+        }
+      : undefined
+    return {
+      id: toStr(t.id),
+      title: toStr(t.title, "(无标题)"),
+      status: toStr(t.status, "open"),
+      ...(typeof t.owner === "string" ? { owner: t.owner } : {}),
+      createdBy: toStr(t.createdBy),
+      deps: toStrArray(t.deps),
+      ...(typeof t.summary === "string" ? { summary: t.summary } : {}),
+      ...(typeof t.evidence === "string" ? { evidence: t.evidence } : {}),
+      ...(typeof t.verifiedBy === "string" ? { verifiedBy: t.verifiedBy } : {}),
+      ...(typeof t.verifyEvidence === "string" ? { verifyEvidence: t.verifyEvidence } : {}),
+      ...(closure ? { closure } : {}),
+    }
+  })
   const budgetRaw = isRecord(record.budget) ? record.budget : {}
   const ledger = isRecord(budgetRaw.usage) ? budgetRaw.usage : undefined
   const budgetBreakdown = normalizeBreakdown(ledger?.breakdown) ?? normalizeBreakdown(budgetRaw.breakdown)
@@ -643,6 +711,20 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
           ...(typeof costRaw.source === "string" ? { source: costRaw.source } : {}),
         }
       : undefined
+  const settlementRaw = isRecord(record.settlement) ? record.settlement : undefined
+  const settlement: PanelSettlement | undefined = settlementRaw
+    ? {
+        ...(typeof settlementRaw.startedAt === "number" ? { startedAt: settlementRaw.startedAt } : {}),
+        ...(typeof settlementRaw.baseReason === "string" ? { baseReason: settlementRaw.baseReason } : {}),
+        ...(settlementRaw.executionStopped === true || settlementRaw.executionStopped === false || settlementRaw.executionStopped === null
+          ? { executionStopped: settlementRaw.executionStopped as boolean | null }
+          : {}),
+        ...(typeof settlementRaw.usageConfirmed === "boolean" ? { usageConfirmed: settlementRaw.usageConfirmed } : {}),
+        ...(typeof settlementRaw.assurance === "string" ? { assurance: settlementRaw.assurance } : {}),
+        ...(typeof settlementRaw.outcome === "string" ? { outcome: settlementRaw.outcome } : {}),
+        ...(typeof settlementRaw.finalizedAt === "number" ? { finalizedAt: settlementRaw.finalizedAt } : {}),
+      }
+    : undefined
   return {
     teamID,
     status: toStr(record.status, "running"),
@@ -668,6 +750,7 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
         }
       : {}),
     ...(usageCost ? { usageCost } : {}),
+    ...(settlement ? { settlement } : {}),
     eventSeq: Math.max(0, toNum(record.eventSeq)),
     createdAt: toNum(record.createdAt),
     updatedAt: toNum(record.updatedAt),
@@ -901,7 +984,21 @@ export interface TaskCard extends PanelTask {
 
 export interface TasksView {
   columns: Array<{ status: "open" | "claimed" | "done" | "verified"; label: string; tone: Tone; tasks: TaskCard[] }>
-  counts: { total: number; open: number; claimed: number; done: number; verified: number }
+  /** `total` counts active tasks only (cancelled tasks never enter the denominator). */
+  counts: {
+    total: number
+    open: number
+    claimed: number
+    done: number
+    verified: number
+    /** done + verified: submitted for verification or already verified. */
+    submitted: number
+    cancelled: number
+    merged: number
+    revoked: number
+  }
+  /** Cancelled tasks (merged as duplicates or revoked). Kept for review, excluded from progress. */
+  closed: TaskCard[]
   edges: Array<{ from: string; to: string; pending: boolean }>
   locks: Array<PanelFileLock & { ownerName: string; taskTitle?: string }>
   overlaps: TaskOverlap[]
@@ -916,11 +1013,23 @@ export function buildTasks(snapshot: PanelSnapshot): TasksView {
     overlapMap.set(overlap.a, [...(overlapMap.get(overlap.a) ?? []), overlap.b])
     overlapMap.set(overlap.b, [...(overlapMap.get(overlap.b) ?? []), overlap.a])
   }
+  // Follow merge chains (a merged task points at its replacement) so dependencies never resolve
+  // to a closed task.
+  const resolveTask = (id: string): PanelTask | undefined => {
+    let current = byID.get(id)
+    for (let hop = 0; current && current.status === "cancelled" && current.closure?.supersededBy && hop < 8; hop++) {
+      const next = byID.get(current.closure.supersededBy)
+      if (!next || next === current) break
+      current = next
+    }
+    return current
+  }
+  const isDepPending = (dep: string): boolean => {
+    const target = resolveTask(dep)
+    return !target || (target.status !== "done" && target.status !== "verified")
+  }
   const cards: TaskCard[] = snapshot.tasks.map((task) => {
-    const depsPending = task.deps.filter((dep) => {
-      const target = byID.get(dep)
-      return !target || (target.status !== "done" && target.status !== "verified")
-    })
+    const depsPending = task.deps.filter((dep) => isDepPending(dep))
     const ownerOffline = !!task.owner && memberStatus.get(task.owner) === "offline"
     const hints: string[] = []
     if (task.status === "open" && depsPending.length > 0) hints.push(`依赖未满足：${depsPending.join(", ")}`)
@@ -945,6 +1054,8 @@ export function buildTasks(snapshot: PanelSnapshot): TasksView {
       locks: snapshot.fileLocks.filter((lock) => lock.taskID === task.id).map((lock) => lock.path),
     }
   })
+  const active = cards.filter(isActiveTask)
+  const closed = cards.filter((task) => task.status === "cancelled")
   const statusOrder: Array<"open" | "claimed" | "done" | "verified"> = ["open", "claimed", "done", "verified"]
   const columns = statusOrder.map((status) => {
     const meta = taskStatusView(status)
@@ -952,21 +1063,28 @@ export function buildTasks(snapshot: PanelSnapshot): TasksView {
       status,
       label: meta.label,
       tone: meta.tone,
-      tasks: cards.filter((task) => (TASK_STATUS[task.status] ? task.status : "open") === status),
+      // Unknown statuses are NOT folded into "open": only the literal status matches a column.
+      tasks: active.filter((task) => task.status === status),
     }
   })
+  const done = active.filter((t) => t.status === "done").length
+  const verified = active.filter((t) => t.status === "verified").length
   const counts = {
-    total: snapshot.tasks.length,
-    open: cards.filter((t) => t.status === "open").length,
-    claimed: cards.filter((t) => t.status === "claimed").length,
-    done: cards.filter((t) => t.status === "done").length,
-    verified: cards.filter((t) => t.status === "verified").length,
+    total: active.length,
+    open: active.filter((t) => t.status === "open").length,
+    claimed: active.filter((t) => t.status === "claimed").length,
+    done,
+    verified,
+    submitted: done + verified,
+    cancelled: closed.length,
+    merged: closed.filter(isMergedTask).length,
+    revoked: closed.filter(isRevokedTask).length,
   }
   const edges: TasksView["edges"] = []
   for (const task of snapshot.tasks) {
+    if (!isActiveTask(task)) continue
     for (const dep of task.deps) {
-      const target = byID.get(dep)
-      edges.push({ from: dep, to: task.id, pending: !target || (target.status !== "done" && target.status !== "verified") })
+      edges.push({ from: dep, to: task.id, pending: isDepPending(dep) })
     }
   }
   const locks = snapshot.fileLocks.map((lock) => ({
@@ -974,7 +1092,7 @@ export function buildTasks(snapshot: PanelSnapshot): TasksView {
     ownerName: memberName.get(lock.owner) ?? lock.owner,
     ...(lock.taskID && byID.get(lock.taskID) ? { taskTitle: byID.get(lock.taskID)!.title } : {}),
   }))
-  return { columns, counts, edges, locks, overlaps: snapshot.overlaps }
+  return { columns, counts, closed, edges, locks, overlaps: snapshot.overlaps }
 }
 
 // ------------------------------------------------------------------ diagnostics (separate from real state)
@@ -1194,14 +1312,14 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
   }
 
   if (status.terminal) {
-    const unfinished = snapshot.tasks.filter((task) => task.status !== "verified")
+    const unfinished = snapshot.tasks.filter((task) => isActiveTask(task) && task.status !== "verified")
     if (unfinished.length > 0) {
       items.push({
         id: "tasks:unfinished",
         severity: "medium",
         tone: "warning",
         title: `${unfinished.length} 项任务未通过验证`,
-        detail: `未验证任务：${unfinished.map((task) => `「${task.title}」（${taskStatusView(task.status).label}）`).join("、")}。`,
+        detail: `未验证任务：${unfinished.map((task) => `「${task.title}」（${taskStatusView(task.status, task.closure).label}）`).join("、")}。`,
         target: { screen: "tasks" },
       })
     }
@@ -1844,7 +1962,11 @@ export interface ResultView {
     reward?: number
     rewardLabel: string
     verifiedTasks: number
+    /** done + verified among active tasks (merged/revoked tasks never count). */
+    submittedTasks: number
     totalTasks: number
+    cancelledTasks: number
+    mergedTasks: number
     unfinished: Array<{ id: string; title: string; status: string; statusLabel: string; owner?: string }>
     delivery: {
       state: "delivered" | "failed" | "pending" | "not_applicable"
@@ -1881,19 +2003,56 @@ export interface ResultView {
   }
   /** True when the team-execution verdict and the independent-delivery verdict disagree. */
   conclusionsDiffer: boolean
+  /** Plain-language terminal summary (deliverable verdict first, then how the team ended); null while active. */
+  conclusion: string | null
   summaryText: string
+}
+
+/** Builds the one-sentence terminal conclusion from real state only (never from templates alone). */
+export function buildConclusionText(
+  snapshot: PanelSnapshot,
+  deliverables: Pick<ResultView["deliverables"], "status">,
+): string | null {
+  if (!isTerminalStatus(snapshot.status)) return null
+  const active = snapshot.tasks.filter(isActiveTask)
+  const verified = active.filter((task) => task.status === "verified").length
+  const pending = active.length - verified
+  const delivery =
+    deliverables.status === "passed"
+      ? "交付物已通过独立验收"
+      : deliverables.status === "failed"
+        ? "交付物未通过独立验收"
+        : deliverables.status === "mixed"
+          ? "交付物只有部分通过独立验收"
+          : deliverables.status === "insufficient"
+            ? "交付物验收证据不足"
+            : "尚无独立验收记录"
+  let execution: string
+  if (snapshot.status === "completed") {
+    execution = pending > 0 ? `团队已结束，仍有 ${pending} 项任务未完成互验` : "团队已完成全部互验"
+  } else if (snapshot.status === "budget_exhausted") {
+    execution = pending > 0 ? `预算耗尽时，团队还有 ${pending} 项任务未完成互验` : "团队因预算耗尽结束"
+  } else if (snapshot.status === "cancelled") {
+    execution = "团队已取消"
+  } else if (snapshot.status === "failed") {
+    execution = snapshot.reason ? `团队执行失败（${snapshot.reason}）` : "团队执行失败"
+  } else {
+    execution = `团队${statusView(snapshot.status).label}`
+  }
+  return `${delivery}；${execution}。`
 }
 
 export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = []): ResultView {
   const status = statusView(snapshot.status)
   const budget = buildBudget(snapshot, events)
-  const unfinished = snapshot.tasks
+  const activeTasks = snapshot.tasks.filter(isActiveTask)
+  const unfinished = activeTasks
     .filter((task) => task.status !== "verified")
     .map((task) => ({
       id: task.id,
       title: task.title,
       status: task.status,
-      statusLabel: taskStatusView(task.status).label,
+      statusLabel: taskStatusView(task.status, task.closure).label,
       ...(task.owner ? { owner: task.owner } : {}),
     }))
   const deliveredHistory = events.filter((event) => event.type === "team.result_delivered")
@@ -1988,8 +2147,11 @@ export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = 
       ...(snapshot.reason ? { reason: snapshot.reason } : {}),
       ...(snapshot.reward !== undefined ? { reward: snapshot.reward } : {}),
       rewardLabel: snapshot.reward === undefined ? "—" : String(snapshot.reward),
-      verifiedTasks: snapshot.tasks.filter((task) => task.status === "verified").length,
-      totalTasks: snapshot.tasks.length,
+      verifiedTasks: activeTasks.filter((task) => task.status === "verified").length,
+      submittedTasks: activeTasks.filter((task) => task.status === "done" || task.status === "verified").length,
+      totalTasks: activeTasks.length,
+      cancelledTasks: snapshot.tasks.length - activeTasks.length,
+      mergedTasks: snapshot.tasks.filter(isMergedTask).length,
       unfinished,
       delivery,
       terminalKey: status.terminal ? `${snapshot.teamID}:terminal:${snapshot.status}` : "",
@@ -2009,6 +2171,7 @@ export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = 
     },
     resource,
     conclusionsDiffer,
+    conclusion: buildConclusionText(snapshot, { status: deliverableStatus }),
     summaryText: "",
   }
   result.summaryText = buildCopySummary(snapshot, result)
@@ -2036,6 +2199,10 @@ export function buildCopySummary(snapshot: PanelSnapshot, result: ResultView): s
     lines.push(`未完成：${result.teamExecution.unfinished.map((task) => `${task.id}（${task.statusLabel}）`).join("、")}`)
   }
   lines.push(`独立交付验收：${result.deliverables.label}`)
+  if (result.conclusion) lines.push(`结论：${result.conclusion}`)
+  if (result.teamExecution.cancelledTasks > 0) {
+    lines.push(`已合并/已撤销：${result.teamExecution.cancelledTasks} 项（不计入进度）`)
+  }
   lines.push(
     `资源：tokens ${formatInt(snapshot.budget.tokensObserved)} / ${formatInt(snapshot.budget.tokenBudget)}（${budget.percentLabel}）· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`,
   )
@@ -2647,11 +2814,13 @@ export function summarizeSnapshot(
       members: snapshot.members.length,
       online: snapshot.members.filter((m) => m.status !== "offline").length,
       tasks: {
-        total: snapshot.tasks.length,
+        // Same active-task scope as the server's panelScope (cancelled tasks never count).
+        total: snapshot.tasks.filter(isActiveTask).length,
         open: snapshot.tasks.filter((t) => t.status === "open").length,
         claimed: snapshot.tasks.filter((t) => t.status === "claimed").length,
         done: snapshot.tasks.filter((t) => t.status === "done").length,
         verified: snapshot.tasks.filter((t) => t.status === "verified").length,
+        cancelled: snapshot.tasks.filter((t) => t.status === "cancelled").length,
       },
       overlaps: snapshot.overlaps.length,
       ...(unread !== undefined ? { unread } : {}),

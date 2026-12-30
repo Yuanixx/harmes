@@ -258,6 +258,8 @@ test("team switch clears route stack, selection, filters and expanded state for 
   view.controller.toggleDependencyGraph()
   view.controller.toggleUsageSamples()
   view.controller.toggleActivityItem("task:1")
+  view.controller.toggleObjective()
+  assert.equal(view.controller.state().objectiveExpanded, true)
   view.controller.openResources()
 
   await view.controller.switchTeam("team_demo_legacy")
@@ -269,6 +271,7 @@ test("team switch clears route stack, selection, filters and expanded state for 
   assert.equal(state.taskDetailOpen, false)
   assert.equal(state.selectedMemberID, null)
   assert.equal(state.expandedActivityKey, null)
+  assert.equal(state.objectiveExpanded, false)
   assert.equal(state.taskOwnerFilter, "all")
   assert.equal(state.taskStatusFilter, "all")
   assert.equal(state.taskHintsOnly, false)

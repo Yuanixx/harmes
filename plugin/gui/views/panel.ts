@@ -214,7 +214,7 @@ function readyScreen(ctx: RenderContext, snapshot: PanelSnapshot, overview: Over
     [
       ui.col({ w: "full", px: pad, pt: 8, pb: 2, gap: 4 }, [topBar(ctx, snapshot)]),
       ui.frame(
-        { w: "full", grow: 1, scrollY: true, direction: "col", px: pad, pt: 4, pb: 12, gap: 8 },
+        { w: "full", grow: 1, scrollY: true, direction: "col", px: pad, pt: 4, pb: 20, gap: 8 },
         [...warningRows(ctx), ...renderBody(ctx, snapshot, overview, result)],
       ),
       footer,

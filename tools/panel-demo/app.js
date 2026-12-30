@@ -164,6 +164,9 @@
       toggleDependencyGraph: function () {
         c.toggleDependencyGraph()
       },
+      toggleObjective: function () {
+        c.toggleObjective()
+      },
       setActivityMember: function (memberID) {
         c.setActivityMember(memberID)
       },
@@ -269,6 +272,7 @@
       state.taskOwnerFilter,
       state.taskStatusFilter,
       state.taskHintsOnly ? "hints" : "-",
+      state.objectiveExpanded ? "expanded" : "-",
       state.activityMember,
       state.activityKind,
       state.activityTaskID || "",
@@ -434,7 +438,7 @@
   var FLOW_STEPS = [
     {
       label: "终态首页",
-      hint: "打开面板只看目标、团队执行（预算耗尽）与交付验收（尚无记录）两行结论，以及已验证任务 0/5、独立验收 —、Token 消耗 200.3k、缓存读取 80%；其他信息按需点开。",
+      hint: "终态首页交付验收在前、团队执行降为提示行，并给出一句结论；三行指标带口径：已验证任务 0/5（已提交 0/5）、独立验收 —、Token 消耗 200.3k（预算 200,000 tokens · 100.2% · 超额 308）。长目标显示为短标题，点按展开；底部可复制摘要。",
       run: function (c, a) {
         a.goHome()
         scrollMainTop()
@@ -442,7 +446,7 @@
     },
     {
       label: "查看资源明细",
-      hint: "「查看资源明细」展示 200,308 / 200,000 tokens（100.2%，超额 308）、用量拆分、金额缺失说明；成员用量每行都点进各自详情。",
+      hint: "点「Token 消耗」指标行进入资源明细：200,308 / 200,000 tokens（100.2%，超额 308）、用量拆分、金额缺失说明；成员用量每行都点进各自详情。",
       run: function (c, a) {
         a.openResources()
         scrollMainTop()

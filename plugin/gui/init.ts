@@ -167,6 +167,7 @@ export default plugin.defineWindow((ctx) => {
     toggleTaskHintsOnly: () => controller.toggleTaskHintsOnly(),
     clearTaskFilters: () => controller.clearTaskFilters(),
     toggleDependencyGraph: () => controller.toggleDependencyGraph(),
+    toggleObjective: () => controller.toggleObjective(),
     setActivityMember: (memberID) => controller.setActivityMember(memberID),
     setActivityKind: (kind) => controller.setActivityKind(kind),
     setActivityTask: (taskID) => controller.setActivityTask(taskID),
