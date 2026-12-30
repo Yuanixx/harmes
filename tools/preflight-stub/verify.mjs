@@ -8,6 +8,7 @@
 // Assumes the server is already running (see tools/preflight-stub/run.mjs for orchestration).
 import fs from "node:fs"
 import path from "node:path"
+import { messageQueryParams } from "./message-query.mjs"
 
 const BASE = process.env.HARMES_BASE || "http://127.0.0.1:4198"
 const PASS = process.env.HARMES_PASS || "stub-pass"
@@ -100,11 +101,7 @@ async function sessionMessages(sessionID, options = {}) {
   let cursor = null
   let pages = 0
   do {
-    const params = new URLSearchParams()
-    if (type) params.set("type", type)
-    params.set("limit", String(limit))
-    params.set("order", "asc")
-    if (cursor) params.set("cursor", cursor)
+    const params = messageQueryParams({ type, limit, cursor })
     const msgs = await call("GET", `/api/session/${sessionID}/message?${params.toString()}`)
     const list = Array.isArray(msgs) ? msgs : (msgs.data ?? msgs.messages ?? [])
     collected.push(...list)
