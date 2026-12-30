@@ -344,8 +344,10 @@ export class FakeOpenCode {
   }
 
   /** Invokes registered host hooks (e.g. experimental.step) the way the real runner does. */
-  async fireSessionHook(name: string, event: Record<string, unknown>): Promise<void> {
-    for (const callback of this.sessionHooks.get(name) ?? []) await callback(structuredClone(event))
+  async fireSessionHook(name: string, event: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const current = structuredClone(event)
+    for (const callback of this.sessionHooks.get(name) ?? []) await callback(current)
+    return current
   }
 
   inbox(sessionID: string): FakeInboxItem[] {

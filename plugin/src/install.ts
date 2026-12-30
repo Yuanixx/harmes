@@ -462,6 +462,7 @@ export async function installHarmes(
   // Stop finalizing members before the runner starts their next model request. OpenCode exposes
   // experimental.step before each provider request; if missing, event-driven settlement remains.
   let stepHookRegistration: { dispose?: () => Promise<void> | void } | undefined
+  let contextHookRegistration: { dispose?: () => Promise<void> | void } | undefined
   if (ctx.session && typeof ctx.session.hook === "function") {
     try {
       stepHookRegistration = await ctx.session.hook("experimental.step", async (event: any) => {
@@ -635,6 +636,46 @@ export async function installHarmes(
     toolCount: specs.length,
     descriptionChars: specs.reduce((sum, spec) => sum + spec.description.length, 0),
   })
+  // OpenCode 2.7 context hook runs before each model request with the mutable per-request tool
+  // table. Members never need manager-only tools, so hide them there (runtime permission checks
+  // still reject member calls); manager and non-team sessions keep the full table.
+  const managerToolNames = specs
+    .filter((spec) => spec.permission === "harmes_team_manage")
+    .map((spec) => spec.name)
+  if (ctx.session && typeof ctx.session.hook === "function") {
+    try {
+      contextHookRegistration = await ctx.session.hook("context", async (event: any) => {
+        let tools: Record<string, unknown> | undefined
+        const removed: Array<[string, unknown]> = []
+        try {
+          const sessionID = event?.sessionID
+          tools = event?.tools
+          if (typeof sessionID !== "string" || !tools || typeof tools !== "object") return
+          const role = await runtime.sessionRole(sessionID)
+          if (role !== "member") return
+          for (const name of managerToolNames) {
+            for (const key of [`team_${name}`, name]) {
+              if (Object.prototype.hasOwnProperty.call(tools, key)) {
+                removed.push([key, tools[key]])
+                delete tools[key]
+              }
+            }
+          }
+        } catch {
+          // Never break a model request: restore any partially removed entries.
+          for (const [key, value] of removed) {
+            try {
+              if (tools) tools[key] = value
+            } catch {
+              // ignore read-only/frozen tool tables
+            }
+          }
+        }
+      })
+    } catch {
+      contextHookRegistration = undefined
+    }
+  }
   const toolNames: string[] = []
   await ctx.tool.transform((editor) => {
     for (const spec of specs) {
@@ -702,10 +743,12 @@ export async function installHarmes(
     toolNames,
     async dispose() {
       monitorAbort.abort()
-      try {
-        await stepHookRegistration?.dispose?.()
-      } catch {
-        // hook registration may already be disposed by host unload
+      for (const hookRegistration of [stepHookRegistration, contextHookRegistration]) {
+        try {
+          await hookRegistration?.dispose?.()
+        } catch {
+          // hook registration may already be disposed by host unload
+        }
       }
       runtime.dispose()
       sinks.length = 0

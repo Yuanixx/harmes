@@ -81,27 +81,27 @@ export function renderView(view: TeamView, teamID: string): string {
       }
     }
   }
-  const observedNote = view.budget.usage ? "real session growth, incl. cache reads" : "host reports no usage"
+  const observedNote = view.budget.usage ? "session growth incl. cache reads" : "host reports no usage"
   const reserve = view.budget.reservation
   const reserveNote =
     reserve.method === "recent-usage-deltas"
-      ? ` · phase ${view.budget.phase} · safe-remaining estimate ${view.budget.safeRemainingTokens} (estimated reserve ${reserve.totalReserve}; advisory)`
+      ? ` · phase ${view.budget.phase} · safe-remaining ~${view.budget.safeRemainingTokens} (reserve ${reserve.totalReserve}; advisory)`
       : ` · phase ${view.budget.phase}`
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure} · message-size estimate ${view.budget.messageUnits} (audit only)`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure} · message-size ${view.budget.messageUnits} (audit only)`,
   )
   if (view.budget.pressure === "critical") {
     lines.push(
-      "Budget critical: new tasks are blocked; member messages are also blocked. Close the loop now: complete/verify existing tasks and merge or cancel redundant tasks with evidence.",
+      "Budget critical: new tasks and member messages are blocked. Close the loop: complete/verify existing tasks, merge or cancel redundant ones with evidence.",
     )
   } else if (view.budget.pressure === "warning") {
-    lines.push("Budget warning: prioritize closing — verify completed tasks, merge/cancel duplicates, avoid new work or long broadcasts.")
+    lines.push("Budget warning: prioritize closing — verify completed tasks, merge/cancel duplicates, avoid new work or broadcasts.")
   }
   if (view.outcome) lines.push(formatOutcomeLine(view.outcome))
   const held = view.you ? view.tasks.find((t) => t.owner === view.you!.id && t.status === "claimed") : undefined
   if (held) {
     lines.push(
-      `You currently own ${held.id} [${held.status}]. When the work is done, call team_complete with a summary and evidence; another member must then call team_verify.`,
+      `You currently own ${held.id} [${held.status}]. When done, call team_complete with summary and evidence; another member must call team_verify.`,
     )
   }
   if (view.read) {
@@ -111,7 +111,7 @@ export function renderView(view: TeamView, teamID: string): string {
   }
   if (view.unread.count > 0) {
     lines.push(
-      `Unread for you: ${view.unread.count} (${view.unread.messageIDs.join(", ")}) — call team_observe with markRead:true to read and acknowledge them.`,
+      `Unread for you: ${view.unread.count} (${view.unread.messageIDs.join(", ")}) — call team_observe markRead:true to read and acknowledge.`,
     )
   }
   const unreadIDs = new Set(view.unread.messageIDs)
@@ -230,7 +230,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "observe",
       description:
-        "Read shared state: goal, members/intents, tasks/closures, budget pressure/remaining, unread count and messages. Call first and to re-orient. markRead:true returns and acknowledges unread bodies in this same response (not message budget); afterSeq=<last message seq> fetches newer/history messages; includeEvidence:true or taskIDs:[...] re-fetches verified task evidence on demand.",
+        "Read shared state: goal, members/intents, tasks, budget pressure/remaining, unread, messages. Call first. markRead:true returns+acks unread bodies (not budget); afterSeq=<last seq> fetches newer; includeEvidence/taskIDs re-fetch evidence.",
       input: object({
         afterSeq: optional(S.number()),
         markRead: optional(S.boolean()),
@@ -252,7 +252,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "message",
       description:
-        "Send a direct message to one teammate. Use it to ask a question, answer one, share context or agree on something. Only the recipient receives it.",
+        "Direct message to one teammate: ask/answer, share context, agree. Recipient only.",
       input: object({
         to: S.nonEmptyString(),
         text: S.nonEmptyString(),
@@ -280,7 +280,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "broadcast",
       description:
-        "Send one message to every other teammate. kind=broadcast (default) for updates, kind=finding for a verified fact (evidence required), kind=emergency to interrupt everyone (budget permitting). Do not broadcast trivia.",
+        "Send to all other teammates: kind=broadcast (default) updates, finding (verified fact; evidence required), emergency (interrupt all; budget permitting). No trivia.",
       input: object({
         text: S.nonEmptyString(),
         kind: optional(S.literal("broadcast", "finding", "emergency")),
@@ -308,7 +308,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "create_task",
       description:
-        "Add a shared task (check team_observe first to avoid duplicates). deps = task ids that must be done before claiming. Never create verification-only tasks: call team_verify directly on a completed task. At critical budget pressure new tasks and member messages are blocked.",
+        "Add a task (observe first to avoid duplicates); deps done before claiming. Never create verification-only tasks: team_verify completed tasks directly. Critical budget blocks new tasks/messages.",
       input: object({
         title: S.nonEmptyString(),
         deps: optional(array(S.string())),
@@ -329,7 +329,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "claim",
       description:
-        "Claim an open task so you are its owner. You can hold one task at a time; release or complete it before claiming another. Fails if the task is taken or its dependencies are unfinished.",
+        "Claim an open task as owner; hold one at a time (release/complete first). Fails if taken or deps unfinished.",
       input: object({ task: S.nonEmptyString() }),
       output: S.any(),
       async run(input, sessionID) {
@@ -344,7 +344,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "release",
       description:
-        "Give up a task you own (defaults to your current task) so someone else can take it. Use it when the work no longer matters or another teammate is better placed to finish it.",
+        "Give up a task you own (default: current) so another can take it, if it no longer matters or they are better placed.",
       input: object({
         task: optional(S.nonEmptyString()),
         reason: optional(S.string()),
@@ -359,7 +359,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "complete",
       description:
-        "Mark a task you own as done, with a summary of what was done and optional evidence (paths, commands, test output). Another member must still verify it.",
+        "Mark a task you own done: summary + optional evidence (paths, commands, test output). Another member must verify it.",
       input: object({
         task: S.nonEmptyString(),
         summary: S.nonEmptyString(),
@@ -382,7 +382,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "verify",
       description:
-        "Verify a task completed by another member. You must give concrete evidence of how you checked it (command output, test result, inspected file). You cannot verify your own task. Call this directly on a completed task; never create a separate verification task.",
+        "Verify another member's completed task with concrete evidence (output, test, file). Never verify your own task; call directly — no separate verification task.",
       input: object({
         task: S.nonEmptyString(),
         evidence: S.nonEmptyString(),
@@ -402,7 +402,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "set_intent",
       description:
-        "Share what you are doing right now with the team (short, concrete, e.g. 'solving task t2; will verify t3 next'). Teammates see it in team_observe (world.intents) and can avoid duplicate work. Update it whenever your plan changes.",
+        "Share current work briefly so teammates see it on your team_observe member entry and avoid duplicates; update when plans change.",
       input: object({
         text: S.nonEmptyString(),
         task: optional(S.nonEmptyString()),
@@ -420,7 +420,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "merge_task",
       description:
-        "Merge a redundant task into an active task covering the same work (reason + concrete evidence required). Frees owner/locks, marks the source cancelled (supersededBy=into), and rewrites dependents to the target. Never merge unrelated tasks; the target still needs completion/verification.",
+        "Merge a redundant same-work task into an active task (reason + evidence required): frees owner/locks, cancels source (supersededBy=into), rewrites dependents to target. Never merge unrelated tasks; target needs complete/verify.",
       input: object({
         task: S.nonEmptyString(),
         into: S.nonEmptyString(),
@@ -445,7 +445,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "cancel_task",
       description:
-        "Cancel a redundant/obsolete task with a reason and concrete evidence. Fails while active tasks depend on it; cancelled tasks stay in history and are ignored by team completion.",
+        "Cancel a redundant/obsolete task with reason + evidence; fails if active tasks depend on it; cancelled tasks are ignored by completion.",
       input: object({
         task: S.nonEmptyString(),
         reason: S.nonEmptyString(),
@@ -468,7 +468,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "request_help",
       description:
-        "Ask the other members for help with a task (usually yours). Everyone receives it. Say concretely what you need.",
+        "Ask other members for help on a task; say concretely what you need.",
       input: object({
         task: S.nonEmptyString(),
         text: S.nonEmptyString(),
@@ -488,7 +488,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "offer_help",
       description:
-        "Offer to help another member with a task. Everyone receives it; the owner decides whether to accept.",
+        "Offer help on another member's task; everyone receives it, owner decides.",
       input: object({
         task: S.nonEmptyString(),
         text: optional(S.string()),
@@ -508,7 +508,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "propose",
       description:
-        "Propose a plan, approach or decision to the team. Others decide for themselves whether to follow it; a proposal does not change any task by itself.",
+        "Propose a plan, approach or decision; others decide whether to follow, and it changes no task by itself.",
       input: object({
         text: S.nonEmptyString(),
         refs: optional(array(S.string())),
@@ -528,7 +528,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "challenge",
       description:
-        "Challenge a claim, task or plan you believe is wrong. You MUST include evidence (a reproducible observation, test result or file reference). Send to everyone or to one member.",
+        "Challenge a claim, task or plan you believe is wrong; evidence required (observable fact, test result or file ref). Send to all or one.",
       input: object({
         text: S.nonEmptyString(),
         evidence: S.nonEmptyString(),
@@ -551,7 +551,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "handoff",
       description:
-        "Hand a task you own to another member, with the context they need (what is done, what remains, pitfalls). The recipient becomes the owner immediately.",
+        "Hand a task you own to another member with context (done, remaining, pitfalls); they become owner immediately.",
       input: object({
         task: S.nonEmptyString(),
         to: S.nonEmptyString(),
@@ -575,7 +575,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "goal",
       description:
-        "Read the shared goal and acceptance criteria again (it can be changed by the user while you work; the version number tells you whether it changed).",
+        "Re-read the shared goal and acceptance criteria (the user can change them; version shows changes).",
       input: object({}),
       output: S.any(),
       async run(_input, sessionID) {
@@ -592,7 +592,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "create",
       description:
-        "Create a Harmes team of independent member sessions sharing one goal (no preset division of labour). Only the creating session manages it; members cannot nest teams. Members inherit your agent/model unless overridden. Returns teamID/members; the final result is delivered to this session once settlement finishes.",
+        "Create a team of independent member sessions sharing one goal (no preset division of labour). Only the creator manages it; members cannot nest teams and inherit your agent/model unless overridden. Returns teamID/members; result arrives here after settlement.",
       input: object({
         objective: S.nonEmptyString(),
         acceptance: array(S.nonEmptyString()),
@@ -640,7 +640,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "list",
       description:
-        "List the Harmes teams created by this session, with status, task counts, budget usage and whether the final result was delivered. Only your own teams are shown.",
+        "Manager-only: list teams created by this session (status, task counts, budget usage, result delivery).",
       input: object({}),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -661,7 +661,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "status",
       description:
-        "Show the current state of one of your teams: goal, members and status, tasks with owners/evidence/verifiers, budget usage, recent messages, file locks, and whether the final result has been delivered. Only the session that created the team can call it.",
+        "Manager-only: show one of your teams: goal, members, tasks/owners/evidence/verifiers, budget, recent messages, locks, result delivery.",
       input: object({ teamID: S.nonEmptyString() }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -673,7 +673,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "pause",
       description:
-        "Pause one of your teams: every active member is interrupted, mutations are rejected, and state is kept so team_resume can continue later.",
+        "Manager-only: pause one of your teams: active members interrupted, mutations rejected, state kept for team_resume.",
       input: object({ teamID: S.nonEmptyString(), reason: optional(S.string()) }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -687,7 +687,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     },
     {
       name: "resume",
-      description: "Resume one of your paused teams: members are woken with a notice to re-read the shared state and continue.",
+      description: "Manager-only: resume a paused team; members wake to re-read shared state and continue.",
       input: object({ teamID: S.nonEmptyString() }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -699,7 +699,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "cancel",
       description:
-        "Cancel one of your teams: it becomes cancelled with reward 0, every member session is interrupted and marked offline, and the final result is delivered to this session.",
+        "Manager-only: cancel one of your teams: reward 0, member sessions interrupted/offline, final result delivered here.",
       input: object({ teamID: S.nonEmptyString(), reason: optional(S.string()) }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -714,7 +714,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "result",
       description:
-        "Get a team's structured result/current snapshot: status/reward, separated outcome (delivery/collaboration/budget), tasks with evidence/verifiers/closures, independent acceptance, members/usage/cost, contextCost audit, collaboration stats and recent events.",
+        "Manager-only: get structured result: status/reward, outcome, tasks/evidence/verifiers/closures, independent acceptance, members/usage/cost, contextCost audit, collaboration stats, events.",
       input: object({ teamID: S.nonEmptyString() }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -726,7 +726,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "record_acceptance",
       description:
-        "Manager-only: record an explicit independent acceptance result (passed/failed/insufficient) with concrete evidence. Persisted on team state and surfaced by team_result/panel; never changes reward, never record an unverified result.",
+        "Manager-only: record independent acceptance (passed/failed/insufficient) with concrete evidence; persisted for team_result/panel, never changes reward, never record unverified results.",
       input: object({
         teamID: S.nonEmptyString(),
         status: S.literal("passed", "failed", "insufficient"),
@@ -752,7 +752,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "lock_file",
       description:
-        "Reserve a file/directory before editing so teammates do not collide. A path locked by another active member is rejected (file_locked); re-locking refreshes note/task. Releases on task complete/release/handoff or offline; bind task=<owned task>.",
+        "Reserve a path before editing; another active member's lock rejects (file_locked); re-lock refreshes note/task. Auto-releases on task complete/release/handoff or offline; bind task=<owned task>.",
       input: object({
         path: S.nonEmptyString(),
         task: optional(S.nonEmptyString()),
@@ -771,7 +771,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "unlock_file",
       description:
-        "Release a file lock you hold (give path), or release every lock you hold (omit path). Only the owner can release a lock; locks are also released automatically when the bound task completes/releases or you go offline.",
+        "Release one lock you hold (give path) or all your locks (omit path). Owner only; also auto-released on bound task complete/release or offline.",
       input: object({ path: optional(S.nonEmptyString()) }),
       output: S.any(),
       async run(input, sessionID) {
