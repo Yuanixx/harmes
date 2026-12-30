@@ -4156,13 +4156,13 @@ export class HarmesRuntime {
     const results = await Promise.all(
       targets.map(async (member) => {
         const remaining = deadlineAt - this.host.now()
-        if (remaining <= 0) return { memberID: member.id, ok: false, error: "settlement deadline reached before interrupt" }
+        if (remaining <= 0) return { memberID: member.id, ok: false as const, error: "settlement deadline reached before interrupt" }
         const timeout = Math.max(1, Math.min(this.options.finalizationInterruptTimeoutMs, remaining))
         try {
           await this.withTimeout(this.host.interrupt(member.sessionID), timeout, `interrupt ${member.id}`)
-          return { memberID: member.id, ok: true }
+          return { memberID: member.id, ok: true as const }
         } catch (error) {
-          return { memberID: member.id, ok: false, error: error instanceof Error ? error.message : String(error) }
+          return { memberID: member.id, ok: false as const, error: error instanceof Error ? error.message : String(error) }
         }
       }),
     )
@@ -5535,6 +5535,7 @@ export class HarmesRuntime {
       refs: m.refs,
       ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
       readBy: (m.reads ?? []).map((read) => read.memberID),
+      observedBy: (m.observations ?? []).map((observation) => observation.memberID),
       ...(m.deliveries && m.deliveries.length > 0
         ? {
             deliveries: m.deliveries.map((delivery) => ({
@@ -5780,7 +5781,7 @@ export class HarmesRuntime {
     const taskChars = JSON.stringify(state.tasks).length
     const storedMessageChars = state.messages.reduce((sum, message) => sum + message.text.length, 0)
     const toolSchema = this.toolSchemaAudit
-    const sources: ContextCostAudit["sources"] = [
+    const sources: Array<Omit<ContextCostAudit["sources"][number], "additive">> = [
       {
         source: "system_prompt",
         status: "unavailable",

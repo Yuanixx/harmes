@@ -102,8 +102,15 @@ host.requireSession(sessionOf("B")).tokens = { input: 900, output: 250, reasonin
 host.requireSession(sessionOf("C")).tokens = { input: 700, output: 220, reasoning: 80, cache: { read: 100, write: 10 } }
 await host.callTool("team_observe", sessionOf("A"))
 
-const state = await host.callRpc("get", { teamID })
-ensure(state.status === "completed", `team completed (got ${state.status})`)
+// Verification enters finalizing while the runtime settles the last usage update.
+let state = await host.callRpc("get", { teamID })
+const settleDeadline = Date.now() + 2000
+while (state.status === "finalizing" && Date.now() < settleDeadline) {
+  ensure(state.reward === undefined, "reward is not granted before final settlement")
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  state = await host.callRpc("get", { teamID })
+}
+ensure(state.status === "completed", `team completed after final settlement (got ${state.status})`)
 ensure(state.reward === 1, `team reward is 1 (got ${state.reward})`)
 ensure(state.tasks.length === 3 && state.tasks.every((task: any) => task.status === "verified"), "all 3 tasks verified")
 ensure(state.budget.tokensObserved === 3930, `tokensObserved is 3930 (got ${state.budget.tokensObserved})`)
