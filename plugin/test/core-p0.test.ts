@@ -284,7 +284,8 @@ test("P0 budget pressure: warning/critical announcements once, critical blocks n
   let current = await state()
   assert.equal(current.events.filter((e: any) => e.type === "budget.warning").length, 1)
   assert.equal(current.events.filter((e: any) => e.type === "budget.critical").length, 0)
-  assert.ok(host.inbox(sid("B")).some((item) => item.text.includes("Budget warning") && item.text.includes("Prioritize closing")))
+  assert.match(current.events.find((e: any) => e.type === "budget.warning").data.guidance, /Prioritize closing/)
+  assert.equal(host.inbox(sid("B")).some((item) => item.text.includes("Budget warning")), false, "warning is attached to tool/observe output, not a synthetic notice")
   assert.equal((await tool("create_task", "A", { title: "work within warning" })).output.ok, true, "warning does not block new tasks")
 
   // Repeated observes do not repeat the warning.
@@ -299,7 +300,8 @@ test("P0 budget pressure: warning/critical announcements once, critical blocks n
   current = await state()
   assert.equal(current.events.filter((e: any) => e.type === "budget.critical").length, 1)
   assert.equal(current.budget.wrapUpWarned, "critical")
-  assert.ok(host.inbox(sid("B")).some((item) => item.text.includes("Budget critical") && item.text.includes("New tasks are blocked")))
+  assert.match(current.events.find((e: any) => e.type === "budget.critical").data.guidance, /New tasks are blocked/)
+  assert.equal(host.inbox(sid("B")).some((item) => item.text.includes("Budget critical")), false, "critical is attached to tool/observe output, not a synthetic notice")
   const blocked = await tool("create_task", "B", { title: "new work near exhaustion" })
   assert.equal(codeOf(blocked), "budget_wrap_up")
   assert.match(blocked.output.error.message, /merge\/cancel redundant/)

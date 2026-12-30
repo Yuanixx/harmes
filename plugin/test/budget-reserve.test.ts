@@ -428,33 +428,54 @@ test("verification reminder: critical budget still wakes the idle verifier for t
   }
 })
 
-test("budget pressure notices stay in inbox without waking idle members and keep existing text", async () => {
+test("budget pressure keeps events and tool/observe visibility without synthetic notices or wakes", async () => {
   const { host, handle, A, B, tool, state } = await boot({ tokenBudget: 1000 })
   try {
     const wakesA = host.requireSession(A).wakes
     const wakesB = host.requireSession(B).wakes
+    const inboxA = host.inbox(A).length
+    const inboxB = host.inbox(B).length
     setTotal(host, A, 760)
     let observed = await tool("observe", "A")
     assert.equal(observed.output.view.budget.pressure, "warning")
-    assert.ok(host.inbox(A).some((item) => item.text.includes("Budget warning") && item.text.includes("Prioritize closing")))
-    assert.ok(host.inbox(B).some((item) => item.text.includes("Budget warning") && item.text.includes("Prioritize closing")))
-    assert.equal(host.requireSession(A).wakes, wakesA, "warning notice does not wake A")
-    assert.equal(host.requireSession(B).wakes, wakesB, "warning notice does not wake B")
+    assert.equal(observed.output.view.budget.newTasksBlocked, false)
+    assert.equal(observed.output.view.budget.memberMessagesBlocked, false)
+    assert.match(observed.content ?? "", /Budget warning: prioritize closing/)
+    assert.equal(host.inbox(A).length, inboxA, "no synthetic budget notice for A")
+    assert.equal(host.inbox(B).length, inboxB, "no synthetic budget notice for B")
+    assert.equal(host.requireSession(A).wakes, wakesA, "warning does not wake A")
+    assert.equal(host.requireSession(B).wakes, wakesB, "warning does not wake B")
     let current = await state()
-    assert.equal(current.events.filter((e: any) => e.type === "budget.warning").length, 1)
+    const warningEvents = current.events.filter((e: any) => e.type === "budget.warning")
+    assert.equal(warningEvents.length, 1)
+    assert.equal(warningEvents[0].data.newTasksBlocked, false)
+    assert.equal(warningEvents[0].data.memberMessagesBlocked, false)
+    assert.match(warningEvents[0].data.guidance, /Prioritize closing/)
     assert.equal(current.events.filter((e: any) => e.type === "budget.critical").length, 0)
+
+    // The same guidance rides along with an ordinary tool result (next natural model request).
+    const intent = await tool("set_intent", "A", { text: "closing work" })
+    assert.equal(intent.output.ok, true)
+    assert.match(intent.content ?? "", /\[Harmes budget\] Budget warning/)
+    assert.equal(host.inbox(A).length, inboxA, "tool-result guidance adds no inbox item")
 
     setTotal(host, A, 960)
     observed = await tool("observe", "A")
     assert.equal(observed.output.view.budget.pressure, "critical")
-    const criticalNotice = host.inbox(B).find((item) => item.text.includes("Budget critical"))
-    assert.ok(criticalNotice?.text.includes("New tasks are blocked"))
-    assert.ok(criticalNotice?.text.includes("Member messages are also blocked"))
-    assert.equal(host.requireSession(A).wakes, wakesA, "critical notice does not wake A")
-    assert.equal(host.requireSession(B).wakes, wakesB, "critical notice does not wake B")
+    assert.equal(observed.output.view.budget.newTasksBlocked, true)
+    assert.equal(observed.output.view.budget.memberMessagesBlocked, true)
+    assert.match(observed.content ?? "", /Budget critical: new tasks and member messages are blocked/)
+    assert.equal(host.inbox(A).length, inboxA, "critical adds no synthetic budget notice for A")
+    assert.equal(host.inbox(B).length, inboxB, "critical adds no synthetic budget notice for B")
+    assert.equal(host.requireSession(A).wakes, wakesA, "critical does not wake A")
+    assert.equal(host.requireSession(B).wakes, wakesB, "critical does not wake B")
     current = await state()
+    const criticalEvents = current.events.filter((e: any) => e.type === "budget.critical")
+    assert.equal(criticalEvents.length, 1)
+    assert.equal(criticalEvents[0].data.newTasksBlocked, true)
+    assert.equal(criticalEvents[0].data.memberMessagesBlocked, true)
+    assert.match(criticalEvents[0].data.guidance, /New tasks are blocked/)
     assert.equal(current.events.filter((e: any) => e.type === "budget.warning").length, 1)
-    assert.equal(current.events.filter((e: any) => e.type === "budget.critical").length, 1)
   } finally {
     await handle.dispose()
   }

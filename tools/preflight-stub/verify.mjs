@@ -608,18 +608,90 @@ check(
   managedBudgetLimit.status === "completed" && managedBudgetLimit.text.includes("budget_limit"),
   (managedBudgetLimit.text ?? "").slice(0, 160),
 )
-const memberNested = await promptTool(managedSession("A"), "team_create", { objective: "nested team", acceptance: ["x"] })
+// A member session never receives the manager-only tools (context hook hides them from the
+// per-request table), so the real host rejects those calls itself. Verify the exact host error,
+// the per-request tool table, the unchanged team list/manager ownership, and keep the runtime
+// permission path covered for non-manager ordinary sessions (and by offline no-hook tests).
+const outsideCreated = await call("POST", "/api/session", { title: "harmes unrelated session", agent: "build" })
+const outsideID = outsideCreated.data?.id ?? outsideCreated.id
+const outsiderProbe = await promptTool(outsideID, "team_status", { teamID: managedID })
 check(
-  "a team member cannot create a nested team (member_cannot_create_team)",
-  memberNested.status === "completed" && memberNested.text.includes("member_cannot_create_team"),
-  (memberNested.text ?? "").slice(0, 160),
+  "an unrelated non-manager session still sees manager tools and is denied by the plugin (not_team_manager)",
+  outsiderProbe.status === "completed" && (outsiderProbe.text ?? "").includes("not_team_manager"),
+  (outsiderProbe.text ?? "").slice(0, 160),
+)
+const allTeamIDs = async () =>
+  (await rpc("list")).teams
+    .map((team) => team.teamID ?? team.id)
+    .filter(Boolean)
+    .sort()
+const teamsBeforeGuard = await allTeamIDs()
+const memberNested = await promptTool(managedSession("A"), "team_create", { objective: "nested team", acceptance: ["x"] })
+const nestedRequestEntry = (() => {
+  const entries = stubEntries()
+  return entries.filter((entry) => entry.call === "team_create").at(-1) ?? null
+})()
+const nestedErrorOk =
+  memberNested.status !== "completed" &&
+  !(memberNested.text ?? "") &&
+  (memberNested.error ?? "").includes("Tool is not available for this request: team_create") &&
+  memberNested.part?.executed === false
+const nestedTableOk =
+  !STUB_LOG ||
+  (!!nestedRequestEntry &&
+    Array.isArray(nestedRequestEntry.teamTools) &&
+    !nestedRequestEntry.teamTools.includes("team_create") &&
+    nestedRequestEntry.teamTools.length === 19)
+check(
+  "a team member cannot create a nested team (host rejects hidden team_create; table excludes it)",
+  nestedErrorOk && nestedTableOk,
+  `status=${memberNested.status} executed=${memberNested.part?.executed} error=${memberNested.error} teamTools=${nestedRequestEntry?.teamTools?.length ?? "n/a"}${STUB_LOG ? "" : " (stub log unavailable)"}`,
 )
 const memberManage = await promptTool(managedSession("A"), "team_status", { teamID: managedID })
+const manageRequestEntry = (() => {
+  const entries = stubEntries()
+  return entries.filter((entry) => entry.call === "team_status").at(-1) ?? null
+})()
+const manageErrorOk =
+  memberManage.status !== "completed" &&
+  !(memberManage.text ?? "") &&
+  (memberManage.error ?? "").includes("Tool is not available for this request: team_status") &&
+  memberManage.part?.executed === false
+const manageTableOk =
+  !STUB_LOG ||
+  (!!manageRequestEntry &&
+    Array.isArray(manageRequestEntry.teamTools) &&
+    !manageRequestEntry.teamTools.includes("team_status") &&
+    manageRequestEntry.teamTools.length === 19)
 check(
-  "a team member cannot manage the team (not_team_manager)",
-  memberManage.status === "completed" && memberManage.text.includes("not_team_manager"),
-  (memberManage.text ?? "").slice(0, 160),
+  "a team member cannot manage the team (host rejects hidden team_status; table excludes it)",
+  manageErrorOk && manageTableOk,
+  `status=${memberManage.status} executed=${memberManage.part?.executed} error=${memberManage.error} teamTools=${manageRequestEntry?.teamTools?.length ?? "n/a"}${STUB_LOG ? "" : " (stub log unavailable)"}`,
 )
+const teamsAfterGuard = await allTeamIDs()
+const guardedTeamState = await rpc("get", { teamID: managedID })
+const guardSideEffectFree =
+  JSON.stringify(teamsBeforeGuard) === JSON.stringify(teamsAfterGuard) &&
+  teamsAfterGuard.includes(managedID) &&
+  (teamsBeforeGuard.length === (await allTeamIDs()).length) &&
+  guardedTeamState.manager?.sessionID === managerID &&
+  guardedTeamState.tasks.length === managedState.tasks.length &&
+  guardedTeamState.members.every((member) => managedState.members.some((before) => before.id === member.id && before.sessionID === member.sessionID))
+check(
+  "member management denials create no team, keep the team ID list and manager ownership unchanged",
+  guardSideEffectFree,
+  `before=${teamsBeforeGuard.join(",")} after=${teamsAfterGuard.join(",")} manager=${guardedTeamState.manager?.sessionID}`,
+)
+writeJson("denials.json", {
+  outside: outsiderProbe,
+  nested: memberNested,
+  status: memberManage,
+  nestedRequest: nestedRequestEntry,
+  manageRequest: manageRequestEntry,
+  teamsBeforeGuard,
+  teamsAfterGuard,
+  guardedManager: guardedTeamState.manager?.sessionID ?? null,
+})
 
 // pause / resume through management tools
 const managedPause = await promptTool(managerID, "team_pause", { teamID: managedID, reason: "managed pause" })
@@ -1059,6 +1131,65 @@ if (STUB_LOG) {
     missing.length === 0 && extra.length === 0,
     `seen=${seen.size} missing=${missing.join(",") || "-"} extra=${extra.join(",") || "-"}`,
   )
+  const EXPORTED_MANAGER_TOOLS = [
+    "team_create",
+    "team_list",
+    "team_status",
+    "team_pause",
+    "team_resume",
+    "team_cancel",
+    "team_result",
+    "team_record_acceptance",
+  ]
+  const expectedMemberTools = EXPECTED_TEAM_TOOLS.filter((name) => !EXPORTED_MANAGER_TOOLS.includes(name))
+  check(
+    "tool surface split is 19 member tools and 27 manager/non-team tools",
+    expectedMemberTools.length === 19 && EXPORTED_MANAGER_TOOLS.every((name) => EXPECTED_TEAM_TOOLS.includes(name)),
+    `member=${expectedMemberTools.length} total=${EXPECTED_TEAM_TOOLS.length}`,
+  )
+  const roleAudit = entries
+    .filter((entry) => Array.isArray(entry.teamTools))
+    .map((entry) => {
+      const memberIDs = Array.isArray(entry.members) ? entry.members : []
+      const role = memberIDs.length > 0 ? "member" : "manager_or_plain"
+      const expected = role === "member" ? expectedMemberTools : EXPECTED_TEAM_TOOLS
+      const actual = [...entry.teamTools].sort()
+      const wanted = [...expected].sort()
+      const missing = wanted.filter((name) => !actual.includes(name))
+      const extra = actual.filter((name) => !wanted.includes(name))
+      return {
+        at: entry.at,
+        role,
+        members: memberIDs,
+        tools: entry.tools,
+        teamTools: actual.length,
+        others: entry.others,
+        exact: missing.length === 0 && extra.length === 0,
+        missing,
+        extra,
+      }
+    })
+  const memberRequests = roleAudit.filter((entry) => entry.role === "member")
+  const nonMemberRequests = roleAudit.filter((entry) => entry.role === "manager_or_plain")
+  const mismatched = roleAudit.filter((entry) => !entry.exact)
+  const otherToolSets = [...new Set(roleAudit.map((entry) => JSON.stringify([...(entry.others ?? [])].sort())))]
+  const nonHarmesStable = otherToolSets.length === 1 && JSON.parse(otherToolSets[0]).length === 11
+  check(
+    "per-request tool table audit: every member request exposes exactly 19 team_* tools, every manager/plain request exactly 27, and the 11 non-Harmes tools stay consistent",
+    roleAudit.length > 0 &&
+      memberRequests.length > 0 &&
+      nonMemberRequests.length > 0 &&
+      mismatched.length === 0 &&
+      nonHarmesStable,
+    `total=${roleAudit.length} member=${memberRequests.length} managerOrPlain=${nonMemberRequests.length} mismatched=${mismatched.length}${mismatched[0] ? ` first=${mismatched[0].role}:${mismatched[0].members?.join(",") ?? ""} missing=${mismatched[0].missing.join("+") || "-"} extra=${mismatched[0].extra.join("+") || "-"}` : ""} nonHarmesSets=${otherToolSets.length}`,
+  )
+  writeJson("role-tool-audit.json", {
+    expected: { member: [...expectedMemberTools].sort(), managerOrPlain: [...EXPECTED_TEAM_TOOLS].sort() },
+    counts: { total: roleAudit.length, member: memberRequests.length, managerOrPlain: nonMemberRequests.length, mismatched: mismatched.length },
+    mismatched,
+    nonHarmesToolSets: otherToolSets.map((set) => JSON.parse(set)),
+    requests: roleAudit,
+  })
   const accounting = await buildRequestAccounting(entries)
   writeJson("request-accounting.json", accounting)
   check(

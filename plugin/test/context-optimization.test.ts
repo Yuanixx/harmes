@@ -157,9 +157,8 @@ test("P0 context optimization: observe output keeps budget, ownership and unread
     host.requireSession(A).tokens = { input: 960, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
     const critical = await host.callTool("team_observe", A)
     assert.match(critical.content ?? "", /Budget critical: new tasks and member messages are blocked/)
-    const criticalNotice = host.inbox(B).find((item) => item.text.includes("Budget critical"))
-    assert.ok(criticalNotice?.text.includes("New tasks are blocked"))
-    assert.ok(criticalNotice?.text.includes("Member messages are also blocked"))
+    assert.equal(host.inbox(B).some((item) => item.text.includes("Budget critical")), false, "budget guidance is not a synthetic notice")
+    assert.match(critical.output.view.budget ? JSON.stringify(critical.output.view.budget) : "", /"newTasksBlocked":true/)
   } finally {
     await handle.dispose()
   }
@@ -237,13 +236,38 @@ test("P0 context hook: hides manager-only tools only for persisted member sessio
   assert.equal(host.sessionHooks.get("experimental.step")?.length ?? 0, 0, "step hook disposed")
 })
 
-test("P0 context hook: old hosts without session.hook still install quietly", async () => {
+test("P0 context hook: old hosts without session.hook still install quietly and keep plugin-side permission checks", async () => {
   const host = new FakeOpenCode()
   delete (host.ctx.session as any).hook
   const handle = await host.install()
   try {
     assert.equal(handle.toolNames.length, 27)
     assert.equal(host.sessionHooks.get("context")?.length ?? 0, 0)
+    // Without the context hook hiding manager tools, the plugin runtime itself must still deny
+    // members and non-manager sessions (the security boundary is not the tool table alone).
+    const manager = host.createUserSession({ agent: "build" })
+    const outsider = host.createUserSession({ agent: "build" })
+    const created = await host.callTool("team_create", manager.id, {
+      objective: "no-hook permission fallback",
+      acceptance: ["a"],
+      members: 2,
+      tokenBudget: 10000,
+      maxMessages: 20,
+    })
+    assert.equal(created.output.ok, true, JSON.stringify(created.output))
+    const teamID = created.output.teamID as string
+    const memberSession = created.output.members.find((m: any) => m.id === "A").sessionID as string
+    const memberNested = await host.callTool("team_create", memberSession, { objective: "nested", acceptance: ["x"] })
+    assert.equal(memberNested.output.ok, false)
+    assert.equal(memberNested.output.error.code, "member_cannot_create_team")
+    const memberManage = await host.callTool("team_status", memberSession, { teamID })
+    assert.equal(memberManage.output.ok, false)
+    assert.equal(memberManage.output.error.code, "not_team_manager")
+    const outsiderManage = await host.callTool("team_status", outsider.id, { teamID })
+    assert.equal(outsiderManage.output.ok, false)
+    assert.equal(outsiderManage.output.error.code, "not_team_manager")
+    const allowed = await host.callTool("team_status", manager.id, { teamID })
+    assert.equal(allowed.output.ok, true)
   } finally {
     await handle.dispose()
   }

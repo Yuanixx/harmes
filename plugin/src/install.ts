@@ -716,6 +716,14 @@ export async function installHarmes(
           })()
           try {
             const result = await spec.run(value, context.sessionID, { agent: context.agent })
+            let content = result.content
+            // Budget pressure is piggybacked on an existing tool result (the member's next natural
+            // model request) instead of a separately queued synthetic notice; observe renders the
+            // same guidance itself.
+            if (spec.name !== "observe") {
+              const hint = await runtime.budgetHintForSession(context.sessionID)
+              if (hint && !content.includes(hint)) content = content.length > 0 ? `${content}\n${hint}` : hint
+            }
             const out = result.output as Record<string, unknown> | undefined
             const nested = out?.result && typeof out.result === "object" ? (out.result as Record<string, unknown>) : undefined
             const nestedState = out?.state && typeof out.state === "object" ? (out.state as Record<string, unknown>) : undefined
@@ -723,15 +731,20 @@ export async function installHarmes(
               (typeof out?.teamID === "string" ? out.teamID : undefined) ??
               (typeof nested?.teamID === "string" ? nested.teamID : undefined) ??
               (typeof nestedState?.id === "string" ? nestedState.id : undefined)
-            await runtime.noteToolOutput(context.sessionID, result.content.length, hintTeamID ?? resultTeamID)
-            return { output: { ok: true, ...result.output }, content: result.content }
+            await runtime.noteToolOutput(context.sessionID, content.length, hintTeamID ?? resultTeamID)
+            return { output: { ok: true, ...result.output }, content }
           } catch (error) {
             const failure =
               error instanceof TeamError
                 ? toolFailure(error.code, error.message)
                 : toolFailure("internal", error instanceof Error ? error.message : String(error))
-            await runtime.noteToolOutput(context.sessionID, failure.content.length, hintTeamID)
-            return failure
+            let failureContent = failure.content
+            if (spec.name !== "observe") {
+              const hint = await runtime.budgetHintForSession(context.sessionID)
+              if (hint && !failureContent.includes(hint)) failureContent = `${failureContent}\n${hint}`
+            }
+            await runtime.noteToolOutput(context.sessionID, failureContent.length, hintTeamID)
+            return { ...failure, content: failureContent }
           }
         },
       })

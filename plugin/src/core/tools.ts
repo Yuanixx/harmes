@@ -87,15 +87,24 @@ export function renderView(view: TeamView, teamID: string): string {
     reserve.method === "recent-usage-deltas"
       ? ` · phase ${view.budget.phase} · safe-remaining ~${view.budget.safeRemainingTokens} (reserve ${reserve.totalReserve}; advisory)`
       : ` · phase ${view.budget.phase}`
+  const gateNote = view.budget.closingOnly
+    ? ` · closing_only${view.budget.closingOnlyReason ? ` (${view.budget.closingOnlyReason})` : ""}`
+    : ""
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure}${view.budget.closingOnly ? " · closing_only" : ""} · message-size ${view.budget.messageUnits} (audit only)`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure}${gateNote}${view.budget.claimsBlocked ? " · new claims blocked" : ""} · message-size ${view.budget.messageUnits} (audit only)`,
   )
   if (view.budget.pressure === "critical") {
     lines.push(
       "Budget critical: new tasks and member messages are blocked. Close the loop: complete/verify existing tasks, merge or cancel redundant ones with evidence.",
     )
   } else if (view.budget.pressure === "warning") {
-    lines.push("Budget warning: prioritize closing — verify completed tasks, merge/cancel duplicates, avoid new work or broadcasts.")
+    lines.push(
+      `Budget warning: prioritize closing — verify completed tasks, merge/cancel duplicates, avoid new work or broadcasts.${view.budget.closingOnly ? " closing_only: new tasks and member messages are blocked." : ""}`,
+    )
+  } else if (view.budget.closingOnly) {
+    lines.push(
+      `Budget closing_only: new tasks and member messages are blocked${view.budget.claimsBlocked ? " (new claims too while a done task awaits verification)" : ""}. Verify completed tasks directly, merge or cancel duplicate tasks, and avoid new work.`,
+    )
   }
   if (view.outcome) lines.push(formatOutcomeLine(view.outcome))
   const held = view.you ? view.tasks.find((t) => t.owner === view.you!.id && t.status === "claimed") : undefined
@@ -373,9 +382,13 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
           summary: input.summary,
           evidence: input.evidence,
         })
+        const reminder = task.verifyReminder
+        const content = reminder
+          ? `${task.id} done. Verification reminder scheduled for ${reminder.memberIDs.join(", ")}.\nVerify other completed tasks directly if available.`
+          : `${task.id} marked done and waiting for another member to verify it. Ask a teammate to run team_verify with concrete evidence.`
         return {
           output: { taskID: task.id, status: task.status },
-          content: `${task.id} marked done and waiting for another member to verify it. Ask a teammate to run team_verify with concrete evidence.`,
+          content,
         }
       },
     },

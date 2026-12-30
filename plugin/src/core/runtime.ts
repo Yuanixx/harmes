@@ -750,6 +750,10 @@ export interface BudgetReserveGate {
   pendingVerificationTasks: string[]
   verificationReserve: number
   remainingTokens: number
+  /** Single admission decision shared by budget events, observe, idle wake and tool gating. */
+  newTasksBlocked: boolean
+  memberMessagesBlocked: boolean
+  claimsBlocked: boolean
 }
 
 /**
@@ -780,6 +784,10 @@ export function budgetReserveGate(state: TeamState): BudgetReserveGate {
     }
   }
   const closingOnly = reason !== undefined
+  const pressure = budgetPressure(state)
+  const critical = pressure === "critical"
+  const messagesFull = state.budget.messagesSpent >= state.budget.maxMessages
+  const tokensAtLimit = state.budget.tokenBudget > 0 && state.budget.tokensObserved >= state.budget.tokenBudget
   return {
     mode: closingOnly ? "closing_only" : "open",
     closingOnly,
@@ -788,6 +796,9 @@ export function budgetReserveGate(state: TeamState): BudgetReserveGate {
     pendingVerificationTasks,
     verificationReserve,
     remainingTokens,
+    newTasksBlocked: critical || closingOnly,
+    memberMessagesBlocked: critical || messagesFull || closingOnly,
+    claimsBlocked: tokensAtLimit || (closingOnly && pendingVerificationTasks.length > 0),
   }
 }
 
@@ -952,6 +963,10 @@ export interface TeamView {
     phase: BudgetPhase
     wrapUp: boolean
     closingOnly: boolean
+    closingOnlyReason?: BudgetReserveGate["reason"]
+    newTasksBlocked: boolean
+    memberMessagesBlocked: boolean
+    claimsBlocked: boolean
     reservation: BudgetReservation
     safeRemainingTokens: number
     messageUnits: number
@@ -1330,6 +1345,27 @@ export class HarmesRuntime {
   /** Registers plugin-side tool schema sizes for the P0.2 context audit (source chars only). */
   configureContextAudit(input: { toolCount: number; descriptionChars: number }): void {
     this.toolSchemaAudit = { toolCount: input.toolCount, descriptionChars: input.descriptionChars }
+  }
+
+  /**
+   * Budget guidance to append to an existing tool result (the caller's next natural model request)
+   * instead of delivering a separate synthetic notice. Returns undefined for non-member sessions
+   * and while the team has no budget pressure or closing-only gate.
+   */
+  async budgetHintForSession(sessionID: string): Promise<string | undefined> {
+    try {
+      const teams = await this.store.list()
+      const state = teams.find(
+        (team) => team.status === "running" && team.members.some((member) => member.sessionID === sessionID),
+      )
+      if (!state) return undefined
+      const pressure = budgetPressure(state)
+      const gate = budgetReserveGate(state)
+      const guidance = this.budgetGuidance(state, pressure, gate)
+      return guidance ? `[Harmes budget] ${guidance}` : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -2351,7 +2387,8 @@ export class HarmesRuntime {
     const pressure = budgetPressure(state)
     const phase = budgetPhase(state)
     const reservation = budgetReservation(state, this.host.now())
-    const closingOnly = budgetReserveGate(state).closingOnly
+    const gate = budgetReserveGate(state)
+    const closingOnly = gate.closingOnly
     const returned = options.returnedMessages ?? []
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
     // Default mode: recent history (last 12) PLUS every message actually returned this call (up to
@@ -2430,6 +2467,10 @@ export class HarmesRuntime {
         phase,
         wrapUp: pressure !== "normal" || phase === "settling",
         closingOnly,
+        ...(gate.reason ? { closingOnlyReason: gate.reason } : {}),
+        newTasksBlocked: gate.newTasksBlocked,
+        memberMessagesBlocked: gate.memberMessagesBlocked,
+        claimsBlocked: gate.claimsBlocked,
         reservation,
         safeRemainingTokens: reservation.safeRemainingTokens,
         messageUnits: state.budget.messageUnits ?? state.budget.tokensSpent ?? 0,
@@ -2843,6 +2884,16 @@ export class HarmesRuntime {
     const remainingMessages = Math.max(0, state.budget.maxMessages - state.budget.messagesSpent)
     const reservation = budgetReservation(state, this.host.now())
     const phase = budgetPhase(state)
+    const gate = budgetReserveGate(state)
+    const reserveNote =
+      reservation.method === "recent-usage-deltas"
+        ? ` Estimated reserve ${reservation.totalReserve} tokens (from ${reservation.sampleCount} recent readings; advisory, not enforced), safe remaining estimate ${reservation.safeRemainingTokens}.`
+        : ""
+    const guidance = this.budgetGuidance(state, pressure, gate, reserveNote)
+    // The event stays the authoritative announcement; the same guidance is attached to tool
+    // results and observe views instead of a separate synthetic notice. A queued synthetic budget
+    // message was confirmed on the real host to cause an extra model request, spending the very
+    // verification budget the notice asks members to protect.
     ev(pressure === "critical" ? "budget.critical" : "budget.warning", {
       data: {
         pressure,
@@ -2856,25 +2907,46 @@ export class HarmesRuntime {
         remainingMessages,
         reservation,
         safeRemainingTokens: reservation.safeRemainingTokens,
-        newTasksBlocked: pressure === "critical",
-        memberMessagesBlocked: pressure === "critical",
+        closingOnly: gate.closingOnly,
+        ...(gate.reason ? { gateReason: gate.reason } : {}),
+        newTasksBlocked: gate.newTasksBlocked,
+        memberMessagesBlocked: gate.memberMessagesBlocked,
+        claimsBlocked: gate.claimsBlocked,
+        guidance,
       },
     })
-    const reserveNote =
-      reservation.method === "recent-usage-deltas"
-        ? ` Estimated reserve ${reservation.totalReserve} tokens (from ${reservation.sampleCount} recent readings; advisory, not enforced), safe remaining estimate ${reservation.safeRemainingTokens}.`
-        : ""
-    const guidance =
-      pressure === "critical"
-        ? `Budget critical (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
-          `New tasks are blocked. Member messages are also blocked. Stop starting work: finish claimed tasks, verify completed tasks directly, ` +
-          `and merge or cancel redundant tasks with evidence so the team can close.${reserveNote}`
-        : `Budget warning (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
-          `Prioritize closing: verify completed tasks, merge or cancel duplicate tasks, and avoid new work or long broadcasts.${reserveNote}`
-    await this.notice(state, ev, `[Harmes · team ${state.id} · budget ${pressure}]\n${guidance}`, {
-      dedupeKey: `budget:${pressure}`,
-      wake: false,
-    })
+  }
+
+  /** Compact budget guidance shared by events, tool results and observe rendering. */
+  budgetGuidance(
+    state: TeamState,
+    pressure: BudgetPressure = budgetPressure(state),
+    gate: BudgetReserveGate = budgetReserveGate(state),
+    reserveNote = "",
+  ): string {
+    const tokenPercent =
+      state.budget.tokenBudget > 0
+        ? Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 100)
+        : 0
+    if (pressure === "critical") {
+      return (
+        `Budget critical (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
+        `New tasks are blocked. Member messages are also blocked. Stop starting work: finish claimed tasks, verify completed tasks directly, ` +
+        `and merge or cancel redundant tasks with evidence so the team can close.${reserveNote}`
+      )
+    }
+    if (pressure === "warning" || gate.closingOnly) {
+      const label = pressure === "warning" ? "Budget warning" : "Budget closing_only"
+      const mode = gate.closingOnly ? `, closing_only${gate.reason ? ` (${gate.reason})` : ""}` : ""
+      const blocked = gate.closingOnly ? " New tasks and member messages are blocked." : ""
+      const claimNote = gate.claimsBlocked ? " New claims are blocked while a completed task awaits verification." : ""
+      const closing =
+        pressure === "warning" && !gate.closingOnly
+          ? "Prioritize closing: verify completed tasks directly, merge or cancel duplicate tasks, and avoid new work or long broadcasts."
+          : "Verify completed tasks directly, merge or cancel duplicate tasks, and avoid new work."
+      return `${label} (${tokenPercent}% tokens${mode}).${blocked}${claimNote} ${closing}${reserveNote}`
+    }
+    return ""
   }
 
   /** Re-arms watchdogs/settlement for teams already in storage (e.g. after a host/plugin restart). */
@@ -3117,8 +3189,9 @@ export class HarmesRuntime {
       this.requireActiveMember(state, memberID)
       const title = input.title.trim()
       if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
-      const critical = budgetPressure(state) === "critical"
-      if (critical || budgetReserveGate(state).closingOnly) {
+      const gate = budgetReserveGate(state)
+      if (gate.newTasksBlocked) {
+        const critical = budgetPressure(state) === "critical"
         throw new TeamError(
           "budget_wrap_up",
           critical
@@ -3216,17 +3289,14 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
-      if (budgetReserveGate(state).closingOnly && state.tasks.some((t) => t.status === "done")) {
-        const waiting = state.tasks.find((t) => t.status === "done")!
+      const gate = budgetReserveGate(state)
+      if (gate.claimsBlocked) {
+        const waiting = state.tasks.find((t) => t.status === "done")
         throw new TeamError(
           "budget_wrap_up",
-          `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); ${waiting.id} is done and waiting for verification — call team_verify ${waiting.id} instead of claiming new work`,
-        )
-      }
-      if (state.budget.tokenBudget > 0 && state.budget.tokensObserved >= state.budget.tokenBudget) {
-        throw new TeamError(
-          "budget_wrap_up",
-          `team token budget is at its limit (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new claims are blocked — finish and verify already-claimed tasks`,
+          waiting && gate.closingOnly
+            ? `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); ${waiting.id} is done and waiting for verification — call team_verify ${waiting.id} instead of claiming new work`
+            : `team token budget is at its limit (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new claims are blocked — finish and verify already-claimed tasks`,
         )
       }
       const task = this.task(state, taskID)
@@ -3355,10 +3425,73 @@ export class HarmesRuntime {
     })
   }
 
+  private verifierChoice(
+    state: TeamState,
+    task: TeamTask,
+    member: TeamMember,
+  ): { busy: boolean; score: number; reasons: string[] } {
+    const busy = member.status === "working" || member.hostExecution?.active === true
+    const reasons: string[] = []
+    // Prefer a currently available member (can take one verification turn without interrupting or
+    // queuing behind unrelated work); working members are only chosen when nobody is available.
+    let score = busy ? 0 : 4
+    if (!busy) reasons.push("available")
+    else reasons.push("working")
+    if (task.createdBy === member.id && member.id !== task.owner) {
+      score += 2
+      reasons.push("task_creator")
+    }
+    let context = 0
+    for (const message of state.messages) {
+      if (!message.refs.includes(task.id) && !message.text.includes(task.id)) continue
+      const seen =
+        message.to.includes(member.id) ||
+        (message.reads ?? []).some((read) => read.memberID === member.id) ||
+        (message.observations ?? []).some((observation) => observation.memberID === member.id)
+      if (seen) context += message.refs.includes(task.id) ? 2 : 1
+    }
+    if (context > 0) {
+      score += Math.min(2, context)
+      reasons.push("task_context")
+    }
+    if (member.intent?.taskID === task.id) {
+      score += 1
+      reasons.push("task_intent")
+    }
+    if (state.tasks.some((t) => t.verifiedBy === member.id)) {
+      score += 1
+      reasons.push("verified_before")
+    }
+    return { busy, score, reasons }
+  }
+
+  private verifyReminderText(state: TeamState, tasks: TeamTask[]): string {
+    if (tasks.length === 1) {
+      const task = tasks[0]
+      return (
+        `[Harmes · team ${state.id} · verify ${task.id}]\n` +
+        `${task.id} "${task.title}" is done and waiting for verification. ` +
+        `Call team_verify ${task.id} with concrete evidence; do not start new tasks.`
+      )
+    }
+    const ids = tasks.map((task) => task.id)
+    const listed = tasks.map((task) => `${task.id} "${task.title}"`).join(", ")
+    const calls = ids.map((id) => `team_verify ${id}`).join(" and ")
+    return (
+      `[Harmes · team ${state.id} · verify ${ids.join(", ")}]\n` +
+      `${listed} are done and waiting for verification. ` +
+      `Call ${calls} with concrete evidence; do not start new tasks.`
+    )
+  }
+
   /**
-   * Sends one compact verification reminder to available non-author members after a task is
-   * completed. Working members get it queued without an extra turn (resume:false); idle members
-   * may be woken once. The persisted task signature prevents duplicate reminders.
+   * Sends one compact verification reminder to ONE preferred non-author member after a task is
+   * completed (available first, then members with task context; working members only when no
+   * available candidate exists). Idle members are woken once; working members get it queued
+   * without an extra turn. Delivery failure transfers the reminder to the next candidate, and
+   * several pending verifications assigned to the same member are merged into one message.
+   * Other members are never blocked from verifying autonomously. The persisted task signature
+   * prevents duplicate reminders.
    */
   private async remindVerifierForDoneTask(
     state: TeamState,
@@ -3367,26 +3500,62 @@ export class HarmesRuntime {
     authorID: string,
   ): Promise<void> {
     if (state.status !== "running") return
+    const signature = `verify:${task.id}:${task.updatedAt}`
+    if (task.verifyReminder?.signature === signature) return
     const candidates = state.members.filter(
       (m) => m.id !== authorID && m.id !== task.owner && m.status !== "offline" && m.status !== "unavailable",
     )
     if (candidates.length === 0) return
-    const signature = `verify:${task.id}:${task.updatedAt}`
-    if (task.verifyReminder?.signature === signature) return
-    task.verifyReminder = { signature, at: this.host.now(), memberIDs: candidates.map((m) => m.id) }
-    ev("task.verify_reminder", { memberID: authorID, taskID: task.id, data: { members: candidates.map((m) => m.id), signature } })
-    const text =
-      `[Harmes · team ${state.id} · verify ${task.id}]\n` +
-      `${task.id} "${task.title}" is done and waiting for verification. ` +
-      `Call team_verify ${task.id} with concrete evidence; do not start new tasks.`
-    for (const recipient of candidates) {
-      await this.noticeTo(
+    const ranked = candidates
+      .map((member) => ({ member, order: state.members.indexOf(member), ...this.verifierChoice(state, task, member) }))
+      .sort((a, b) => b.score - a.score || a.order - b.order)
+    const attempted: string[] = []
+    for (const choice of ranked) {
+      const recipient = choice.member
+      attempted.push(recipient.id)
+      // Merge this completion with other pending done tasks already assigned to (or not yet
+      // reminded to anyone instead of) the same member into a single reminder message.
+      const pending = state.tasks.filter((t) => {
+        if (t.status !== "done" || t.owner === recipient.id) return false
+        if (t.id === task.id) return true
+        if (!t.verifyReminder) return true
+        return t.verifyReminder.memberIDs.includes(recipient.id)
+      })
+      const text = this.verifyReminderText(state, pending)
+      const delivered = await this.noticeTo(
         state,
         ev,
         recipient,
         { text, taskID: task.id, dedupeKey: `verify-reminder:${task.id}` },
         { immediate: true },
       )
+      if (!delivered) {
+        ev("task.verify_reminder_failed", {
+          memberID: authorID,
+          taskID: task.id,
+          data: { memberID: recipient.id, attempted: [...attempted], reason: choice.reasons.join("+") },
+        })
+        continue
+      }
+      const now = this.host.now()
+      for (const pendingTask of pending) {
+        const pendingSignature = `verify:${pendingTask.id}:${pendingTask.updatedAt}`
+        if (pendingTask.id === task.id || pendingTask.verifyReminder?.signature !== pendingSignature) {
+          pendingTask.verifyReminder = { signature: pendingSignature, at: now, memberIDs: [recipient.id] }
+        }
+      }
+      ev("task.verify_reminder", {
+        memberID: authorID,
+        taskID: task.id,
+        data: {
+          members: [recipient.id],
+          signature,
+          reason: choice.reasons.join("+"),
+          ...(pending.length > 1 ? { mergedTaskIDs: pending.map((t) => t.id) } : {}),
+          ...(attempted.length > 1 ? { transferredFrom: attempted.slice(0, -1) } : {}),
+        },
+      })
+      return
     }
   }
 
@@ -4411,11 +4580,10 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
-      const tokenCritical =
-        state.budget.tokenBudget > 0 && state.budget.tokensObserved / state.budget.tokenBudget >= BUDGET_CRITICAL_RATIO
+      const gate = budgetReserveGate(state)
+      const tokenCritical = budgetPressure(state) === "critical"
       const messagesFull = state.budget.messagesSpent >= state.budget.maxMessages
-      const closingOnly = budgetReserveGate(state).closingOnly
-      if (tokenCritical || messagesFull || closingOnly) {
+      if (gate.memberMessagesBlocked) {
         throw new TeamError(
           "budget_wrap_up",
           tokenCritical || messagesFull
@@ -4609,16 +4777,16 @@ export class HarmesRuntime {
     return `${teamID}:${memberID}`
   }
 
-  /** Delivers one notice batch (single notice or coalesced batch) to one member. */
+  /** Delivers one notice batch (single notice or coalesced batch) to one member. Returns delivery success. */
   private async deliverNoticeBatch(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     member: TeamMember,
     items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>,
     reason: string,
-  ): Promise<void> {
-    if (items.length === 0) return
-    if (state.status !== "running") return
+  ): Promise<boolean> {
+    if (items.length === 0) return true
+    if (state.status !== "running") return false
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
     const taskIDs = [...new Set(items.map((item) => item.taskID).filter((value): value is string => typeof value === "string"))]
@@ -4653,8 +4821,10 @@ export class HarmesRuntime {
           data: { count: items.length, taskIDs, reason, texts: items.map((item) => item.text.slice(0, 120)) },
         })
       }
+      return true
     } catch (error) {
       ev("notice.delivery_failed", { memberID: member.id, data: { error: String(error) } })
+      return false
     }
   }
 
@@ -4697,9 +4867,9 @@ export class HarmesRuntime {
     member: TeamMember,
     item: { text: string; taskID?: string; dedupeKey?: string; wake?: boolean },
     options: { immediate?: boolean } = {},
-  ): Promise<void> {
-    if (state.status !== "running") return
-    if (member.status === "offline" || member.status === "unavailable") return
+  ): Promise<boolean> {
+    if (state.status !== "running") return false
+    if (member.status === "offline" || member.status === "unavailable") return false
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
     const { noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute } = this.options
@@ -4739,10 +4909,10 @@ export class HarmesRuntime {
         }
         if (!existing) this.pendingNotices.set(key, entry)
         this.scheduleNoticeFlush(entry, now, times)
-        return
+        return true
       }
     }
-    await this.deliverNoticeBatch(state, ev, member, [item], options.immediate ? "immediate" : "direct")
+    return this.deliverNoticeBatch(state, ev, member, [item], options.immediate ? "immediate" : "direct")
   }
 
   /** Delivers every pending notice batch of this team inside the current transaction. */
@@ -4830,18 +5000,23 @@ export class HarmesRuntime {
   }
 
   /** Claimable open tasks and unread messages waiting for a member (idle wakeup input). */
-  private idleWork(state: TeamState, memberID: string): { openTasks: string[]; unread: string[] } {
-    const openTasks = state.tasks
-      .filter((task) => {
-        if (task.status !== "open" || task.owner) return false
-        return task.deps.every((dep) => {
-          const d = state.tasks.find((t) => t.id === dep)
-          return !!d && (d.status === "done" || d.status === "verified")
-        })
-      })
-      .map((task) => task.id)
+  private idleWork(state: TeamState, memberID: string): { openTasks: string[]; unread: string[]; claimsBlocked: boolean } {
+    const gate = budgetReserveGate(state)
+    // Same admission decision as team_claim: when new claims are blocked, open tasks are not
+    // "ready to claim" and must not be advertised by an idle wake.
+    const openTasks = gate.claimsBlocked
+      ? []
+      : state.tasks
+          .filter((task) => {
+            if (task.status !== "open" || task.owner) return false
+            return task.deps.every((dep) => {
+              const d = state.tasks.find((t) => t.id === dep)
+              return !!d && (d.status === "done" || d.status === "verified")
+            })
+          })
+          .map((task) => task.id)
     const unread = this.unreadFor(state, memberID).map((message) => message.id)
-    return { openTasks, unread }
+    return { openTasks, unread, claimsBlocked: gate.claimsBlocked }
   }
 
   /**
@@ -4858,6 +5033,7 @@ export class HarmesRuntime {
     if (budgetPressure(state) === "critical") return
     const member = this.member(state, memberID)
     if (member.status === "offline" || member.status === "unavailable" || member.status === "working") return
+    const gate = budgetReserveGate(state)
     const { openTasks, unread } = this.idleWork(state, memberID)
     if (openTasks.length === 0 && unread.length === 0) return
     const signature = `open:${openTasks.join(",")}|unread:${unread.join(",")}`
@@ -4866,11 +5042,23 @@ export class HarmesRuntime {
     const parts: string[] = []
     if (openTasks.length > 0) parts.push(`open tasks ready to claim: ${openTasks.join(", ")}`)
     if (unread.length > 0) parts.push(`${unread.length} unread messages (${unread.join(", ")})`)
+    const closingHint = gate.closingOnly
+      ? gate.pendingVerificationTasks.length > 0
+        ? ` New claims are blocked while closing; verify completed tasks directly (${gate.pendingVerificationTasks.join(", ")}).`
+        : " New claims and new tasks are blocked while closing; verify completed tasks directly."
+      : ""
+    const action =
+      openTasks.length > 0
+        ? "Call team_observe, then claim a task or act on the messages."
+        : "Call team_observe and act on the messages."
     const text =
       `[Harmes · team ${state.id} · idle wake]\n` +
       `You are idle and there is work waiting: ${parts.join("; ")}.\n` +
-      `Call team_observe, then claim a task or act on the messages.`
-    ev("member.idle_wake", { memberID, data: { openTasks, unread, signature } })
+      `${action}${closingHint}`
+    ev("member.idle_wake", {
+      memberID,
+      data: { openTasks, unread, signature, claimsBlocked: gate.claimsBlocked, closingOnly: gate.closingOnly },
+    })
     await this.noticeTo(state, ev, member, { text, dedupeKey: `idle-wake:${signature}` })
   }
 

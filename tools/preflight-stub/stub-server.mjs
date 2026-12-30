@@ -1,7 +1,9 @@
 // Local OpenAI-compatible stub for real-host, NO-MODEL verification of Harmes.
 // It never calls any real model or external service.
 //
-// Default answer: "OK" with deterministic usage (prompt 120 + completion 10 = 130 tokens).
+// Default answer: "OK" with deterministic usage (prompt 120 + completion 10 = 130 tokens), or
+// STUB_DEFAULT_CHARGE tokens when a regression run sets it. A user message containing
+// ZZL3LOAD<N> loads exactly N tokens into the session (used to preload observed usage).
 // Scripted tool call: when the last user message contains a marker
 //   [[call: team_observe {"teamID":"..."}]]
 // the stub answers with an OpenAI tool_call for that tool (so the real OpenCode host executes
@@ -57,10 +59,25 @@ const server = http.createServer((req, res) => {
       } catch {}
       const messages = Array.isArray(parsed.messages) ? parsed.messages : []
       const last = messages[messages.length - 1]
-      const call = scriptedCall(messages)
+      let call = scriptedCall(messages)
+      const lastText = textOf(last?.content)
+      // Optional closing-budget regression behaviour: a teammate that receives the verification
+      // reminder answers with team_verify immediately; other non-tool replies stop ("OK").
+      if (process.env.STUB_VERIFY_ON_REMINDER === "1" && last?.role === "user" && lastText.includes(" · verify t1]")) {
+        call = { name: "team_verify", arguments: JSON.stringify({ task: "t1", evidence: "checked 3+2=5" }) }
+      }
       const toolNames = Array.isArray(parsed.tools)
         ? parsed.tools.map((tool) => tool?.function?.name ?? tool?.name ?? "").filter(Boolean)
         : []
+      // Member briefs stay in the conversation history, so every request from a team member
+      // carries its member marker across the whole message list. Used by verify.mjs to audit the
+      // per-request tool table by role (member 19 vs manager/non-team 27).
+      const allText = messages.map((message) => textOf(message?.content)).join("\n")
+      const memberIDs = [
+        ...new Set(
+          [...allText.matchAll(/You are [^\n]+ \(([A-Za-z0-9_-]+)\), role: [^.\n]+\./g)].map((match) => match[1]),
+        ),
+      ]
       const nextToolCallId = call ? "call_stub_" + (callSeq + 1) : null
       log({
         at: Date.now(),
@@ -69,18 +86,22 @@ const server = http.createServer((req, res) => {
         stream: parsed.stream,
         messages: messages.length,
         lastRole: last?.role ?? null,
+        members: memberIDs,
         lastText: textOf(last?.content).slice(0, 400),
         lastToolCallId: last?.role === "tool" && typeof last.tool_call_id === "string" ? last.tool_call_id : null,
         lastToolText: last?.role === "tool" ? textOf(last.content).slice(0, 160) : null,
         tools: toolNames.length,
         teamTools: toolNames.filter((name) => name.startsWith("team_")),
+        others: toolNames.filter((name) => !name.startsWith("team_")),
         call: call?.name ?? null,
         toolCallId: nextToolCallId,
       })
+      const loadMatch = /ZZL3LOAD(\d+)/.exec(lastText)
+      const charge = loadMatch ? Number(loadMatch[1]) : Number(process.env.STUB_DEFAULT_CHARGE || 130)
       const usage = {
-        prompt_tokens: 120,
+        prompt_tokens: Math.max(0, charge - 10),
         completion_tokens: 10,
-        total_tokens: 130,
+        total_tokens: charge,
         prompt_tokens_details: { cached_tokens: 0 },
       }
       const id = "chatcmpl-stub-" + Date.now() + "-" + ++callSeq

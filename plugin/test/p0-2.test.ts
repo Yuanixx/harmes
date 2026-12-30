@@ -96,8 +96,14 @@ test("P0.2 dynamic reservation is advisory, tight at warning, and critical block
   assert.equal(warning.data.reservation.totalReserve, 1200)
   assert.equal(warning.data.safeRemainingTokens, 0)
   assert.equal(warning.data.reservation.enforced, false)
-  const warningNotice = host.inbox(B).find((item) => item.text.includes("Budget warning"))
-  assert.ok(warningNotice?.text.includes("advisory"))
+  assert.equal(warning.data.closingOnly, true, "tight warning is closing-only")
+  assert.equal(warning.data.newTasksBlocked, true)
+  assert.equal(warning.data.memberMessagesBlocked, true)
+  assert.match(warning.data.guidance, /advisory/)
+  assert.equal(view.budget.closingOnly, true)
+  assert.equal(view.budget.newTasksBlocked, true)
+  assert.equal(view.budget.memberMessagesBlocked, true)
+  assert.equal(host.inbox(B).some((item) => item.text.includes("Budget warning")), false, "no synthetic budget notice")
 
   host.requireSession(A).tokens = { input: 960, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
   view = (await tool("observe", A)).output.view
@@ -107,9 +113,10 @@ test("P0.2 dynamic reservation is advisory, tight at warning, and critical block
   current = await state()
   const critical = current.events.find((e: any) => e.type === "budget.critical")
   assert.equal(critical.data.memberMessagesBlocked, true)
-  const criticalNotice = host.inbox(B).find((item) => item.text.includes("Budget critical"))
-  assert.ok(criticalNotice?.text.includes("New tasks are blocked"))
-  assert.ok(criticalNotice?.text.includes("Member messages are also blocked"))
+  assert.equal(critical.data.newTasksBlocked, true)
+  assert.match(critical.data.guidance, /New tasks are blocked/)
+  assert.match(critical.data.guidance, /Member messages are also blocked/)
+  assert.equal(host.inbox(B).some((item) => item.text.includes("Budget critical")), false, "no synthetic budget notice")
 
   const blockedTask = await tool("create_task", A, { title: "too late" })
   assert.equal(blockedTask.output.error.code, "budget_wrap_up")
