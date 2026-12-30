@@ -180,7 +180,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
 
   <footer>
     本页面由 Harmes 运行时自动生成，单文件离线可用。验收结果由独立验收器真实执行得到；
-    认知策略为脚本化模拟（见 docs/MVP-report.md 的诚实声明）。
+    认知策略为脚本化模拟。
   </footer>
 </div>
 

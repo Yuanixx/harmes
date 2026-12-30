@@ -36,7 +36,7 @@ Harmes 团队运行时**（TypeScript，零依赖，23 个 `team_*` 工具 + 12 
 | 上游最新版本与 Commit 核对 | 已完成（本轮复核） | `v2.7.0`；`commits/v2.7.0` → `0bca64a…`（`docs/EVIDENCE.md` A1–A2、E1） |
 | 上游许可证 | 已完成 | MIT（`docs/M0-baseline.md`） |
 | Promise Plugin API 签名再核实 | 完成（只读源码） | `docs/M2-promise-api-verified.md`（P1–P16 + 4 处修正） |
-| GitHub Actions 审查 | CI 已运行（自建） | 自建 `.github/workflows/ci.yml` 的 `repo` + `host-compile` 全绿（EVIDENCE H3–H5）；上游 28 个 workflow 的启用/禁用清单见 `docs/M2-repo-prep.md`，**未在 Fork 上执行** |
+| GitHub Actions 审查 | CI 已运行（自建） | 自建 `.github/workflows/ci.yml` 的 `repo` + `host-compile` 全绿（EVIDENCE H3–H5）；**未在 Fork 上执行** |
 | 目标仓库 / 默认分支 | 已建库 | `Yuanixx/harmes`（public，`main`），首提交 `ad0f43e`（EVIDENCE H1） |
 | 本地 OpenCode 副本 / 构建基线 | **部分（云端）** | 未建本地副本、未装 Bun；真实类型检查由 CI 的 `host-compile` 按 commit `0bca64a` 克隆上游完成；**上游原版基线测试已加入 CI 并跑绿**（暂存插件前在 pristine 上游跑 4 个插件/工具测试文件：`66 pass · 0 fail`，且断言暂存后上游 tracked 源码零改动；run `52517322743`）；**第七轮改动已由 run `52524993274` 复验**（PR #1：`tsc --noEmit` 通过 + 负向控制）；上游全量 `bun typecheck`/全量测试**仍未跑** |
 | 真实 OpenCode 运行时 | **已加载（Integrated 级）** | 本机 `opencode` v2.7.0 `serve` + 隔离配置 `plugins:["file:///E:/hermes/plugin"]`；`GET /api/plugin` 中 `harmes.team` 为 `active`（EVIDENCE I1–I3） |

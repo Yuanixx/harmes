@@ -1,197 +1,147 @@
 # Harmes
 
-让一群 Agent 围绕同一个目标工作。
-
-它们拥有各自的会话、观察和判断，也拥有一块共同的任务空间。有人先去探索，有人发现了隐患，有人接过未完成的工作，有人负责检查结果。分工在执行中形成，消息在需要的时候传递，最后由团队交付的结果说话。
-
-Harmes 是建立在 OpenCode 之上的多 Agent 协作运行时。它关注的是团队如何行动、如何留下证据，以及怎样判断一次协作是否真的完成。当前项目先把这套运行时做扎实，训练系统和更复杂的策略学习留在后续阶段。
-
-## 它想解决什么
-
-单个 Agent 可以完成很多工作，但遇到需要探索、实现、质疑和验证同时发生的任务时，单次对话往往会把所有事情压在同一个上下文里。多个 Agent 也不会因为数量增加就自然变成一支队伍。它们可能重复修改同一个文件，错过队友已经发现的问题，或者留下了通过测试的文件，却没有正确结束任务状态。
-
-Harmes 为这些协作行为提供一套明确的运行环境。
-
-- 所有成员共享一个目标、约束和验收标准
-- 每个成员拥有独立的 OpenCode 根 Session
-- 成员可以创建任务、认领任务、请求帮助、交接和验证
-- 消息以异步方式投递，成员可以继续自己的工作
-- 完成任务需要证据，验证者不能验证自己的任务
-- 团队状态、消息、任务、预算和事件都可以持久化和回放
-- 独立验收器负责检查交付物，避免 Agent 自己给自己打分
-
-运行时提供的是可靠的协作条件。具体做什么、谁来做、什么时候沟通，由团队成员在执行中决定。
-
-## 现在的形态
-
-项目有两层实现。
-
-### Python 原型
-
-`harmes/` 是机制原型。它用标准库模拟团队运行，包含共享世界状态、对等通信、任务、文件租约、动态规模、团队记忆、验收和回放。它用于快速验证协作机制，也保留了两个可重复的场景和 benchmark。
-
-### OpenCode 插件
-
-`plugin/` 是当前的主要实现方向。它以外部插件的方式接入 OpenCode，不修改 OpenCode 核心源码。
-
-插件目前提供以下能力。
-
-- 27 个 `team_*` 协作工具
-- 12 个团队 RPC 方法
-- 共享目标和版本化目标更新
-- 独立成员 Session 与消息收件箱
-- 任务创建、认领、释放、完成、验证、交接，以及带证据的重复任务合并/撤销
-- 共享成员当前意图、预算临近耗尽收尾（75%/95% 分级提醒，critical 禁止新建任务）
-- 任务交叉验证、独立验收结果显式记录与持久化、成员失败分类/任务重开/全员不可用自动收尾
-- 求助、支援、提案与质疑
-- KV 持久化和 SSE 事件
-- 团队预算、暂停、恢复、取消和成员状态
-- 基于事件的审计记录
-
-团队状态保存在 OpenCode 的 KV 存储中。每个团队有自己的状态记录，变更经过团队级互斥锁串行处理。插件把 OpenCode 当作模型、Session、工具和事件的宿主，Harmes 负责团队层的协议和状态。
-
-## 一次协作怎样发生
-
-```text
-用户给出目标与验收标准
-            │
-            ▼
-      Harmes 创建团队
-            │
-     ┌──────┼──────┐
-     ▼      ▼      ▼
-   Agent A Agent B Agent C
-     │      │      │
-     └──异步消息与任务状态──┘
-            │
-            ▼
-      独立验收器检查交付物
-            │
-            ▼
-       团队状态与证据归档
-```
-
-团队成员可以从自己的观察开始工作。有人创建任务后，其他成员可以认领。任务之间的依赖、证据和验证结果由运行时记录。消息不会自动替成员完成任务，也不会因为消息发送成功就改变任务状态。
-
-这种设计保留了一个重要事实。交付物通过验收，和团队正确完成协作流程，是两件需要分别记录的事情。
-
-## 团队结果怎样判断
-
-Harmes 把结果拆成几层记录。
-
-### 交付结果
-
-由独立验收器检查文件、测试、命令行行为和其他固定标准。验收器不依赖 Agent 的自我描述，也不能被团队成员修改。
-
-### 协作闭环
-
-团队需要正确结束任务状态，完成必要的交叉验证，并进入 `completed`。所有成员都创建了 Session，或者某个成员写出了最终文件，都不能单独证明团队闭环已经完成。
-
-### 运行成本
-
-系统分别记录观察到的 token、消息数量、消息长度估算和可获得的费用数据。它们属于不同指标，报告中不会把 token 直接写成费用。
-
-### 过程证据
-
-团队事件、消息、任务变化、成员状态、工具调用和验收输出会进入证据包。这样可以复查重复工作、失败交接、预算熔断和状态脱节发生在哪里。
-
-## 当前进度
-
-离线部分已经完成，插件也已经在真实 OpenCode v2.7.0 宿主中加载过。
-
-- Python 原型回归测试 26 项通过
-- 插件本地假宿主测试 24 项通过
-- 首任务工具链测试 5 项通过
-- dry-run 完成团队闭环，独立验收 6/6
-- 真实 OpenCode 中插件状态为 `active`
-- 23 个团队工具已完成真实注册
-- 真实 RPC 建立过 3 个独立根 Session
-- KV、事件、暂停、恢复和取消已在真实宿主中走通
-- 首个真实 C 组任务的第二轮产物通过独立验收 6/6
-
-真实模型运行目前仍有一个必须如实保留的结果。两轮 C 组运行都以 `budget_exhausted` 结束，团队状态没有进入 `completed`，`reward=0`。第二轮确实留下了可用的知识库交付物，但这只能说明交付物通过验收，不能写成团队协作闭环成功。
-
-预算账本已经按成员维护 usage 基线和增量，并补上了回退、读取失败、重启恢复、并发观察和事件触发等测试。新的真实复跑尚未开始，当前改动还需要经过 CI 和进一步的真实宿主验证。
-
-## 快速运行
-
-环境要求是 Python 3.10 或更高版本，以及 Node 22。Python 原型和本地插件测试不需要第三方依赖，也不会调用模型 API。
-
-```bash
-cd E:/hermes
-
-# 运行两个模拟场景
-python run_demo.py
-
-# 运行 benchmark
-python run_benchmark.py
-
-# Python 回归测试
-python -m unittest discover -s tests
-
-# OpenCode 插件的本地假宿主测试
-cd plugin
-node --test test/*.test.ts
-
-# 首任务工具链测试和离线演练
-cd ..
-node --test tools/first-task/*.test.ts
-node tools/first-task/dryrun.ts
-```
-
-真实模型任务需要单独的 OpenCode 宿主、Provider 配置、工作区和明确的预算授权。运行步骤和证据要求见 `tools/first-task/RUNBOOK.md`。本地测试、真实宿主验证和真实模型结果会分别记录。
-
-## 目录
-
-```text
-harmes/                       Python 团队运行时原型
-plugin/                       OpenCode TypeScript 插件
-tools/first-task/             首个真实任务的契约、验收器和证据工具
-docs/                         架构说明、决策记录、状态和证据台账
-out/                          模拟运行和实验产物
-```
-
-几个重要文件如下。
-
-```text
-plugin/src/core/runtime.ts    团队状态、任务、消息和生命周期
-plugin/src/core/tools.ts      Agent 可调用的 team_* 工具
-plugin/src/core/rpc.ts        团队 RPC
-plugin/src/install.ts         OpenCode 插件装配和事件接线
-tools/first-task/accept.ts    独立验收器
-tools/first-task/record.ts    证据记录器
-docs/CURRENT-STATUS.md        当前状态表
-docs/ROADMAP.md               路线图
-docs/EVIDENCE.md              证据台账
-```
-
-## 设计边界
-
-Harmes 把范围收在 OpenCode 之上的团队层。它不试图重新实现桌面工作台、移动客户端、远程主机管理和通用 Agent 市场。它也不会因为加载了一份 Skill，就声称模型已经学会了协作。
-
-Skill 可以作为团队成员使用的协作协议、工具说明和经验材料。当前仓库中的 `.opencode/skills/team-collaboration/SKILL.md` 用来说明团队工具和协作约定。后续如果把 Skill 轨迹用于训练，需要另外设计可执行环境、奖励函数、数据隔离和对照实验。
-
-## 与 OpenCode 的关系
-
-Harmes 通过 OpenCode 插件接口接入模型和 Session。当前实现依赖的能力包括工具注册、RPC、KV 存储、Session 创建与消息投递、事件订阅、权限检查和 Session 中断。
-
-插件优先的原因很简单。团队机制还在快速变化，保持 OpenCode 核心干净，便于继续验证和调整。只有插件边界无法支持必要能力时，才考虑把少量适配代码内建到 OpenCode。
-
-## 接下来
-
-当前最重要的工作不是增加更多协作名词，而是让团队状态和真实工作保持一致。
-
-1. 修好任务创建后的可见性和通知时序
-2. 让成员身份、任务完成、交叉验证和验收状态稳定对齐
-3. 完善成员空闲、离线、中断和恢复事件
-4. 完成预算账本的真实宿主验证和 CI 验证
-5. 在有限预算下复跑一次 C 组任务，并分别报告交付物验收和团队闭环
-6. 再决定是否扩展到 worktree 隔离、动态编队、CLI/TUI 和长期记忆
-
-Harmes 要做的事情可以用一句话概括。
-
 > 给 Agent 一个共同目标，让它们拥有协作的自由，也让每一次协作都留下可以检查的结果。
 
-## 许可
+中文 | [English](README.en.md)
 
-本项目采用 MIT License。上游 OpenCode 的基线、许可证和接入研究记录在 `docs/` 中。
+## 功能
+
+Harmes 是建立在 OpenCode 之上的多 Agent 团队运行时：每个成员运行在独立的 OpenCode 根 Session 中，围绕同一目标自主认领任务、相互沟通、交叉验证并交付，团队状态、消息、预算和事件全程可查。
+
+仓库包含四部分：`plugin/`（OpenCode 插件，主要实现）、`harmes/`（Python 机制原型）、`tools/`（实验与验收工具）、`docs/` 与 `out/`（文档与证据）。
+
+### OpenCode 插件（`plugin/`）
+
+**团队与目标**
+
+- 共享目标、验收标准与约束；目标变更会递增版本并通知全体成员
+- 每位成员拥有独立的 OpenCode 根 Session 和消息收件箱；团队最多 16 名成员
+- 按任务数确定初始人数（1 项 → 2 人，2–16 项按任务数），运行中随新任务自动补人，只增不减
+- 持续团队（`ongoing: true`）：同一批成员跨轮复用，可追加任务或结束；终态团队可用 `handoverFrom` 交接给新团队
+
+**任务与验证**
+
+- 任务创建、认领、释放、完成、交接、带证据的合并/撤销、依赖门禁
+- 非作者验证：不能验证自己的任务，且必须附证据
+- 任务工作记录增量读取（`afterEventSeq`），上下文丢失后快速对齐
+- 成员实时共享当前意图（`team_set_intent`）；空闲成员按需唤醒
+- 团队管理：`team_create / team_list / team_status / team_pause / team_resume / team_cancel / team_result / team_record_acceptance`
+- 独立验收结果显式记录并持久化，不改变团队 `reward`
+
+**沟通**
+
+- 点对点消息、广播、求助、供助、提案、质疑（`finding` 与质疑必须带证据）
+- 消息异步投递（`steer` / `queue`）；已读/未读与读取回执（`team_observe markRead:true`）
+- 通知合并、去重、限流，不挤占协作预算
+
+**预算与生命周期**
+
+- 按成员维护 token 增量账本：每人默认 200,000 个新 token（缓存读取不计入个人扣费）；也兼容全队共享 `tokenBudget`
+- 75% / 95% 分级提醒，critical 禁止新建任务，超限触发 `budget_exhausted` 熔断并中断所有成员
+- 暂停 / 恢复 / 取消；成员 `busy / idle / offline / interrupted / resumed` 事件与真实会话状态对齐
+- 团队状态通过 KV 持久化，事件以单调序号推送 SSE（`rpc.harmes.team.event`）
+
+**协作文件锁**
+
+- `team_lock_file / team_unlock_file`：路径规范化、冲突返回持有者、任务完成自动释放、交接转移
+
+**只读团队面板（实验性）**
+
+- `plugin/gui/`：OpenCode GUI 插件（contract 1.23），提供成员 / 任务 / 活动 / 验收 / 资源 / 团队信息多级详情，支持管理器向持续队追加任务
+- `tools/panel-demo/`：离线交互原型（演示数据，不连接真实团队）
+
+**工具与 RPC**
+
+- 27 个 `team_*` 工具：成员 17、文件锁 2、管理 8
+- 13 个 `harmes.team` RPC 方法：`create`、`get`、`list`、`observe`、`cancel`、`setGoal`、`tell`、`pause`、`resume`、`panelScope`、`panelSnapshot`、`panelEvents`、`panelAddTask`
+
+### Python 原型（`harmes/`）
+
+- 纯标准库实现的团队机制模拟器：共享世界状态、对等通信、任务与文件租约、动态规模、团队记忆、质疑返工、独立验收、赛后复盘、事件回放
+- 两个可重复场景与 benchmark（`run_demo.py`、`run_benchmark.py`）
+
+### 工具链（`tools/`）
+
+- `first-task/`：首任务契约、6 项独立验收器（`accept.ts`）、证据记录器（`record.ts`）、假宿主演练（`dryrun.ts`）与运行手册（`RUNBOOK.md`）
+- `small-tasks/`：两个小型协作任务（独立探索 / 私有信息汇总）的契约、验收、证据与演练
+- `preflight-stub/`：真实 OpenCode 宿主 + 本地 stub provider 的无模型预检
+- `panel-demo/`：面板离线交互原型与 CDP 检查
+- `skills/`：把仓库内 Skills 同步到 OpenCode 发现目录
+
+## 使用
+
+### 环境要求
+
+- Python 3.10+
+- Node 22+
+- OpenCode v2.7.0（仅在真实宿主中加载插件时需要）
+
+本地测试无需安装第三方依赖，也不会调用模型 API。
+
+### 本地运行
+
+```bash
+# Python 原型
+python run_demo.py                          # 两个模拟场景
+python run_benchmark.py                     # 2 场景 × 4 模式 benchmark
+python -m unittest discover -s tests        # 26 项回归
+
+# OpenCode 插件（假宿主，无模型调用）
+cd plugin && node --test test/*.test.ts && cd ..
+
+# 首任务工具链
+node --test tools/first-task/*.test.ts
+node tools/first-task/dryrun.ts
+node tools/first-task/accept.ts <交付目录> --out acceptance.json
+
+# 小型协作任务
+node --test tools/small-tasks/*.test.ts
+node tools/small-tasks/run.ts
+
+# 真实宿主无模型预检（需要本机有 opencode v2.7.0）
+node tools/preflight-stub/run.mjs
+
+# 面板原型与 Skills 同步
+node tools/panel-demo/build.mjs --check
+node tools/panel-demo/verify.mjs --no-shots
+node tools/skills/sync.mjs --check          # 加 --global 同时同步到 ~/.config/opencode/skills
+```
+
+### 在 OpenCode 中加载插件
+
+在 OpenCode 配置目录的 `opencode.json` 中加入插件路径：
+
+```json
+{ "plugins": ["file:///E:/hermes/plugin"] }
+```
+
+启动 `opencode serve --hostname 127.0.0.1 --port 4096` 后，请求 `GET /api/plugin`，看到 `harmes.team` 状态为 `active` 即加载成功。
+
+GUI 面板为实验性插件（`plugin/gui/plugin.toml`），说明见 `docs/PANEL.md`。
+
+### 用团队协作完成任务
+
+在任意 OpenCode 会话（该会话将成为团队 manager）中调用 `team_create` 建队：
+
+```json
+team_create {
+  "objective": "实现一个……",
+  "acceptance": ["验收标准一", "验收标准二"],
+  "tasks": [{"title": "交付项 1"}, {"title": "交付项 2"}]
+}
+```
+
+1. 成员收到共享目标简报后，自行 `team_create_task` / `team_claim` / `team_complete`，并由另一名成员 `team_verify`；
+2. manager 用 `team_list` / `team_status` / `team_result` 查看进度、证据与用量；
+3. 独立验收后调用 `team_record_acceptance` 记录结果与证据；
+4. 持续团队可用 `team_create {"teamID":"T","tasks":[{"title":"…"}]}` 追加任务，用 `team_create {"teamID":"T","finish":true}` 结束本轮。
+
+### 通过 RPC 调用
+
+```bash
+curl -sS -X POST http://127.0.0.1:4096/api/rpc/harmes.team/create \
+  -H 'content-type: application/json' \
+  -d '{"input":{"objective":"……","acceptance":["……"],"members":[{"name":"A"},{"name":"B"}]}}'
+```
+
+请求体为 `{"input": ...}`，响应为 `{"output": ...}`；若服务启用了密码，请加 `-u opencode:<password>`。团队事件通过 `GET /api/event` 以 `rpc.harmes.team.event` 推送。完整字段与错误码见 `plugin/README.md`。

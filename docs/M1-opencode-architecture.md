@@ -94,7 +94,7 @@ OpenCode 里没有奖励函数，只有：验收标准（可执行检查）+ 预
 | Team Tools `team_*` | 扩展 | `ctx.tool.transform(editor => editor.add({..., options:{namespace:"team", permission:"team_..."}}))`；`Tool.Context` 已带 `sessionID/agent/messageID/id` + `tool.call`（`schema/src/tool.ts:39-60`）；effectiveName = `team_<name>`（`tool/runtime.ts:463-470`） |
 | Team UI | 后续 | 读快照 `rpc.harmes.*` 方法 + 订阅 `/api/event` 的 `rpc.*` 增量；`/api/event` 已原生接纳 `rpc.` 前缀（`protocol/groups/event.ts:15-94`），无需改 `EventFeed` |
 | 权限边界 | 复用 + 扩展 | `Permission.assert({action, resources, ...Permission.invocation(ctx)})`；`Session.create({permissions})` / `Session.setPermissions` 收窄成员规则；团队级权力（改目标/取消全队）OpenCode 无对应物，须由 Harmes 在团队状态里校验 |
-| 构建与发布 | 复用后裁剪 | `turbo.json` / `bun.lock` 不动；Fork 后先禁用 28 个 workflow 中的发布/部署/机器人/巡检类（见 M2-repo-prep） |
+| 构建与发布 | 复用后裁剪 | `turbo.json` / `bun.lock` 不动；Fork 后先禁用 28 个 workflow 中的发布/部署/机器人/巡检类 |
 
 ## 4. M2 最小改造清单（按侵入度从小到大）
 
