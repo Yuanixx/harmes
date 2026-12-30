@@ -244,13 +244,15 @@ test("controller: team switcher only lists this session's teams; switching loads
   await controller.switchTeam(free.teamID!)
   assert.equal(controller.state().teamID, free.teamID)
   assert.match(controller.state().view!.overview.objective, /待办/)
-  assert.equal(controller.state().tab, "overview")
+  assert.equal(controller.state().screen, "home")
+  assert.deepEqual(controller.state().stack, [])
 
   await controller.switchTeam(manager.teamID!)
   assert.equal(controller.state().teamID, manager.teamID)
 
   // Filters: owner filter, hints-only, activity filters and task selection.
-  controller.setTab("tasks")
+  controller.openTasks()
+  assert.equal(controller.state().screen, "tasks")
   controller.selectTask("t1")
   assert.equal(controller.state().selectedTaskID, "t1")
   controller.selectTask("does-not-exist")
@@ -261,7 +263,8 @@ test("controller: team switcher only lists this session's teams; switching loads
   assert.equal(controller.state().taskHintsOnly, true)
   controller.toggleTaskHintsOnly()
 
-  controller.setTab("activity")
+  controller.openActivity()
+  assert.equal(controller.state().screen, "activity")
   controller.setActivityMember("A")
   controller.setActivityKind("task")
   assert.ok(controller.state().view!.activity.items.every((item) => item.kind === "task"))
@@ -273,22 +276,20 @@ test("controller: team switcher only lists this session's teams; switching loads
   assert.equal(controller.state().showUsageSamples, true)
   controller.toggleUsageSamples()
 
-  controller.toggleBudget()
-  assert.equal(controller.state().budgetOpen, true)
-
   controller.showTaskActivity("t1")
-  assert.equal(controller.state().tab, "activity")
+  assert.equal(controller.state().screen, "activity")
   assert.equal(controller.state().activityTaskID, "t1")
-  controller.clearActivityTask()
+  controller.clearActivityFilters()
   assert.equal(controller.state().activityTaskID, null)
 
-  // goToAttention navigates to the target view and selects the target task/budget.
-  controller.goToAttention({ view: "tasks", id: "t4" })
-  assert.equal(controller.state().tab, "tasks")
+  // goToAttention navigates to the matching drilldown screen and selects the target task.
+  controller.goToAttention({ screen: "tasks", id: "t4" })
+  assert.equal(controller.state().screen, "tasks")
   assert.equal(controller.state().selectedTaskID, "t4")
-  controller.goToAttention({ view: "activity", id: "budget" })
-  assert.equal(controller.state().tab, "activity")
-  assert.equal(controller.state().budgetOpen, true)
+  controller.goToAttention({ screen: "resources" })
+  assert.equal(controller.state().screen, "resources")
+  controller.goToAttention({ screen: "acceptance" })
+  assert.equal(controller.state().screen, "acceptance")
 })
 
 test("controller: release() frees data and a later open reloads from scratch", async () => {

@@ -14,5 +14,5 @@
     "allowSyntheticDefaultImports": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["host.d.ts", "init.ts", "model.ts", "fixtures.ts", "state/**/*.ts", "views/**/*.ts"]
+  "include": ["host.d.ts", "init.ts", "model.ts", "scope.ts", "fixtures.ts", "state/**/*.ts", "views/**/*.ts"]
 }

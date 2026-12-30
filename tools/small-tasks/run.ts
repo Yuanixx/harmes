@@ -214,9 +214,17 @@ export async function runSmallTask(taskID: SmallTaskID, options: { outDir?: stri
   host.requireSession(sessionOf("C")).tokens = { input: 650, output: 220, reasoning: 50, cache: { read: 90, write: 20 } }
   await call("A", "observe")
 
-  const state = await host.callRpc("get", { teamID })
-  ensure(state.status === "completed", `team completed (got ${state.status})`)
+  // Verification enters persistent finalizing; wait for final usage settlement before asserting.
+  let state = await host.callRpc("get", { teamID })
+  const settleDeadline = Date.now() + 2000
+  while (state.status === "finalizing" && Date.now() < settleDeadline) {
+    ensure(state.reward === undefined, "reward is not granted before final settlement")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    state = await host.callRpc("get", { teamID })
+  }
+  ensure(state.status === "completed", `team completed after final settlement (got ${state.status})`)
   ensure(state.reward === 1, `team reward is 1 (got ${state.reward})`)
+  ensure(state.outcome?.budget?.compliance === "compliant", "final budget settlement is compliant")
   ensure(state.tasks.length > 0 && state.tasks.every((task: any) => task.status === "verified"), "all tasks verified")
 
   const acceptance = explorationSeed

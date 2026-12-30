@@ -26,6 +26,7 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
     "chevron-down": '<path d="m6 9 6 6 6-6"/>',
     "chevron-right": '<path d="m9 6 6 6-6 6"/>',
+    "arrow-left": '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
     check: '<path d="m5 12 4 4 10-9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -274,7 +275,13 @@
     if (p.tabular) style.fontVariantNumeric = "tabular-nums"
     if (p.textAlign) style.textAlign = p.textAlign
     if (p.selectable) style.userSelect = "text"
-    style.flexShrink = "0"
+    if (p.grow) {
+      style.flexGrow = String(p.grow)
+      style.flexShrink = "1"
+      style.flexBasis = "0%"
+    } else {
+      style.flexShrink = "0"
+    }
     style.minWidth = "0"
     style.maxWidth = "100%"
     if (p.truncate) {
@@ -491,7 +498,13 @@
     if (kind === "progressBar") {
       var wrap = el("div", style)
       wrap.className = "pbar"
-      wrap.style.width = p.w === "full" || p.w === undefined ? "100%" : px(p.w)
+      if (p.grow) {
+        wrap.style.flex = String(p.grow) + " 1 0%"
+        wrap.style.minWidth = "0"
+        wrap.style.width = "auto"
+      } else {
+        wrap.style.width = p.w === "full" || p.w === undefined ? "100%" : px(p.w)
+      }
       wrap.style.height = (p.height || 6) + "px"
       wrap.setAttribute("role", "progressbar")
       if (p.label) wrap.setAttribute("aria-label", p.label)

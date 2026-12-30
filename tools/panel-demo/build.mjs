@@ -23,15 +23,20 @@ const outFile = path.join(here, "panel-demo.bundle.js")
 
 const MODULES = [
   "model",
+  "scope",
   "fixtures",
   "state/controller",
   "views/types",
   "views/shared",
   "views/budget",
-  "views/overview",
+  "views/home",
+  "views/member",
   "views/tasks",
   "views/activity",
-  "views/results",
+  "views/acceptance",
+  "views/resources",
+  "views/team-info",
+  "views/issues",
   "views/panel",
 ]
 
@@ -129,7 +134,15 @@ export function buildBundle() {
   parts.push('const panel = __require("views/panel");')
   parts.push("globalThis.HarmesPanelDemo = Object.assign({}, model, fixtures, controller, panel);")
   parts.push("})();")
-  return parts.join("\n") + "\n"
+  // stripTypeScriptTypes replaces erased multi-line declarations with whitespace; drop trailing
+  // spaces on those artifact lines so the generated bundle stays clean in git diff --check.
+  return (
+    parts
+      .join("\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+$/, ""))
+      .join("\n") + "\n"
+  )
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)

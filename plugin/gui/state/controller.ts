@@ -16,6 +16,7 @@ import {
 import type {
   ActivityFilter,
   ActivityKind,
+  AttentionItem,
   LoadState,
   PanelDataSource,
   PanelEvent,
@@ -25,11 +26,11 @@ import type {
   TerminalNotice,
 } from "../model.ts"
 
-export type TabID = "overview" | "tasks" | "activity" | "results"
+/** Single-main-panel + drilldown screens; there are no top tabs in this design. */
+export type ScreenName = "home" | "member" | "tasks" | "activity" | "acceptance" | "resources" | "goal" | "issues"
 export type ConnectionState = "connected" | "offline" | "demo" | "unknown"
 export type Phase = "idle" | "loading" | "ready" | "empty" | "forbidden" | "error"
-
-export const TAB_ORDER: TabID[] = ["overview", "tasks", "activity", "results"]
+export type TaskStatusFilter = "all" | "open" | "claimed" | "done" | "verified"
 
 export interface PanelUiState {
   sessionID: string
@@ -48,16 +49,23 @@ export interface PanelUiState {
   errorMessage?: string
   refreshError?: string
   probeForbidden?: string
-  tab: TabID
+  screen: ScreenName
+  /** Previous screens, most recent last, so every drilldown can return where it came from. */
+  stack: ScreenName[]
+  /** Reference time for relative labels (demo uses the fixture's last update, live uses now). */
+  clock: number
   selectedTaskID: string | null
+  taskDetailOpen: boolean
+  selectedMemberID: string | null
   taskOwnerFilter: string
   taskHintsOnly: boolean
+  taskStatusFilter: TaskStatusFilter
   showDependencyGraph: boolean
+  expandedActivityKey: string | null
   activityMember: string
   activityKind: ActivityKind | "all"
   activityTaskID: string | null
   showUsageSamples: boolean
-  budgetOpen: boolean
   notice: TerminalNotice | null
   lastRefreshAt: number
   eventsTruncated: boolean
@@ -111,16 +119,20 @@ export class PanelController {
   private errorMessage?: string
   private refreshError?: string
   private probeForbidden?: string
-  private tab: TabID = "overview"
+  private screen: ScreenName = "home"
+  private stack: ScreenName[] = []
   private selectedTaskID: string | null = null
+  private taskDetailOpen = false
+  private selectedMemberID: string | null = null
   private taskOwnerFilter = "all"
   private taskHintsOnly = false
+  private taskStatusFilter: TaskStatusFilter = "all"
   private showDependencyGraph = false
+  private expandedActivityKey: string | null = null
   private activityMember = "all"
   private activityKind: ActivityKind | "all" = "all"
   private activityTaskID: string | null = null
   private showUsageSamples = false
-  private budgetOpen = false
   private notice: TerminalNotice | null = null
   private lastRefreshAt = 0
   private eventsTruncated = false
@@ -158,6 +170,7 @@ export class PanelController {
   }
 
   state(): PanelUiState {
+    const clock = this.demo ? (this.snapshot?.updatedAt || this.now()) : this.now()
     return {
       sessionID: this.sessionID,
       demo: this.demo,
@@ -175,16 +188,21 @@ export class PanelController {
       ...(this.errorMessage !== undefined ? { errorMessage: this.errorMessage } : {}),
       ...(this.refreshError !== undefined ? { refreshError: this.refreshError } : {}),
       ...(this.probeForbidden !== undefined ? { probeForbidden: this.probeForbidden } : {}),
-      tab: this.tab,
+      screen: this.screen,
+      stack: [...this.stack],
+      clock,
       selectedTaskID: this.selectedTaskID,
+      taskDetailOpen: this.taskDetailOpen,
+      selectedMemberID: this.selectedMemberID,
       taskOwnerFilter: this.taskOwnerFilter,
       taskHintsOnly: this.taskHintsOnly,
+      taskStatusFilter: this.taskStatusFilter,
       showDependencyGraph: this.showDependencyGraph,
+      expandedActivityKey: this.expandedActivityKey,
       activityMember: this.activityMember,
       activityKind: this.activityKind,
       activityTaskID: this.activityTaskID,
       showUsageSamples: this.showUsageSamples,
-      budgetOpen: this.budgetOpen,
       notice: this.notice,
       lastRefreshAt: this.lastRefreshAt,
       eventsTruncated: this.eventsTruncated,
@@ -249,20 +267,29 @@ export class PanelController {
     this.errorMessage = undefined
     this.refreshError = undefined
     this.probeForbidden = undefined
-    this.tab = "overview"
-    this.selectedTaskID = null
+    this.screen = "home"
+    this.stack = []
+    this.clearSelectionState()
     this.taskOwnerFilter = "all"
     this.taskHintsOnly = false
+    this.taskStatusFilter = "all"
     this.showDependencyGraph = false
     this.activityMember = "all"
     this.activityKind = "all"
     this.activityTaskID = null
     this.showUsageSamples = false
-    this.budgetOpen = false
     this.notice = null
     this.lastRefreshAt = 0
     this.eventsTruncated = false
     this.historyFloor = 0
+  }
+
+  /** Clears every piece of cross-team UI state so no previous team's selection survives. */
+  private clearSelectionState(): void {
+    this.selectedTaskID = null
+    this.taskDetailOpen = false
+    this.selectedMemberID = null
+    this.expandedActivityKey = null
   }
 
   /** Releases data when the panel closes; a later open reloads from scratch. */
@@ -279,7 +306,9 @@ export class PanelController {
     this.loading = false
     this.refreshing = false
     this.refreshQueued = false
-    this.selectedTaskID = null
+    this.screen = "home"
+    this.stack = []
+    this.clearSelectionState()
     this.activityTaskID = null
     this.eventsTruncated = false
   }
@@ -345,9 +374,17 @@ export class PanelController {
     this.sync = null
     this.historyEvents = []
     this.liveEvents = []
-    this.selectedTaskID = null
+    this.screen = "home"
+    this.stack = []
+    this.clearSelectionState()
     this.activityTaskID = null
     this.activityMember = "all"
+    this.activityKind = "all"
+    this.taskOwnerFilter = "all"
+    this.taskHintsOnly = false
+    this.taskStatusFilter = "all"
+    this.showDependencyGraph = false
+    this.showUsageSamples = false
     this.notice = null
     this.eventsTruncated = false
     this.historyFloor = 0
@@ -623,22 +660,139 @@ export class PanelController {
     await this.loadTeam(teamID)
   }
 
-  setTab(tab: TabID): void {
-    if (!TAB_ORDER.includes(tab) || this.tab === tab) return
-    this.tab = tab
+  private pushScreen(next: ScreenName): void {
+    if (this.screen === next) return
+    this.stack.push(this.screen)
+    this.screen = next
+  }
+
+  /** Returns to the team home screen and clears the drilldown stack. */
+  goHome(): void {
+    if (this.screen === "home" && this.stack.length === 0) return
+    this.screen = "home"
+    this.stack = []
+    this.selectedMemberID = null
+    this.taskDetailOpen = false
     this.touch()
   }
 
-  cycleTab(delta: number): void {
-    const index = TAB_ORDER.indexOf(this.tab)
-    const next = TAB_ORDER[(index + delta + TAB_ORDER.length) % TAB_ORDER.length]
-    this.setTab(next)
+  /** Pops one drilldown screen; the home screen is the floor. */
+  back(): void {
+    const prev = this.stack.pop() ?? "home"
+    this.screen = prev
+    if (prev === "home") {
+      this.selectedMemberID = null
+      this.taskDetailOpen = false
+    } else if (prev !== "tasks") {
+      this.taskDetailOpen = false
+    }
+    this.touch()
   }
 
   selectTask(taskID: string | null): void {
     if (taskID !== null && this.snapshot && !this.snapshot.tasks.some((task) => task.id === taskID)) return
-    if (this.selectedTaskID === taskID) return
+    if (this.selectedTaskID === taskID && this.taskDetailOpen === (taskID !== null)) return
     this.selectedTaskID = taskID
+    this.taskDetailOpen = taskID !== null
+    this.touch()
+  }
+
+  /** Leaves the task detail on narrow layouts while keeping the selected task highlighted. */
+  closeTaskDetail(): void {
+    if (!this.taskDetailOpen) return
+    this.taskDetailOpen = false
+    this.touch()
+  }
+
+  /** Opens a task's detail screen from anywhere (member, activity, attention item). */
+  openTask(taskID: string): void {
+    if (this.snapshot && !this.snapshot.tasks.some((task) => task.id === taskID)) return
+    this.selectedTaskID = taskID
+    this.taskDetailOpen = true
+    this.pushScreen("tasks")
+    this.touch()
+  }
+
+  /** Opens the full task list from home/footer with filters reset (member links set their own). */
+  openTasks(): void {
+    this.selectedTaskID = null
+    this.taskDetailOpen = false
+    this.taskOwnerFilter = "all"
+    this.taskStatusFilter = "all"
+    this.taskHintsOnly = false
+    this.pushScreen("tasks")
+    this.touch()
+  }
+
+  /** Opens one member's detail screen. */
+  openMember(memberID: string): void {
+    if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    if (this.screen === "member" && this.selectedMemberID === memberID) return
+    this.selectedMemberID = memberID
+    if (this.screen !== "member") this.stack.push(this.screen)
+    this.screen = "member"
+    this.touch()
+  }
+
+  /** Opens the task list filtered to one member's tasks. */
+  openMemberTasks(memberID: string): void {
+    if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.taskOwnerFilter = memberID
+    this.taskStatusFilter = "all"
+    this.taskHintsOnly = false
+    this.selectedTaskID = null
+    this.taskDetailOpen = false
+    this.pushScreen("tasks")
+    this.touch()
+  }
+
+  /** Opens the full activity screen with no filters. */
+  openActivity(): void {
+    this.activityMember = "all"
+    this.activityKind = "all"
+    this.activityTaskID = null
+    this.expandedActivityKey = null
+    this.recompute()
+    this.pushScreen("activity")
+    this.touch()
+  }
+
+  /** Opens the activity feed filtered to messages this member sent or received. */
+  openMemberActivity(memberID: string): void {
+    if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.activityMember = memberID
+    this.activityKind = "all"
+    this.activityTaskID = null
+    this.expandedActivityKey = null
+    this.recompute()
+    this.pushScreen("activity")
+    this.touch()
+  }
+
+  openAcceptance(): void {
+    this.pushScreen("acceptance")
+    this.touch()
+  }
+
+  openResources(): void {
+    this.pushScreen("resources")
+    this.touch()
+  }
+
+  openGoal(): void {
+    this.pushScreen("goal")
+    this.touch()
+  }
+
+  openIssues(): void {
+    this.pushScreen("issues")
+    this.touch()
+  }
+
+  toggleActivityItem(key: string): void {
+    const next = this.expandedActivityKey === key ? null : key
+    if (next === this.expandedActivityKey) return
+    this.expandedActivityKey = next
     this.touch()
   }
 
@@ -648,8 +802,23 @@ export class PanelController {
     this.touch()
   }
 
+  setTaskStatusFilter(status: TaskStatusFilter): void {
+    if (this.taskStatusFilter === status) return
+    this.taskStatusFilter = status
+    this.touch()
+  }
+
   toggleTaskHintsOnly(): void {
     this.taskHintsOnly = !this.taskHintsOnly
+    this.touch()
+  }
+
+  /** Restores every task filter so a jump target excluded by a filter becomes visible again. */
+  clearTaskFilters(): void {
+    if (this.taskOwnerFilter === "all" && !this.taskHintsOnly && this.taskStatusFilter === "all") return
+    this.taskOwnerFilter = "all"
+    this.taskHintsOnly = false
+    this.taskStatusFilter = "all"
     this.touch()
   }
 
@@ -685,40 +854,65 @@ export class PanelController {
     this.touch()
   }
 
-  setBudgetOpen(open: boolean): void {
-    if (this.budgetOpen === open) return
-    this.budgetOpen = open
-    this.touch()
-  }
-
-  toggleBudget(): void {
-    this.budgetOpen = !this.budgetOpen
-    this.touch()
-  }
-
-  goToAttention(target: { view: TabID; id?: string }): void {
-    this.tab = target.view
-    if (target.view === "tasks" && target.id && this.snapshot?.tasks.some((task) => task.id === target.id)) {
-      this.selectedTaskID = target.id
-    }
-    if (target.view === "activity" && target.id === "budget") this.budgetOpen = true
-    if (target.view === "activity" && target.id && target.id !== "budget") this.activityTaskID = target.id
+  /** Clears member/kind/task filters on the activity screen. */
+  clearActivityFilters(): void {
+    if (this.activityMember === "all" && this.activityKind === "all" && this.activityTaskID === null) return
+    this.activityMember = "all"
+    this.activityKind = "all"
+    this.activityTaskID = null
+    this.expandedActivityKey = null
     this.recompute()
     this.touch()
+  }
+
+  /** Follows an attention item to the screen that explains and resolves it. */
+  goToAttention(target: NonNullable<AttentionItem["target"]>): void {
+    switch (target.screen) {
+      case "member":
+        if (target.id) this.openMember(target.id)
+        else this.goHome()
+        return
+      case "tasks":
+        if (target.id) this.openTask(target.id)
+        else this.openTasks()
+        return
+      case "activity":
+        this.activityMember = "all"
+        this.activityKind = "all"
+        this.activityTaskID = target.id && target.id !== "budget" ? target.id : null
+        this.expandedActivityKey = null
+        this.recompute()
+        this.pushScreen("activity")
+        this.touch()
+        return
+      case "resources":
+        this.openResources()
+        return
+      case "acceptance":
+        this.openAcceptance()
+        return
+      case "goal":
+        this.openGoal()
+        return
+      case "issues":
+        this.openIssues()
+        return
+      case "home":
+      default:
+        this.goHome()
+        return
+    }
   }
 
   /** Opens the activity timeline filtered to one task (from the task detail). */
   showTaskActivity(taskID: string): void {
     this.activityTaskID = taskID
+    this.activityMember = "all"
     this.activityKind = "all"
-    this.tab = "activity"
+    this.expandedActivityKey = null
     this.recompute()
+    this.pushScreen("activity")
     this.touch()
-  }
-
-  /** Clears a task filter set from the task detail. */
-  clearActivityTask(): void {
-    this.setActivityTask(null)
   }
 
   copySummaryText(): string {

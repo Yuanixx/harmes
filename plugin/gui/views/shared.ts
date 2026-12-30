@@ -1,13 +1,16 @@
 /**
- * Shared view helpers: semantic tone mapping, small layout primitives and formatting.
+ * Shared view helpers: semantic tone mapping, flat native list primitives and formatting.
  * Every colour is a semantic token so the panel follows the host's light/dark theme.
  */
 
-import { formatClock, formatInt, formatPercent } from "../model.ts"
-import type { Severity, Tone } from "../model.ts"
+import { formatInt, formatPercent } from "../model.ts"
+import type { AttentionItem, Severity, Tone } from "../model.ts"
 import type { RenderContext } from "./types.ts"
 
 export type UiChild = UiNode | string | number | null | undefined | false
+
+/** Below this width views stack into a single column (detail replaces the list). */
+export const DETAIL_STACK_BELOW = 720
 
 export function toneColor(tone: Tone): string {
   switch (tone) {
@@ -43,22 +46,6 @@ export function toneBadgeVariant(tone: Tone): "neutral" | "accent" | "subtle" | 
   }
 }
 
-export function toneBg(tone: Tone): string {
-  switch (tone) {
-    case "success":
-      return "status-success-bg"
-    case "warning":
-      return "status-warning-bg"
-    case "danger":
-      return "status-danger-bg"
-    case "accent":
-    case "info":
-      return "status-info-bg"
-    default:
-      return "surface-1"
-  }
-}
-
 export function severityLabel(severity: Severity): string {
   switch (severity) {
     case "high":
@@ -78,11 +65,6 @@ export function truncate(text: string, max: number): string {
   return clean.slice(0, Math.max(1, max - 1)) + "…"
 }
 
-export function clock(at: number | undefined): string {
-  if (!at || !Number.isFinite(at)) return "—"
-  return formatClock(at)
-}
-
 export function badge(
   ui: UiLibrary,
   text: string,
@@ -97,30 +79,6 @@ export function badge(
   })
 }
 
-export function card(ui: UiLibrary, props: UiFrameProps, children: UiChild[]): UiNode {
-  return ui.frame(
-    {
-      w: "full",
-      direction: "col",
-      fill: "surface-1",
-      border: "border-weak",
-      borderWidth: 1,
-      radius: 8,
-      pad: 12,
-      gap: 8,
-      ...props,
-    },
-    children,
-  )
-}
-
-export function sectionTitle(ui: UiLibrary, title: string, right?: UiNode | null): UiNode {
-  return ui.row(
-    { w: "full", align: "center", justify: "between", gap: 8 },
-    [ui.text(title, { size: 14, weight: "semibold", color: "text-strong" }), right ?? null],
-  )
-}
-
 export function metaText(ui: UiLibrary, text: string, props: UiTextProps = {}): UiNode {
   return ui.text(text, { size: 12, color: "text-weaker", ...props })
 }
@@ -129,28 +87,102 @@ export function bodyText(ui: UiLibrary, text: string, props: UiTextProps = {}): 
   return ui.text(text, { size: 13, color: "text-base", ...props })
 }
 
-export function callout(ui: UiLibrary, tone: Tone, children: UiChild[], props: UiFrameProps = {}): UiNode {
+export function sectionLabel(ui: UiLibrary, text: string, right?: UiNode | null): UiNode {
+  return ui.row(
+    { w: "full", align: "center", justify: "between", gap: 8 },
+    [ui.text(text, { size: 12, weight: "medium", color: "text-weaker" }), right ?? null],
+  )
+}
+
+export function divider(ui: UiLibrary, props: UiFrameProps = {}): UiNode {
+  return ui.divider({ w: "full", ...props })
+}
+
+export function chevron(ui: UiLibrary, size = 14): UiNode {
+  return ui.icon("chevron-right", { size, color: "text-weaker" })
+}
+
+export function statusDot(ui: UiLibrary, tone: Tone, filled = true): UiNode {
+  return ui.text(filled ? "●" : "○", { size: 9, color: toneColor(tone), noWrap: true })
+}
+
+/** A flat, hoverable row with no card background or border. */
+export function navRow(
+  ctx: RenderContext,
+  options: {
+    label: string
+    onPress: () => void
+    children: UiChild[]
+    selected?: boolean
+    align?: "start" | "center"
+    py?: number
+    px?: number
+    showChevron?: boolean
+  },
+): UiNode {
+  const { ui, view } = ctx
   return ui.frame(
     {
       w: "full",
-      direction: "col",
-      gap: 6,
-      pad: 10,
-      radius: 8,
-      fill: toneBg(tone),
-      border: "border-weak",
-      borderWidth: 1,
-      ...props,
+      direction: "row",
+      gap: 8,
+      align: options.align ?? "center",
+      px: options.px ?? 4,
+      py: options.py ?? 7,
+      radius: 6,
+      hover: "surface-hover",
+      focusable: true,
+      role: "button",
+      label: options.label,
+      onPress: view.Handler(options.onPress),
+      ...(options.selected ? { selected: true } : {}),
     },
+    [...options.children, ...(options.showChevron === false ? [] : [chevron(ui)])],
+  )
+}
+
+/** A compact inline press target (used in the sticky footer and filter chips). */
+export function inlinePress(
+  ctx: RenderContext,
+  options: { label: string; onPress: () => void; children: UiChild[] },
+): UiNode {
+  const { ui, view } = ctx
+  return ui.frame(
+    {
+      direction: "row",
+      align: "center",
+      gap: 3,
+      px: 4,
+      py: 3,
+      radius: 5,
+      hover: "surface-hover",
+      focusable: true,
+      role: "button",
+      label: options.label,
+      onPress: view.Handler(options.onPress),
+    },
+    options.children,
+  )
+}
+
+/** A subtle filled block for raw text (summary, logs) inside detail screens. */
+export function softBlock(ui: UiLibrary, children: UiChild[], props: UiFrameProps = {}): UiNode {
+  return ui.frame(
+    { w: "full", direction: "col", gap: 6, pad: 10, radius: 6, fill: "surface-1", ...props },
     children,
   )
 }
 
-export function keyValue(ui: UiLibrary, label: string, value: string, options: { mono?: boolean; wrap?: boolean; color?: string } = {}): UiNode {
+export function keyValue(
+  ui: UiLibrary,
+  label: string,
+  value: string,
+  options: { mono?: boolean; wrap?: boolean; color?: string; labelW?: number } = {},
+): UiNode {
   return ui.row(
     { w: "full", gap: 8, align: "start" },
     [
-      ui.text(label, { size: 12, color: "text-weak", minW: 76 }),
+      ui.text(label, { size: 12, color: "text-weak", minW: options.labelW ?? 76 }),
       ui.text(value, {
         size: 13,
         color: options.color ?? "text-base",
@@ -164,6 +196,39 @@ export function keyValue(ui: UiLibrary, label: string, value: string, options: {
 
 export function emptyLine(ui: UiLibrary, text: string): UiNode {
   return ui.text(text, { size: 12, color: "text-weaker", wrap: true })
+}
+
+/** Short natural-language subtitle for an attention item (no raw IDs or internal terms). */
+export function issueSubtitle(item: AttentionItem, memberCount: number, offlineCount: number): string {
+  switch (item.id) {
+    case "diagnostic:auth":
+      return `${memberCount} 名成员的用量读取出现鉴权错误，服务端状态未变`
+    case "diagnostic:terminal_delivery":
+      return "终态结果未能送达管理者会话"
+    case "budget:exhausted":
+      return "团队预算已耗尽"
+    case "budget:warning":
+      return "团队预算即将耗尽"
+    case "members:offline":
+    case "members:all_offline":
+      return `${offlineCount} 名成员离线`
+    case "overlap:active":
+      return "有两项任务内容相似，建议确认分工"
+    case "tasks:owner_offline":
+      return "有进行中的任务负责人离线"
+    case "tasks:unfinished":
+      return "有任务尚未通过其他成员验证"
+    case "result:not_delivered":
+      return "终态结果尚未送达管理者会话"
+    case "acceptance:missing":
+      return "尚无独立验收记录"
+    case "tasks:awaiting_verify":
+      return "有任务等待其他成员验证"
+    case "manager:absent":
+      return "没有关联的管理器会话"
+    default:
+      return item.title
+  }
 }
 
 /** Budget numbers used in the footer and resource summaries. */

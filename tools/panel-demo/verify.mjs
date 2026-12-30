@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Drives the offline panel prototype in headless Chrome (via CDP) and checks the interactions
- * that the static fixtures cannot prove on their own: the vertical flow, tab switching, keyboard
- * shortcuts, terminal notice dedupe, out-of-order replay, cross-session scope, responsive widths
- * and light/dark themes. Also captures the key screenshots under docs/assets/panel/.
+ * Drives the offline panel prototype in headless Chrome (via CDP) and verifies the redesigned
+ * single-home + drilldown experience: flat natural-language home, member detail, task detail
+ * with overlap diagnostics, activity expand/raw records, independent acceptance, resources,
+ * team info, issues/auth diagnostics, terminal notice, back stack, responsive widths, themes
+ * and flow steps. Also captures the screenshots under docs/assets/panel/.
  *
  * This verifies the offline prototype only. It does not load the native OpenCode GUI plugin and
  * never contacts a model or a real team.
@@ -28,7 +29,6 @@ function record(name, ok, detail = "") {
 function assert(cond, message) {
   if (!cond) throw new Error(message)
 }
-
 function q(text) {
   return JSON.stringify(text)
 }
@@ -39,20 +39,47 @@ async function main() {
   const page = async (query, width, height) => {
     await c.setViewport(width, height)
     await c.navigate(`${indexUrl}?${query}`)
-    await c.waitFor("!!document.querySelector('#panel-root') && document.querySelector('#panel-root').innerText.length > 0", 6000, "panel root")
+    await c.waitFor(
+      "!!document.querySelector('#panel-root') && document.querySelector('#panel-root').innerText.length > 0 && (!!document.querySelector('#panel-root .scroll-y') || /加载团队失败|无权查看|还没有可见/.test(document.querySelector('#panel-root').innerText))",
+      6000,
+      "panel root",
+    )
   }
   const panelText = () => c.evaluate("document.querySelector('#panel-root').innerText")
   const hasText = (text) => c.evaluate(`document.querySelector('#panel-root').innerText.includes(${q(text)})`)
   const waitText = (text, timeout = 7000) =>
     c.waitFor(`document.querySelector('#panel-root').innerText.includes(${q(text)})`, timeout, text)
+  const waitGone = (text, timeout = 4000) =>
+    c.waitFor(`!document.querySelector('#panel-root').innerText.includes(${q(text)})`, timeout, "gone: " + text)
   const clickText = (text, scope = "#panel-root") =>
     c.evaluate(`(() => {
       const root = document.querySelector(${q(scope)}) || document;
-      const els = [...root.querySelectorAll('button, [role="button"], [role="tab"]')];
+      const els = [...root.querySelectorAll('button, [role="button"]')];
       const el = els.find(e => (e.innerText || '').includes(${q(text)}));
       if (!el) return false;
       el.click();
       return true;
+    })()`)
+  const clickBack = () =>
+    c.evaluate(`(() => {
+      const el = document.querySelector('#panel-root [aria-label="返回"]');
+      if (!el) return false;
+      el.click();
+      return true;
+    })()`)
+  const headerTitle = () =>
+    c.evaluate("(document.querySelector('#panel-root [aria-label=\"返回\"]') || {}).innerText || ''")
+  const setSelect = (value) =>
+    c.evaluate(`(() => {
+      const selects = [...document.querySelectorAll('#panel-root select')];
+      for (const sel of selects) {
+        if ([...sel.options].some(o => o.value === ${q(value)})) {
+          sel.value = ${q(value)};
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }
+      }
+      return false;
     })()`)
   const selectScenario = (id) =>
     c.evaluate(`(() => {
@@ -66,289 +93,383 @@ async function main() {
   const key = (k) => c.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${q(k)}, bubbles: true }))`)
   const toastVisible = () => c.evaluate("document.getElementById('toast').classList.contains('is-visible')")
   const toastText = () => c.evaluate("document.getElementById('toast').innerText")
-  const activeTab = () => c.evaluate("(document.querySelector('.tab.is-active') || {}).innerText || ''")
+  const alertCount = () => c.evaluate(`document.querySelectorAll('#panel-root [role="alert"]').length`)
+  const alertHasClose = () =>
+    c.evaluate(`(() => {
+      const a = document.querySelector('#panel-root [role="alert"]');
+      return !!a && [...a.querySelectorAll('button')].some(b => (b.innerText || '').trim() === '关闭');
+    })()`)
+  const tabCount = () => c.evaluate(`document.querySelectorAll('#panel-root [role="tab"], #panel-root .tabs').length`)
+  const bodyMetrics = () =>
+    c.evaluate(`(() => {
+      const panel = document.getElementById('panel');
+      const scroller = document.querySelector('#panel-root .scroll-y');
+      const pr = panel.getBoundingClientRect();
+      const sr = scroller ? scroller.getBoundingClientRect() : null;
+      return {
+        panelH: Math.round(pr.height),
+        panelW: Math.round(pr.width),
+        bodyH: sr ? Math.round(scroller.clientHeight) : 0,
+        ratio: sr ? scroller.clientHeight / pr.height : 0,
+        scrollH: scroller ? scroller.scrollHeight : 0,
+        clientH: sr ? scroller.clientHeight : 0,
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      };
+    })()`)
+  const overflowMetrics = () =>
+    c.evaluate(`(() => {
+      const root = document.getElementById('panel-root');
+      const panel = document.getElementById('panel');
+      const rect = panel.getBoundingClientRect();
+      const main = root.querySelector('.scroll-y');
+      return {
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        panelW: Math.round(rect.width),
+        rootScrollW: root.scrollWidth,
+        rootClientW: root.clientWidth,
+        hasScroller: !!main,
+      };
+    })()`)
 
   try {
     await c.send("Page.enable")
     await c.send("Runtime.enable")
 
-    // ---------------------------------------------------------------- 1. vertical flow (freetier)
-    await page("scenario=freetier&theme=dark&width=420", 1440, 1000)
-    await waitText("200,308 / 200,000 tokens")
+    // ------------------------------------------------- 0. layout budgets
+    for (const scenario of ["normal", "freetier"]) {
+      for (const [width, height] of [
+        [360, 760],
+        [420, 760],
+        [1100, 760],
+      ]) {
+        await page(`scenario=${scenario}&screen=home&theme=dark&width=${width}&shot=1`, width, height)
+        await waitText(scenario === "normal" ? "构建可复用的 Markdown 解析库" : "开发 Python 待办事项管理工具")
+        const m = await bodyMetrics()
+        assert(m.ratio >= 0.65, `${scenario} home ${width}×${height}: body is ${(m.ratio * 100).toFixed(1)}% of panel, need >= 65% (${m.bodyH}/${m.panelH})`)
+        assert(m.scrollW <= width, `${scenario} home ${width}: horizontal page overflow (${m.scrollW})`)
+      }
+    }
+    record("layout: home body height >= 65% of panel at 360/420/1100 × 760 (normal & freetier)", true)
+
+    for (const width of [360, 420, 720, 1100]) {
+      for (const query of [
+        "scenario=normal&screen=home&theme=dark&width=" + width + "&shot=1",
+        "scenario=normal&screen=member&selmember=A&theme=dark&width=" + width + "&shot=1",
+        "scenario=normal&screen=tasks&theme=dark&width=" + width + "&shot=1",
+        "scenario=normal&screen=activity&theme=dark&width=" + width + "&shot=1",
+        "scenario=normal&screen=resources&theme=dark&width=" + width + "&shot=1",
+        "scenario=normal&screen=goal&theme=dark&width=" + width + "&shot=1",
+        "scenario=accepted-over-budget&screen=acceptance&theme=dark&width=" + width + "&shot=1",
+        "scenario=auth-failure&screen=issues&theme=dark&width=" + width + "&shot=1",
+      ]) {
+        await page(query, width, 760)
+        const m = await overflowMetrics()
+        const label = `${width}px ${query.split("&").slice(0, 2).join("&")}`
+        assert(m.innerW === width, `${label}: viewport should be ${width} (got ${m.innerW})`)
+        assert(m.panelW === width, `${label}: panel width should be ${width} (got ${m.panelW})`)
+        assert(m.scrollW <= width, `${label}: horizontal page overflow (${m.scrollW})`)
+        assert(m.rootScrollW <= m.rootClientW + 1, `${label}: horizontal panel overflow (${m.rootScrollW} > ${m.rootClientW})`)
+        assert(m.hasScroller, `${label}: body must scroll`)
+      }
+    }
+    record("responsive: 360/420/720/1100 × home + 7 detail screens without horizontal overflow; body scrolls", true)
+
+    // ------------------------------------------------- 1. running home + member detail
+    await page("scenario=normal&screen=home&theme=dark&width=360&shot=1", 360, 760)
+    await waitText("构建可复用的 Markdown 解析库")
     {
       const text = await panelText()
-      assert(text.includes("疑似重复任务（启发式提醒）"), "overview should show the overlap advisory")
-      assert(text.includes("t1 ↔ t5"), "overview should list the t1 ↔ t5 pair")
-      assert(text.includes("仅作启发式提醒"), "overlap must be labelled as advisory")
-      assert(text.includes("只读"), "panel should be marked read-only")
-      record("flow: overview shows budget exhaustion, overlap advisory and read-only badge", true)
+      assert(text.includes("3 个成员 · 正在运行 · 只读"), "natural meta line with read-only")
+      assert(text.includes("1 / 5"), "verified progress 1 / 5")
+      assert(text.includes("正在实现解析器 src/parser.py") && text.includes("正在编写解析器测试 tests/test_parser.py") && text.includes("等待任务"), "member task lines in natural language")
+      assert(text.includes("最近活动") && text.includes("Agent B 交接给 Agent C"), "natural recent activity")
+      assert(text.includes("查看全部活动") && text.includes("团队信息"), "drilldown rows")
+      assert(text.includes("任务 1/5") && text.includes("84k tokens · 42%"), "sticky footer")
+      assert(!/handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|\bt\d+\b/.test(text), "home must hide internal jargon and task ids")
+      assert((await tabCount()) === 0, "top tabs are removed")
+      record("home: goal, progress, flat members, natural recent activity, footer and no jargon", true)
+    }
+    assert(await clickText("Agent A"), "member row clickable")
+    await waitText("正在工作")
+    {
+      const text = await panelText()
+      assert((await headerTitle()).includes("Agent A"), "detail header shows the member name")
+      assert(text.includes("当前任务") && text.includes("实现解析器 src/parser.py"), "current task")
+      assert(text.includes("工作文件") && text.includes("src/parser.py"), "work files")
+      assert(text.includes("协作记录") && text.includes("→"), "collaboration records")
+      assert(text.includes("总处理量") && text.includes("29,500"), "processed tokens")
+      assert(text.includes("缓存读取") && text.includes("20,000"), "cache read")
+      assert(!text.includes("打开 Agent 会话"), "unverified session jump is not shown")
+      assert(await clickText("查看相关任务"), "related tasks action")
+      await waitText("显示 1 / 全部 5")
+      assert((await clickBack()), "back from filtered tasks")
+      await waitText("正在工作")
+      assert(await clickBack(), "back from member")
+      await waitText("构建可复用的 Markdown 解析库")
+      record("member: status, current task, files, natural collaboration, usage and back stack", true)
     }
 
-    // step 1: discover budget anomaly
-    assert(await step(0), "step 1 button")
-    await c.sleep(150)
-    assert((await activeTab()).includes("概览"), "step 1 should land on overview")
-    record("flow 1: discover budget anomaly lands on overview", true)
+    // ------------------------------------------------- 2. tasks flow (normal) + overlap (freetier)
+    assert(await clickText("任务 1/5"), "footer opens tasks")
+    await waitText("全部 5")
+    {
+      const text = await panelText()
+      assert(text.includes("独立验收：CLI 往返与错误输入"), "natural task list title missing")
+      assert(text.includes("等待前置任务"), "natural task hint missing")
+      assert(!text.includes("任务编号") && !/\bt\d\b/.test(text), "task ids stay out of the list")
+      assert(text.includes("前置依赖 5") && text.includes("工作文件占用") && text.includes("src/parser.py"), "dependency and file summaries")
+    }
+    assert(await clickText("确定输入格式与边界"), "open task detail")
+    await waitText("任务编号 t0")
+    {
+      const text = await panelText()
+      assert(text.includes("完成与验证") && text.includes("验证人"), "task detail sections")
+      assert(text.includes("team_verify"), "read-only note in task detail")
+      assert(await clickBack(), "back closes narrow task detail first")
+      await waitText("全部 5")
+      assert(await clickBack(), "back returns home")
+      await waitText("构建可复用的 Markdown 解析库")
+      record("tasks: flat natural list, detail keeps raw ids, narrow back closes detail then returns home", true)
+    }
 
-    // step 2: expand budget
-    assert(await step(1), "step 2 button")
+    await page("scenario=freetier&screen=tasks&task=t1&owner=A&status=open&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("当前筛选未显示该任务")
+    {
+      const text = await panelText()
+      assert(text.includes("任务编号 t1") && text.includes("实现 harmes-todo CLI"), "selected task detail stays visible under excluding filter")
+      assert(await clickText("清除筛选"), "clear filters button")
+      await waitGone("当前筛选未显示该任务")
+      const after = await panelText()
+      assert(!after.includes("当前筛选未显示该任务"), "banner gone after clearing filters")
+      assert(after.includes("相似度 0.86（启发式评分，不是概率）"), "overlap score labelled heuristic")
+      assert(after.includes("不会自动取消、合并或重新分配任务"), "overlap stays advisory")
+      assert(await clickText("查看对方"), "switch to overlapping task")
+      await waitText("任务编号 t5")
+      const t5 = await panelText()
+      assert(t5.includes("实现 harmes-todo CLI（todo.py、测试"), "t5 detail title")
+      record("tasks overlap: filter-excluded target keeps restore path; raw overlap diagnostics in detail; switch to t5", true)
+    }
+
+    // ------------------------------------------------- 3. terminal home + resources + member
+    await page("scenario=freetier&screen=home&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("团队执行")
+    {
+      const text = await panelText()
+      assert((await alertCount()) === 1 && (await alertHasClose()), "one slim terminal notice with close")
+      assert(text.includes("团队已结束 · 预算耗尽"), "notice text")
+      assert(text.includes("交付验收") && text.includes("尚无记录"), "acceptance verdict line")
+      assert(text.includes("0 / 5") && text.includes("独立验收") && text.includes("—"), "verified/acceptance metrics")
+      assert(text.includes("200.3k") && text.includes("80%"), "compact token/cache numbers")
+      assert(text.includes("查看验收证据") && text.includes("查看协作记录") && text.includes("查看资源明细"), "drilldown rows")
+      assert(!/handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|\bt\d+\b/.test(text), "terminal home hides internal jargon")
+      assert(await clickText("关闭"), "dismiss notice")
+      await c.sleep(80)
+      assert((await alertCount()) === 0, "notice dismissed")
+      assert((await panelText()).includes("团队执行"), "terminal summary remains after dismissing notice")
+      record("terminal home: verdicts, key numbers, drilldowns and single dismissible notice", true)
+    }
+    assert(await clickText("查看资源明细"), "open resources")
     await waitText("用量拆分（观测增长）")
     {
       const text = await panelText()
-      assert(text.includes("进度条在 100% 处填满"), "over-budget bar note")
-      assert(text.includes("总处理量"), "processed total label")
-      assert(text.includes("缓存读取量"), "cache read label")
-      assert(text.includes("未提供金额来源，不显示估算"), "no cost source must not fabricate an amount")
-      assert(text.includes("样本不足，不预估耗尽时间"), "no depletion forecast")
-      assert(text.includes("超额 308"), "overage amount")
-      assert((await activeTab()).includes("动态"), "step 2 should land on activity")
-      record("flow 2: budget drawer expands with split, overage and no fabricated cost", true)
+      assert(text.includes("200,308 / 200,000 tokens") && text.includes("100.2%") && text.includes("超额 308"), "budget real numbers")
+      assert(text.includes("进度条在 100% 处填满") && text.includes("未提供金额来源，不显示估算"), "overage and missing cost notes")
+      assert(text.includes("总处理量") && text.includes("缓存读取量") && text.includes("成员用量"), "split totals and member usage")
+      assert(await clickText("Agent A"), "member usage row opens member detail")
+      await waitText("查看相关任务")
+      const memberText = await panelText()
+      assert(memberText.includes("离线"), "offline member status shown")
+      assert(memberText.includes("62,593") && memberText.includes("50,000"), "member detail numbers")
+      assert(memberText.includes("harmes-todo") && memberText.includes("查看相关任务"), "member detail files and link")
+      assert(await clickBack(), "back to resources")
+      await waitText("用量拆分（观测增长）")
+      assert(await clickBack(), "back to terminal home")
+      await waitText("团队执行")
+      record("resources: overage, split, missing cost, per-member links; back stack returns through resources", true)
     }
 
-    // step 3: offline members
-    assert(await step(2), "step 3 button")
-    await waitText("0/3 在线")
+    // ------------------------------------------------- 4. vertical flow steps still demo the new IA
+    await page("scenario=freetier&theme=dark&width=420&shot=0", 420, 760)
+    await waitText("团队执行")
+    for (const [index, text] of [
+      [0, "团队执行"],
+      [1, "用量拆分（观测增长）"],
+      [2, "查看相关任务"],
+      [3, "任务编号 t1"],
+      [4, "全部活动"],
+    ]) {
+      assert(await step(index), `flow step ${index + 1} exists`)
+      await waitText(text)
+      if (index === 3) {
+        const overlapText = await panelText()
+        assert(overlapText.includes("相似度 0.86（启发式评分，不是概率）"), "flow step 4 lands on overlap detail")
+      }
+    }
+    record("flow guide: 5 steps navigate the new home → resources → member → overlap → activity drills", true)
+
+    // ------------------------------------------------- 5. independent acceptance scenarios
+    await page("scenario=accepted-over-budget&screen=home&theme=light&width=420&shot=1", 420, 760)
+    await waitText("通过 ✓")
     {
       const text = await panelText()
-      assert(text.includes("0/3 在线"), "all three members should be offline")
-      assert(text.includes("62,593") && text.includes("70,754") && text.includes("66,961"), "member usage numbers")
-      record("flow 3: offline members show per-member usage and share", true)
+      assert(text.includes("6 / 6") && text.includes("180.5k") && text.includes("87.5%"), "accepted home metrics")
+      assert(text.includes("两行结论不同，分别成立。"), "two independent verdicts")
+      assert(await clickText("查看验收证据"), "open acceptance")
+      await waitText("验收记录")
+      const acc = await panelText()
+      assert(acc.includes("记录数量") && acc.includes("6 条") && acc.includes("external-verifier"), "acceptance counts and source")
+      assert((acc.match(/证据：verifier\.log/g) ?? []).length === 6, "all six records shown with evidence")
+      assert(acc.includes("独立验收记录来自外部验收器"), "acceptance note")
+      record("acceptance: passed 6/6 shown with all records and independent verdict note", true)
     }
-
-    // step 4: open overlapping task
-    assert(await step(3), "step 4 button")
-    await waitText("疑似与 t5 重叠")
+    await page("scenario=completed-unaccepted&screen=home&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("团队执行")
     {
       const text = await panelText()
-      assert(text.includes("面板只读：验证任务需由其他成员在会话中调用 team_verify"), "task detail read-only note")
-      assert(text.includes("不提供替成员验证的按钮"), "no verify button")
-      assert(text.includes("协作锁"), "file locks section")
-      assert(text.includes("协作提示，不假定会拦截写入"), "locks are advisory")
-      record("flow 4: overlapping task detail shows advisory, evidence gaps and locks", true)
+      assert(text.includes("已完成") && text.includes("交付验收") && text.includes("尚无记录"), "completed but unaccepted home")
+      assert(text.includes("两行结论不同，分别成立。"), "independent verdict wording")
+      assert(!text.includes("独立验收通过"), "never infer acceptance from completed")
+      assert(await clickText("查看验收证据"), "open acceptance")
+      await waitText("暂无验收记录")
+      const acc = await panelText()
+      assert(acc.includes("尚无独立验收记录") && acc.includes("0 条"), "empty acceptance honest")
+      record("acceptance: completed without records stays 尚无记录 and never inferred", true)
     }
 
-    // step 5: results and evidence
-    assert(await step(4), "step 5 button")
-    await waitText("团队执行（服务端状态）")
+    // ------------------------------------------------- 6. activity: natural/raw expand, usage fold, filters, out-of-order, long list
+    await page("scenario=normal&screen=activity&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("共 19 条活动")
     {
       const text = await panelText()
-      assert(text.includes("团队执行（服务端状态）"), "team execution row")
-      assert(text.includes("交付物验收（独立验收）"), "deliverable acceptance row")
-      assert(text.includes("尚无独立验收记录"), "no acceptance record")
-      assert(text.includes("已验证任务只表示任务计数"), "no fake progress percentage")
-      assert(text.includes("只读 · 不启动模型 · 不改变团队状态"), "footer stays visible")
-      assert((await activeTab()).includes("结果"), "step 5 should land on results")
-      record("flow 5: results separate team execution from independent acceptance", true)
+      assert(text.includes("显示用量采样 (2)") && text.includes("Agent B 交接给 Agent C"), "natural activity + collapsed usage")
+      assert(!text.includes("消息类型") && !text.includes("handoff"), "raw records stay collapsed")
+      assert(await clickText("Agent B 交接给 Agent C"), "expand activity row")
+      await waitText("消息类型 handoff")
+      const expanded = await panelText()
+      assert(expanded.includes("#19 · message ·") && expanded.includes("正文：README 已补完，测试写好后请 C 一起复核 t3。"), "expanded raw event and full text")
+      assert(await clickText("Agent B 交接给 Agent C"), "collapse activity row")
+      await waitGone("消息类型 handoff")
+      assert(await clickText("显示用量采样 (2)"), "show usage samples")
+      await waitText("隐藏用量采样")
+      assert((await panelText()).includes("记录了一次用量变化"), "usage sample row visible")
+      assert(await setSelect("B"), "member filter select")
+      await waitText("清除筛选")
+      const filtered = await panelText()
+      assert(filtered.includes("显示 9 / 全部 19 条") || filtered.includes("显示 9 / 全部 21 条"), "filtered count visible")
+      assert(await clickText("清除筛选"), "clear activity filters")
+      await waitText("共 21 条活动")
+      record("activity: natural summary, raw details only when expanded, usage toggle, member filter and restore", true)
     }
 
-    // ---------------------------------------------------------------- 2. keyboard + notice dedupe
-    await clickText("概览", "#panel-root")
-    await c.sleep(120)
-    await key("ArrowRight")
-    await c.sleep(120)
-    assert((await activeTab()).includes("任务"), "ArrowRight should move to tasks")
-    await key("ArrowLeft")
-    await c.sleep(120)
-    assert((await activeTab()).includes("概览"), "ArrowLeft should move back to overview")
-    await key("3")
-    await c.sleep(120)
-    assert((await activeTab()).includes("动态"), "3 should jump to activity")
-    await key("4")
-    await c.sleep(120)
-    assert((await activeTab()).includes("结果"), "4 should jump to results")
-    record("keyboard: ArrowLeft/ArrowRight and 1–4 switch tabs", true)
-
+    await page("scenario=out-of-order&screen=activity&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("共 2 条活动")
     {
-      const before = await hasText("该提示每个团队终态只出现一次")
-      assert(before, "terminal notice banner should be visible on first load")
-      await key("Escape")
-      await c.sleep(150)
-      assert(!(await hasText("该提示每个团队终态只出现一次")), "Escape should dismiss the notice")
-      await clickText("动态", "#panel-root")
-      await c.sleep(150)
-      await clickText("概览", "#panel-root")
-      await c.sleep(150)
-      assert(!(await hasText("该提示每个团队终态只出现一次")), "switching tabs must not re-show the notice")
-      await clickText("刷新快照", "#toolbar")
-      await c.sleep(500)
-      assert(!(await hasText("该提示每个团队终态只出现一次")), "refresh must not re-show the notice")
-      record("notice: dismissed terminal notice never re-appears on tab switch or refresh", true)
-    }
-
-    // copy summary
-    await clickText("结果", "#panel-root")
-    await c.sleep(150)
-    assert(await clickText("复制脱敏摘要", "#panel-root"), "copy summary button")
-    await c.waitFor("document.getElementById('toast').innerText.includes('已复制脱敏摘要')", 3000, "copy toast")
-    record("copy: redacted summary copies and confirms via toast", true)
-
-    // ---------------------------------------------------------------- 3. duplicate terminal delivery
-    assert(await selectScenario("duplicate-terminal"), "scenario select")
-    await waitText("团队 team_demo_duplicate")
-    await c.waitFor("document.getElementById('toast').classList.contains('is-visible')", 4000, "terminal toast")
-    {
-      const t = await toastText()
-      assert(t.includes("团队 team_demo_duplicate") && t.includes("已完成"), "toast should announce the terminal state once")
-      assert(await hasText("该提示每个团队终态只出现一次"), "banner shown")
-      assert(await clickText("关闭", "#panel-root"), "close banner")
-      await c.sleep(150)
-      assert(!(await hasText("该提示每个团队终态只出现一次")), "banner dismissed")
-      // wait for the toast to fade, then refresh: it must not pop again
-      await c.sleep(4500)
-      assert(!(await toastVisible()), "toast should fade out")
-      await clickText("刷新快照", "#toolbar")
-      await c.sleep(700)
-      assert(!(await toastVisible()), "refresh must not re-toast the same terminal state")
-      await clickText("结果", "#panel-root")
-      await waitText("历史中 team.result_delivered 事件 3 条")
-      record("duplicate terminal: notice once, history keeps all 3 deliveries", true)
-    }
-
-    // ---------------------------------------------------------------- 4. out-of-order replay
-    assert(await selectScenario("out-of-order"), "scenario select")
-    await c.waitFor("(document.getElementById('flow-status').innerText || '').includes('已回放事件流：#40、#42、#41、#42')", 9000, "replay log")
-    assert(await clickText("动态", "#panel-root"), "activity tab")
-    await waitText("动态 2 / 2")
-    {
+      await c.waitFor("(document.getElementById('flow-status').innerText || '').includes('已回放事件流')", 7000, "stream replay status")
       const text = await panelText()
-      const count41 = (text.match(/#41\b/g) || []).length
-      assert(count41 === 1, `#41 should appear exactly once in the timeline (got ${count41})`)
-      assert(text.includes("#42"), "42 present")
-      record("out-of-order: replay 40,42,41,42 dedupes to #41 and #42 only", true)
+      assert(!text.includes("#40"), "duplicate seq 40 never rendered")
+      assert(await clickText("编写同步器测试"), "expand #41 row")
+      await waitText("#41 · task.created ·")
+      assert(await clickText("同步器实现中，测试可以并行写。"), "expand #42 row")
+      await waitText("#42 · message ·")
+      const expanded = await panelText()
+      assert(!expanded.includes("#40 ·"), "duplicate snapshot event still absent")
+      record("out-of-order: snapshot 40 + stream 40/42/41/42 renders only 41 and 42 once", true)
     }
 
-    // ---------------------------------------------------------------- 5. scope, auth failure, acceptance
-    assert(await selectScenario("first-run"), "scenario select")
-    await waitText("当前会话没有可见的 Harmes 团队")
+    await page("scenario=long-list&screen=activity&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("显示用量采样 (1000)")
     {
-      const text = await panelText()
-      assert(text.includes("权限不足示例（另一个会话的团队）"), "forbidden probe shown")
-      assert(text.includes("panel_forbidden"), "server error code shown")
-      assert(text.includes("不会创建团队，也不会启动模型"), "empty state explains no model start")
-      record("scope: empty session shows no foreign teams and explains panel_forbidden", true)
+      assert(await clickText("显示用量采样 (1000)"), "show 1000 usage samples")
+      await waitText("隐藏用量采样")
+      assert((await panelText()).includes("共 "), "long list still renders")
+      record("long list: 1,000 usage samples stay folded by default and expand on demand", true)
     }
 
-    assert(await selectScenario("auth-failure"), "scenario select")
+    // ------------------------------------------------- 7. auth diagnostics, duplicate terminal, empty, themes
+    await page("scenario=auth-failure&screen=home&theme=dark&width=420&shot=1", 420, 760)
     await waitText("疑似全员鉴权失败")
     {
       const text = await panelText()
-      assert(text.includes("服务端团队状态保持为「运行中」"), "diagnostic does not mutate status")
-      assert(text.includes("恢复建议"), "recovery advice")
-      record("auth failure: diagnostics shown while server status stays running", true)
+      assert(text.includes("需要注意") && text.includes("3 名成员的用量读取出现鉴权错误"), "natural issue row")
+      assert(text.includes("查看全部问题"), "issues link")
+      assert(await clickText("疑似全员鉴权失败"), "open issues")
+      await waitText("服务端：运行中；诊断：疑似全员鉴权失败")
+      const issues = await panelText()
+      assert(issues.includes("服务端团队状态保持为「运行中」；诊断不修改团队状态，也不自动重试。"), "diagnostic does not mutate state")
+      assert(issues.includes("恢复建议") && issues.includes("证据事件"), "recovery advice and evidence")
+      assert((issues.match(/服务端：运行中；诊断：/g) ?? []).length === 1, "diagnostic not duplicated")
+      record("auth failure: home issue row opens full diagnostic; running state never changes", true)
     }
 
-    assert(await selectScenario("accepted-over-budget"), "scenario select")
-    await waitText("交付待办 CLI 并通过外部验收")
-    assert(await clickText("结果", "#panel-root"), "results tab")
-    await waitText("独立验收通过 6/6")
+    await page("scenario=duplicate-terminal&screen=home&theme=dark&width=420&shot=0", 420, 760)
+    await waitText("团队执行")
+    {
+      assert((await alertCount()) === 1, "one terminal notice for duplicate terminal deliveries")
+      assert((await toastVisible()) && !(await toastText()).includes("reward"), "toast shown without reward wording")
+      assert(await clickText("关闭"), "dismiss notice")
+      await c.sleep(80)
+      assert((await alertCount()) === 0, "notice dismissed")
+      assert((await panelText()).includes("团队执行"), "terminal status remains")
+      record("duplicate terminal: one toast/notice per terminal state; status stays visible after dismiss", true)
+    }
+
+    await page("scenario=first-run&screen=home&theme=dark&width=420&shot=1", 420, 760)
+    await waitText("还没有可见的团队")
     {
       const text = await panelText()
-      assert(text.includes("两行结论不同，分别成立"), "both conclusions stand")
-      assert(text.includes("external-verifier"), "acceptance source")
-      record("accepted-over-budget: acceptance passed and team budget_exhausted shown separately", true)
+      assert(text.includes("受控演示探针") && text.includes("neither the manager nor a member"), "empty scope and forbidden probe separated")
+      assert(text.includes("未连接真实团队"), "demo scope note")
+      record("empty/first-run: empty scope shows probe rejection separately without leaking data", true)
     }
 
-    assert(await selectScenario("completed-unaccepted"), "scenario select")
-    await waitText("尚无独立验收记录", 7000)
-    assert(await clickText("结果", "#panel-root"), "results tab")
-    await waitText("团队执行（服务端状态）")
-    {
-      const text = await panelText()
-      assert(text.includes("团队状态、reward 与成员互验都不能替代独立交付验收"), "completed is not acceptance")
-      assert(text.includes("两行结论不同，分别成立"), "conclusions differ")
-      record("completed-unaccepted: reward 1 without acceptance record is called out", true)
-    }
-
-    assert(await selectScenario("long-list"), "scenario select")
-    await waitText("长任务与大列表压力场景（100 个任务、上千条事件）", 7000)
-    {
-      assert(await clickText("任务", "#panel-root"), "tasks tab")
-      await waitText("任务 100", 7000)
-      assert(await clickText("动态", "#panel-root"), "activity tab")
-      await waitText("已折叠 1000 条高频 usage.sampled 采样", 7000)
-      assert(await clickText("显示用量采样 (1000)", "#panel-root"), "expand usage samples")
-      await waitText("隐藏用量采样")
-      assert((await panelText()).includes("用量采样"), "usage sample rows appear when expanded")
-      // narrow switcher is a select: switch to the legacy minimal team
-      const switched = await c.evaluate(`(() => {
-        const sel = [...document.querySelectorAll('#panel-root select')].find(s => [...s.options].some(o => o.textContent.includes('旧版状态')));
-        if (!sel) return false;
-        const opt = [...sel.options].find(o => o.textContent.includes('旧版状态'));
-        sel.value = opt.value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-      })()`)
-      assert(switched, "team switcher select should list the legacy team")
-      await c.sleep(350)
-      assert(await clickText("概览", "#panel-root"), "overview tab")
-      await waitText("无管理器会话（旧版 / RPC 团队）", 7000)
-      record("long list: 100-task team renders, 1,000 usage samples collapse/expand, switcher opens legacy team", true)
-    }
-
-    // ---------------------------------------------------------------- 6. responsive + themes
-    for (const [width, height] of [
-      [360, 780],
-      [420, 860],
-      [720, 900],
-      [1100, 900],
-    ]) {
-      for (const tab of ["overview", "tasks", "activity", "results"]) {
-        await page(`scenario=freetier&tab=${tab}&budget=1&task=t1&theme=dark&width=${width}&shot=1`, width, height)
-        await waitText("200,308 / 200,000 tokens")
-        const metrics = await c.evaluate(`(() => {
-          const panel = document.getElementById('panel');
-          const root = document.getElementById('panel-root');
-          const rect = panel.getBoundingClientRect();
-          const main = root.querySelector('.scroll-y');
-          return {
-            scrollW: document.documentElement.scrollWidth,
-            innerW: window.innerWidth,
-            panelW: Math.round(rect.width),
-            rootScrollW: root.scrollWidth,
-            rootClientW: root.clientWidth,
-            hasScroller: !!main,
-            scrollerOverflow: main ? main.scrollHeight >= main.clientHeight : false,
-          };
-        })()`)
-        assert(metrics.innerW === width, `viewport should be ${width} (got ${metrics.innerW})`)
-        assert(metrics.panelW === width, `panel width should be ${width} at tab ${tab} (got ${metrics.panelW})`)
-        assert(metrics.scrollW <= width, `no horizontal page overflow at ${width} (got ${metrics.scrollW})`)
-        assert(metrics.rootScrollW <= metrics.rootClientW + 1, `no horizontal panel overflow at ${width}/${tab} (${metrics.rootScrollW} > ${metrics.rootClientW})`)
-        assert(metrics.hasScroller, `middle zone must scroll at ${width}/${tab}`)
-      }
-    }
-    record("responsive: 360/420/720/1100 × 4 tabs without horizontal overflow, middle zone scrolls", true)
-
-    // theme switch changes computed background
-    await page("scenario=freetier&tab=overview&theme=dark&width=420", 900, 900)
-    await waitText("200,308 / 200,000 tokens")
+    // theme switch changes computed background and keeps the demo label
+    await page("scenario=freetier&screen=home&theme=dark&width=420&shot=0", 420, 900)
+    await waitText("团队执行")
     const darkBg = await c.evaluate("getComputedStyle(document.getElementById('panel')).backgroundColor")
-    await clickText("浅色", "#toolbar")
+    assert(await clickText("浅色", "#toolbar"), "theme switcher")
     await c.sleep(200)
     const lightBg = await c.evaluate("getComputedStyle(document.getElementById('panel')).backgroundColor")
     assert(darkBg !== lightBg, `dark and light backgrounds should differ (${darkBg} vs ${lightBg})`)
-    assert((await panelText()).includes("演示数据 · 离线夹具"), "demo data is always labelled")
+    assert((await panelText()).includes("演示数据 · 离线夹具"), "demo label persists in both themes")
     record("theme: light/dark switch changes tokens and keeps the demo-data label", true)
 
-    // ---------------------------------------------------------------- 7. screenshots
+    // Esc priority in the prototype (narrow task detail → detail, non-home → back, home → notice)
+    await page("scenario=freetier&screen=tasks&task=t1&theme=dark&width=420&shot=0", 420, 760)
+    await waitText("任务编号 t1")
+    await key("Escape")
+    await waitText("全部 5")
+    assert((await headerTitle()).includes("任务"), "Esc closed the task detail to the list")
+    await key("Escape")
+    await waitText("团队执行")
+    await key("Escape")
+    await c.sleep(80)
+    assert((await alertCount()) === 0, "Esc on home dismissed the notice")
+    record("keyboard: Esc closes narrow task detail, then goes back home, then dismisses notice", true)
+
+    // ------------------------------------------------- 8. screenshots
     if (!noShots) {
-      const shot = async (file, query, width, height, scrollMain = 0) => {
+      const shot = async (file, query, width, height) => {
         await page(query, width, height)
-        await c.sleep(350)
-        if (scrollMain > 0) {
-          await c.evaluate(`(() => { const s = document.querySelector('#panel-root .scroll-y'); if (s) s.scrollTop = ${scrollMain}; })()`)
-          await c.sleep(120)
-        }
+        await c.sleep(300)
         const out = path.join(shotsDir, file)
         await c.screenshot(out)
         return out
       }
       const files = []
-      files.push(await shot("running.png", "scenario=normal&tab=overview&theme=dark&width=420&shot=1", 420, 840))
-      files.push(await shot("budget-exhausted.png", "scenario=freetier&tab=activity&budget=1&theme=dark&width=1100&shot=1", 1100, 1220))
-      files.push(await shot("results-acceptance.png", "scenario=accepted-over-budget&tab=results&theme=light&width=1100&shot=1", 1100, 1400))
-      files.push(await shot("tasks-overlap.png", "scenario=freetier&tab=tasks&task=t1&theme=dark&width=1100&shot=1", 1100, 1180, 150))
-      files.push(await shot("narrow-light.png", "scenario=normal&tab=overview&theme=light&width=360&shot=1", 360, 850))
+      files.push(await shot("home-running-360x760.png", "scenario=normal&screen=home&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("home-running-light-360x760.png", "scenario=normal&screen=home&theme=light&width=360&shot=1", 360, 760))
+      files.push(await shot("home-terminal-360x760.png", "scenario=freetier&screen=home&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("home-terminal-accepted-360x760.png", "scenario=accepted-over-budget&screen=home&theme=light&width=360&shot=1&notice=0", 360, 760))
+      files.push(await shot("member-360x760.png", "scenario=normal&screen=member&selmember=A&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("tasks-overlap-360x760.png", "scenario=freetier&screen=tasks&task=t1&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("tasks-overlap-1100x760.png", "scenario=freetier&screen=tasks&task=t1&theme=dark&width=1100&shot=1", 1100, 760))
+      files.push(await shot("activity-360x760.png", "scenario=normal&screen=activity&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("acceptance-360x760.png", "scenario=accepted-over-budget&screen=acceptance&theme=light&width=360&shot=1", 360, 760))
+      files.push(await shot("resources-360x760.png", "scenario=freetier&screen=resources&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("goal-360x760.png", "scenario=normal&screen=goal&theme=dark&width=360&shot=1", 360, 760))
+      files.push(await shot("issues-auth-360x760.png", "scenario=auth-failure&screen=issues&theme=dark&width=360&shot=1", 360, 760))
       record("screenshots captured", true, files.map((f) => path.relative(repo, f)).join(", "))
     }
   } catch (err) {

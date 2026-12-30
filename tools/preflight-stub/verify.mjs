@@ -675,6 +675,9 @@ const EXPECTED_TEAM_TOOLS = [
   "release",
   "complete",
   "verify",
+  "set_intent",
+  "merge_task",
+  "cancel_task",
   "request_help",
   "offer_help",
   "propose",
@@ -688,6 +691,7 @@ const EXPECTED_TEAM_TOOLS = [
   "resume",
   "cancel",
   "result",
+  "record_acceptance",
   "lock_file",
   "unlock_file",
 ].map((name) => `team_${name}`)

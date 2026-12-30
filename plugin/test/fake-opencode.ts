@@ -32,6 +32,8 @@ export interface FakeSession {
   metadata?: Record<string, unknown>
   /** Mirrors the v2.7.0 `TokenUsage.Info` shape: { input, output, reasoning, cache: { read, write } }. */
   tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
+  /** Optional numeric `Session.Info.cost` reported by the host. */
+  cost?: number
   status: "idle" | "running" | "interrupted"
   inbox: FakeInboxItem[]
   interrupts: number
@@ -181,6 +183,7 @@ export class FakeOpenCode {
             model: input.model,
             metadata: input.metadata as Record<string, unknown> | undefined,
             tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            cost: 0,
             status: "idle",
             inbox: [],
             interrupts: 0,
@@ -267,6 +270,7 @@ export class FakeOpenCode {
       agent: input.agent,
       model: input.model,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      cost: 0,
       status: "idle",
       inbox: [],
       interrupts: 0,
@@ -285,6 +289,8 @@ export class FakeOpenCode {
       noticeMinIntervalMs: 0,
       maxNoticeDeliveriesPerMinute: 0,
       resultDeliverySettleMs: 0,
+      finalizationQuietMs: 25,
+      finalizationTimeoutMs: 400,
       ...options,
     })
   }

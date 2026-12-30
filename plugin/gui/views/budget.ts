@@ -7,11 +7,12 @@
 import { formatInt, formatPercent } from "../model.ts"
 import type { BudgetView } from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, bodyText, callout, emptyLine, keyValue, metaText, sectionTitle, toneColor } from "./shared.ts"
+import { badge, divider, emptyLine, keyValue, metaText, sectionLabel, toneColor } from "./shared.ts"
 
-export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, options: { compact?: boolean } = {}): UiNode[] {
+export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, _options: { compact?: boolean } = {}): UiNode[] {
   const { ui } = ctx
   const narrow = ctx.width < 480
+  const budgetTone = budget.tone === "accent" ? "accent" : budget.tone === "neutral" ? "neutral" : budget.tone
   const nodes: UiNode[] = []
 
   // Headline numbers + bar. When over budget the bar fills, but the label keeps 200,308 / 200,000.
@@ -22,10 +23,10 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
         ui.text(`${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens`, {
           size: 14,
           weight: "semibold",
-          color: toneColor(budget.tone === "accent" ? "accent" : budget.tone === "neutral" ? "neutral" : budget.tone),
+          color: toneColor(budgetTone),
           tabular: true,
         }),
-        ui.text(budget.percentLabel, { size: 13, color: toneColor(budget.tone === "accent" ? "accent" : budget.tone === "neutral" ? "neutral" : budget.tone), tabular: true }),
+        ui.text(budget.percentLabel, { size: 13, color: toneColor(budgetTone), tabular: true }),
         budget.overBy > 0 ? badge(ui, `超额 ${formatInt(budget.overBy)}`, "danger") : null,
       ].filter((node): node is UiNode => node !== null),
     ),
@@ -36,7 +37,7 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
       value: budget.barValue,
       max: budget.barMax,
       tone: budget.tone,
-      height: 8,
+      height: 6,
       label: `Token 预算 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}`,
     }),
   )
@@ -50,28 +51,22 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
   }
   if (budget.warning) {
     nodes.push(
-      callout(ui, budget.warning.level === "strong" ? "danger" : "warning", [
-        ui.text(budget.warning.text, {
-          size: 13,
-          color: budget.warning.level === "strong" ? "status-danger" : "status-warning",
-          weight: "medium",
-          wrap: true,
-        }),
-      ]),
+      ui.text(budget.warning.text, {
+        size: 13,
+        color: budget.warning.level === "strong" ? "status-danger" : "status-warning",
+        weight: "medium",
+        wrap: true,
+      }),
     )
   }
+  const messagesText = `${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}${budget.messagesOver ? "（已超过上限）" : ""}`
   if (budget.exhaustion) {
-    nodes.push(
-      keyValue(ui, "耗尽触发", budget.exhaustion.label),
-      keyValue(ui, "消息条数", `${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}${budget.messagesOver ? "（已超过上限）" : ""}`),
-    )
-  } else {
-    nodes.push(keyValue(ui, "消息条数", `${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}${budget.messagesOver ? "（已超过上限）" : ""}`))
+    nodes.push(keyValue(ui, "耗尽触发", budget.exhaustion.label))
   }
+  nodes.push(keyValue(ui, "消息条数", messagesText))
 
-  // Breakdown distribution
-  nodes.push(ui.divider({ w: "full" }))
-  nodes.push(sectionTitle(ui, "用量拆分（观测增长）"))
+  nodes.push(divider(ui, { my: 4 }))
+  nodes.push(sectionLabel(ui, "用量拆分（观测增长）"))
   if (!budget.breakdown.hasDetail) {
     nodes.push(ui.text("暂无拆分", { size: 13, color: "text-weak" }))
     nodes.push(emptyLine(ui, "宿主未提供 token 分量明细（usageDetail）；面板不会从总量倒推各分量。"))
@@ -79,7 +74,7 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
     for (const part of budget.breakdown.parts) {
       nodes.push(
         ui.col(
-          { w: "full", gap: 4 },
+          { w: "full", gap: 3, py: 3 },
           [
             ui.row(
               { w: "full", align: "center", justify: "between", gap: 8 },
@@ -93,7 +88,7 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
               value: Math.max(0, Math.min(1, part.share)),
               max: 1,
               tone: part.key === "cacheRead" ? "accent" : part.key === "output" || part.key === "reasoning" ? "success" : "neutral",
-              height: 4,
+              height: 3,
               label: `${part.label} ${formatPercent(part.share)}`,
             }),
           ],
@@ -103,9 +98,8 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, opti
     if (budget.breakdown.note) nodes.push(emptyLine(ui, budget.breakdown.note))
   }
 
-  // Totals: processed / generated / cache read / amount shown separately.
-  nodes.push(ui.divider({ w: "full" }))
-  nodes.push(sectionTitle(ui, "总量与金额"))
+  nodes.push(divider(ui, { my: 4 }))
+  nodes.push(sectionLabel(ui, "总量与金额"))
   const totals = budget.totals
   const rows: UiNode[] = [
     keyValue(ui, "总处理量", `${formatInt(totals.processed)} tokens`),

@@ -9,16 +9,28 @@
  */
 
 import type {
+  AcceptanceRecord,
+  AcceptanceStatus,
+  BudgetCompliance,
+  BudgetPhase,
+  BudgetPressure,
+  BudgetReservation,
   DeliveryResult,
   FileLock,
+  MemberFailure,
+  MemberFailureKind,
   MemberStatus,
   MemberUsage,
   MemberUsageBreakdown,
   Performative,
+  TaskClosure,
+  TeamContextAudit,
   TeamEvent,
   TeamManager,
   TeamMember,
   TeamMessage,
+  TeamOutcome,
+  TeamSettlement,
   TeamState,
   TeamTask,
   TeamUsageLedger,
@@ -81,7 +93,7 @@ export interface TeamHost {
    * Same reading as `usage`, plus the cumulative split (`Session.Info.tokens`: input, output,
    * reasoning, cache.read, cache.write). Used for diagnostics only; totals remain authoritative.
    */
-  usageDetail?(sessionID: string): Promise<{ total: number; breakdown?: TokenBreakdown } | undefined>
+  usageDetail?(sessionID: string): Promise<{ total: number; breakdown?: TokenBreakdown; cost?: number } | undefined>
   /** Best-effort agent/model of a session, used to inherit them when a manager creates a team. */
   sessionInfo?(sessionID: string): Promise<{ agent?: string; model?: unknown } | undefined>
   /** Creates a fresh root session for a team member (used by `team_create`). */
@@ -94,6 +106,13 @@ export interface TeamHost {
 }
 
 /** Runtime timing policy for notice coalescing / wakeup rate limiting (v0.4). */
+/** Host boundaries for final settlement; persisted so audit records never overclaim guarantees. */
+export const SETTLEMENT_HOST_LIMITATIONS = [
+  "OpenCode plugin API exposes session.interrupt and synthetic(resume:false), but cannot delete items already queued in a member inbox; stopping further model turns after an interrupt is best effort.",
+  "OpenCode plugin API exposes cumulative Session.Info usage/cost and usage.updated events, not per-request records; settlement confirms usage via explicit authoritative reads plus a quiet window, not by observing each underlying request.",
+  "A usage event delivered after the host has gone quiet and the final decision is persisted cannot be retroactively observed by this plugin; finalization freezes the settled ledger.",
+] as const
+
 export interface RuntimeOptions {
   /** Notices for the same member are batched for this many ms (0 = deliver immediately). */
   noticeCoalesceMs?: number
@@ -105,6 +124,14 @@ export interface RuntimeOptions {
   resultDeliveryLeaseMs?: number
   /** Grace window after claiming a result delivery before re-reading the claim (ms). */
   resultDeliverySettleMs?: number
+  /** Quiet time before a running team gets one stall reminder (ms; 0 disables). */
+  stallNoticeMs?: number
+  /** Quiet time before a stalled team is failed automatically (ms; 0 disables). */
+  stallAbortMs?: number
+  /** Usage quiet window required before a finalizing team may settle (ms, default 1000). */
+  finalizationQuietMs?: number
+  /** Maximum time spent in finalizing before settlement fails as unconfirmed (ms, default 10000). */
+  finalizationTimeoutMs?: number
 }
 
 /** Limits applied to teams created through the `team_create` management tool. */
@@ -146,11 +173,76 @@ export interface ManagerStatusView extends TeamView {
   updatedAt: number
 }
 
+/** P0.2 context/cost audit: exact observations, estimates and unavailable data are kept separate. */
+export interface ContextCostAudit {
+  generatedAt: number
+  exact: {
+    tokens: {
+      observed: number
+      breakdown?: TokenBreakdown
+      costObserved?: number
+      costSource?: "host_session_cost"
+      costNote?: string
+    }
+    members: Array<{
+      id: string
+      sessionID: string
+      tokensObserved: number
+      breakdown?: TokenBreakdown
+      costObserved?: number
+      samples?: number
+    }>
+    usageSamples: Array<{
+      seq: number
+      at: number
+      source: string
+      memberID: string
+      delta: number
+      breakdownDelta?: TokenBreakdown
+      costDelta?: number
+      memberTokens: number
+      teamTokensObserved: number
+    }>
+    usageSampleCount: number
+    usageSamplesTruncated?: boolean
+    modelCalls: { status: "unavailable"; reason: string }
+    wallTimeMs: number
+    conversation: { messages: number; readReceipts: number; events: number }
+    pluginPayloadChars: TeamContextAudit
+  }
+  estimated: {
+    method: "chars_div_4_heuristic"
+    note: string
+    pluginPayload: {
+      briefs?: { count: number; chars: number; estimatedTokens: number }
+      notices?: { count: number; chars: number; estimatedTokens: number }
+      messageDeliveries?: { count: number; chars: number; estimatedTokens: number }
+      toolResults?: { count: number; chars: number; estimatedTokens: number }
+      totalChars: number
+      totalEstimatedTokens: number
+    }
+  }
+  sources: Array<{
+    source: string
+    status: "exact" | "estimated" | "unavailable"
+    chars?: number
+    estimatedTokens?: number
+    detail: string
+  }>
+  unavailable: Array<{ source: string; reason: string }>
+}
+
 export interface TeamResultView {
   teamID: string
   status: TeamState["status"]
   reason?: string
   reward?: number
+  /** Persisted, separated delivery/collaboration/budget outcome (absent while running/finalizing). */
+  outcome?: TeamOutcome
+  /** Present while finalizing and retained after the final decision for audit. */
+  settlement?: TeamSettlement
+  /** P0.2 audit: exact token observations, estimated plugin payload sizes, unavailable context data. */
+  contextCost: ContextCostAudit
   goal: TeamState["goal"]
   manager?: {
     sessionID: string
@@ -167,6 +259,8 @@ export interface TeamResultView {
     status: string
     tokensObserved: number
     breakdown?: TokenBreakdown
+    costObserved?: number
+    failure?: MemberFailure
   }>
   tasks: Array<{
     id: string
@@ -179,7 +273,10 @@ export interface TeamResultView {
     evidence?: string
     verifiedBy?: string
     verifyEvidence?: string
+    closure?: TaskClosure
   }>
+  /** Independent acceptance records explicitly recorded by the manager. */
+  independentAcceptance: AcceptanceRecord[]
   budget: {
     tokenBudget: number
     tokensObserved: number
@@ -228,7 +325,7 @@ export interface PanelTeamSummary {
   counts: {
     members: number
     online: number
-    tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+    tasks: { total: number; open: number; claimed: number; done: number; verified: number; cancelled?: number }
     overlaps: number
     unread?: number
   }
@@ -242,16 +339,8 @@ export interface PanelTeamSummary {
   result?: { deliveredAt?: number; deliveryError?: string }
 }
 
-/** One independent acceptance record. Harmes v0.4.1 stores none yet; the list is empty, never inferred. */
-export interface PanelAcceptanceRecord {
-  id: string
-  at: number
-  source: string
-  status: "passed" | "failed" | "insufficient"
-  summary: string
-  evidence?: string
-  taskID?: string
-}
+/** One independent acceptance record. Persisted on team state when the manager records it; never inferred. */
+export type PanelAcceptanceRecord = AcceptanceRecord
 
 /** Read-only projection of one team for the panel (no hidden reasoning, prompts or credentials). */
 export interface PanelSnapshot {
@@ -259,6 +348,8 @@ export interface PanelSnapshot {
   status: TeamState["status"]
   reason?: string
   reward?: number
+  outcome?: TeamOutcome
+  settlement?: TeamSettlement
   goal: TeamState["goal"]
   manager?: ManagerStatusView["manager"]
   members: TeamView["members"]
@@ -516,13 +607,151 @@ export function compareTaskTitles(titleA: string, titleB: string): { score: numb
   return { score: Math.round(score * 100) / 100, reasons }
 }
 
-/** Finds likely-overlapping tasks (advisory only; never merges, cancels or reassigns anything). */
+const AUTH_FAILURE_PATTERN =
+  /(^|\D)401(\D|$)|unauthori[sz]ed|authentication|authorization|auth[_\s-]?error|invalid[_\s-]*api[_\s-]*key|api[_\s-]*key[_\s-]*invalid|incorrect api key|invalid x-api-key|permission denied/i
+const MODEL_UNAVAILABLE_PATTERN =
+  /model[_\s-]*not[_\s-]*found|model.*(not found|not available|unavailable|disabled|unknown|does not exist)|unknown model|no such model|provider.*(not found|unavailable|missing)/i
+const RATE_LIMIT_PATTERN = /(^|\D)429(\D|$)|rate[_\s-]*limit|too many requests|quota/i
+const NETWORK_PATTERN = /(^|\D)(502|503|504)(\D|$)|timed?\s*out|timeout|overloaded|temporarily unavailable|econn|connection reset|network error/i
+
+/** Classifies a host execution error string without calling any model. */
+export function classifyMemberFailure(message: string): MemberFailureKind {
+  const text = message ?? ""
+  if (AUTH_FAILURE_PATTERN.test(text)) return "auth"
+  if (RATE_LIMIT_PATTERN.test(text)) return "rate_limit"
+  if (MODEL_UNAVAILABLE_PATTERN.test(text)) return "model_unavailable"
+  if (NETWORK_PATTERN.test(text)) return "network"
+  if (text.trim().length > 0) return "execution_error"
+  return "unknown"
+}
+
+/** Auth failures do not self-heal; other failure classes must repeat before the member is unavailable. */
+export function isPersistentFailure(kind: MemberFailureKind, count: number): boolean {
+  if (kind === "auth") return true
+  if (kind === "model_unavailable") return count >= 2
+  return count >= 3
+}
+
+const VERIFY_TITLE_PATTERNS = [
+  /^(独立|交叉|再次|最终|人工)?\s*(复核|验证|核验|验收|审计)/,
+  /^(verify|review|validate|audit|double[-\s]?check)\b/i,
+  /\b(independent|cross|final|second|additional|extra)\b[^a-z]{0,32}\b(verification|review|audit|validation)\b/i,
+]
+const SUBSTANTIVE_WORK_VERB =
+  /(实现|编写|开发|修复|构建|设计|求解|证明|完善|重写|重构|检查|报告|合并|写入|收集|计算|创建|生成|分析|整理|写|implement|build|write|create|fix|develop|design|solve|prove|refactor|check|inspect|report|merge|collect|calculate|analyze)/i
+const VERIFICATION_WORD = /(复核|验证|核验|验收|审计|verification|verify|review|audit|validate)/i
+
+/** Heuristic for "verification-only" tasks that duplicate built-in team_verify. */
+export function looksLikeVerificationTask(title: string): boolean {
+  const text = title.trim()
+  if (text.length === 0) return false
+  if (SUBSTANTIVE_WORK_VERB.test(text)) return false
+  if (VERIFY_TITLE_PATTERNS.some((pattern) => pattern.test(text))) return true
+  // Titles like "对 t3 进行独立验证" or short "independent verification" labels.
+  if (!VERIFICATION_WORD.test(text)) return false
+  return /\bt\d+\b/i.test(text) || text.length <= 40
+}
+
+export function isActiveTask(task: TeamTask): boolean {
+  return task.status !== "cancelled"
+}
+
+const BUDGET_WARNING_RATIO = 0.75
+const BUDGET_CRITICAL_RATIO = 0.95
+
+/** Token/message pressure derived from the observed budget; never mutates state. */
+export function budgetPressure(state: TeamState): BudgetPressure {
+  const tokenRatio = state.budget.tokenBudget > 0 ? state.budget.tokensObserved / state.budget.tokenBudget : 0
+  const messageRatio = state.budget.maxMessages > 0 ? state.budget.messagesSpent / state.budget.maxMessages : 0
+  const ratio = Math.max(tokenRatio, messageRatio)
+  if (ratio >= BUDGET_CRITICAL_RATIO) return "critical"
+  if (ratio >= BUDGET_WARNING_RATIO) return "warning"
+  return "normal"
+}
+
+/**
+ * Dynamic, advisory budget reservation derived from RECENT OBSERVED usage deltas. Each delta is a
+ * host usage reading, not a guaranteed one-request cost; it is an estimate only and never a hard cap.
+ * The hard token cap remains the cumulative observed-usage breaker/settlement.
+ */
+export function budgetReservation(state: TeamState, now = Date.now()): BudgetReservation {
+  const recent = (state.budget.usage?.recentDeltas ?? []).filter((value) => Number.isFinite(value) && value > 0)
+  const window = recent.slice(-8)
+  const estimatedTurnTokens = window.length > 0 ? Math.ceil(window.reduce((sum, value) => sum + value, 0) / window.length) : 0
+  const activeTasks = state.tasks.filter(isActiveTask)
+  const pendingWork = activeTasks.some((task) => task.status !== "verified")
+  const online = state.members.filter((m) => m.status !== "offline" && m.status !== "unavailable")
+  const inFlightMembers = online.filter((m) => m.status === "working").length
+  const wrapUpMembers = pendingWork ? online.length : 0
+  const inFlightReserve = inFlightMembers * estimatedTurnTokens
+  const wrapUpReserve = wrapUpMembers * estimatedTurnTokens
+  const totalReserve = inFlightReserve + wrapUpReserve
+  return {
+    estimated: true,
+    enforced: false,
+    method: window.length > 0 ? "recent-usage-deltas" : "no-history",
+    activeMembers: online.length,
+    inFlightMembers,
+    wrapUpMembers,
+    estimatedTurnTokens,
+    inFlightReserve,
+    wrapUpReserve,
+    totalReserve,
+    safeRemainingTokens: Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved - totalReserve),
+    sampleCount: window.length,
+    computedAt: now,
+  }
+}
+
+/** Advisory budget phase; pressure thresholds stay authoritative for blocking decisions. */
+export function budgetPhase(state: TeamState): BudgetPhase {
+  if (state.status === "finalizing" || thisIsTerminalStatus(state.status)) return "settling"
+  const pressure = budgetPressure(state)
+  if (pressure === "critical") return "critical"
+  const reservation = budgetReservation(state)
+  if (reservation.method === "recent-usage-deltas" && reservation.safeRemainingTokens <= 0) return "tight"
+  return pressure
+}
+
+function thisIsTerminalStatus(status: TeamState["status"]): boolean {
+  return status === "completed" || status === "cancelled" || status === "budget_exhausted" || status === "failed"
+}
+
+/** Latest explicit independent acceptance record, or unrecorded; never inferred from chat/status. */
+export function deliveryOutcome(state: TeamState): TeamOutcome["delivery"] {
+  const records = state.independentAcceptance ?? []
+  const latest = records[records.length - 1]
+  if (!latest) return { status: "unrecorded", accepted: null }
+  return {
+    status: latest.status,
+    accepted: latest.status === "passed" ? true : latest.status === "failed" ? false : null,
+    ...(latest.evidence !== undefined ? { evidence: latest.evidence } : {}),
+    summary: latest.summary,
+    recordID: latest.id,
+    recordedAt: latest.at,
+  }
+}
+
+export function collaborationOutcome(state: TeamState): TeamOutcome["collaboration"] {
+  const active = state.tasks.filter(isActiveTask)
+  const verified = active.filter((task) => task.status === "verified").length
+  const cancelled = state.tasks.length - active.length
+  return {
+    completed: active.length > 0 && verified === active.length,
+    tasksVerified: verified,
+    tasksTotal: active.length,
+    ...(cancelled > 0 ? { cancelledTasks: cancelled } : {}),
+  }
+}
+
+/** Finds likely-overlapping tasks (advisory; runtime never merges/cancels automatically). */
 export function findOverlappingTasks(state: TeamState): TaskOverlap[] {
   const out: TaskOverlap[] = []
   for (let i = 0; i < state.tasks.length; i++) {
     for (let j = i + 1; j < state.tasks.length; j++) {
       const a = state.tasks[i]
       const b = state.tasks[j]
+      if (a.status === "cancelled" || b.status === "cancelled") continue
       // Two finished tasks are history, not a live risk.
       if ((a.status === "done" || a.status === "verified") && (b.status === "done" || b.status === "verified")) continue
       const { score, reasons } = compareTaskTitles(a.title, b.title)
@@ -566,6 +795,8 @@ export interface UsageSample {
   breakdownDelta?: TokenBreakdown
   /** Member's cumulative team-attributable split after this reading. */
   breakdown?: TokenBreakdown
+  /** Cost delta attributed to this reading when the host reports a numeric session cost. */
+  costDelta?: number
   error?: string
 }
 
@@ -606,6 +837,10 @@ export interface TeamView {
     currentTask?: string
     /** Title of the member's current (claimed) task, when it holds one. */
     currentTaskTitle?: string
+    /** Self-reported current work, shared with every member. */
+    intent?: MemberIntentView
+    /** Last classified execution failure, when the member is struggling. */
+    failure?: MemberFailure
     /** Locked paths currently held by this member. */
     locks?: string[]
     /** Messages addressed to this member that have no read receipt from them yet. */
@@ -628,15 +863,25 @@ export interface TeamView {
     evidence?: string
     verifiedBy?: string
     verifyEvidence?: string
+    closure?: TaskClosure
   }>
   budget: {
     tokenBudget: number
     tokensObserved: number
+    remainingTokens: number
+    percentUsed: number
+    pressure: BudgetPressure
+    phase: BudgetPhase
+    wrapUp: boolean
+    reservation: BudgetReservation
+    safeRemainingTokens: number
     messageUnits: number
     maxMessages: number
     messagesSpent: number
     usage?: TeamUsageLedger
   }
+  outcome?: TeamOutcome
+  settlement?: TeamSettlement
   recentMessages: Array<{
     id: string
     seq: number
@@ -650,6 +895,8 @@ export interface TeamView {
     /** Members that have recorded a read receipt for this message. */
     readBy: string[]
   }>
+  /** Current cursors for delta observation (`afterSeq` means newer than that message seq). */
+  cursor: { messageSeq: number; eventSeq: number; afterSeq?: number }
   /** Unread messages addressed to the calling member (empty when no member context). */
   unread: { count: number; messageIDs: string[] }
   /** Present when `markRead: true` was requested: the receipts just recorded by this call. */
@@ -669,11 +916,20 @@ export interface TeamView {
       status: string
       taskID?: string
       taskTitle?: string
+      intent?: string
+      intentTaskID?: string
+      intentAt?: number
       locks: string[]
       unread: number
     }>
     overlaps: TaskOverlap[]
   }
+}
+
+export interface MemberIntentView {
+  text: string
+  at: number
+  taskID?: string
 }
 
 /** A heuristic overlap between two tasks (title/path keyword similarity). Advisory only. */
@@ -685,6 +941,15 @@ export interface TaskOverlap {
   titles: { a: string; b: string }
   owners: { a?: string; b?: string }
   statuses: { a: string; b: string }
+}
+
+export function formatOutcomeLine(outcome: TeamOutcome): string {
+  const budget = outcome.budget
+  return (
+    `Outcome: delivery=${outcome.delivery.status} (accepted=${outcome.delivery.accepted === null ? "unknown" : outcome.delivery.accepted}) · ` +
+    `collaboration=${outcome.collaboration.completed ? "completed" : "incomplete"} (${outcome.collaboration.tasksVerified}/${outcome.collaboration.tasksTotal} active tasks verified) · ` +
+    `budget=${budget.compliance} (observed ${budget.observed}/${budget.limit}, overrun ${budget.overrun}, messages ${budget.messagesObserved}/${budget.messagesLimit}) · reward=${outcome.reward}`
+  )
 }
 
 export function formatTeamMessage(input: {
@@ -726,18 +991,22 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
     "decide for yourself what is most valuable for the team result.",
     "",
     "Tools (namespace team):",
-    "- team_observe: read the shared state (goal, members, tasks, budget, unread messages). Pass markRead:true to record read receipts for messages addressed to you.",
+    "- team_observe: read shared state. Pass markRead:true for read receipts and afterSeq=<last message seq> for only newer messages.",
     "- team_create_task / team_claim / team_release / team_complete / team_verify: manage work.",
     "- team_message / team_broadcast / team_propose / team_challenge / team_request_help / team_offer_help / team_handoff: talk and coordinate.",
     "- team_goal: read the current shared goal again (it can change while you work).",
     "",
     "Rules enforced by the runtime:",
     "- A task must be claimed before it can be completed; dependencies must be done first.",
-    "- Only another member can verify your work; verification requires concrete evidence.",
+    "- Only another member can verify your work; verification requires concrete evidence. Call team_verify directly on a completed task; do not create a separate verification task.",
     "- Findings and challenges must include evidence.",
-    "- The team succeeds only when every task is verified. Team reward is shared equally.",
+    "- The team succeeds when every active (non-cancelled) task is verified. Team reward is shared equally and is paid only after the final budget settlement.",
+    "- Duplicate tasks are only suggested by the runtime. If a task is redundant, retire it with team_merge_task or team_cancel_task and concrete evidence; never silently work around a duplicate.",
+    "- Use team_set_intent to share what you are doing now, so teammates do not duplicate work.",
+    "- When the runtime warns that budget is low, stop new work and prioritize completing/verifying existing tasks; at critical pressure new tasks and member messages are blocked.",
+    "- When all tasks are verified the team enters finalizing: do not start new work; the runtime settles final usage before granting reward.",
     "",
-    "Start by calling team_observe, then do whatever helps the team win.",
+    "Start by calling team_observe, share your intent, then do whatever helps the team win.",
   )
   return lines.join("\n")
 }
@@ -757,9 +1026,22 @@ export function formatTeamResult(state: TeamState): string {
     const owner = task.owner ? ` owner=${task.owner}` : ""
     const verifier = task.verifiedBy ? ` verifiedBy=${task.verifiedBy}` : ""
     lines.push(`- ${task.id} [${task.status}]${owner}${verifier} — ${task.title}`)
+    if (task.closure) {
+      const merged = task.closure.supersededBy ? ` merged into ${task.closure.supersededBy}` : " withdrawn"
+      lines.push(`    closure:${merged} by ${task.closure.by} (${task.closure.reason}) evidence: ${task.closure.evidence}`)
+    }
     if (task.summary) lines.push(`    summary: ${task.summary}`)
     if (task.evidence) lines.push(`    evidence: ${task.evidence}`)
     if (task.verifyEvidence) lines.push(`    verification: ${task.verifyEvidence}`)
+  }
+  const acceptance = state.independentAcceptance ?? []
+  if (acceptance.length > 0) {
+    lines.push(`Independent acceptance (${acceptance.length}):`)
+    for (const record of acceptance) {
+      lines.push(
+        `- [${record.status}] ${record.source} @ ${new Date(record.at).toISOString()}: ${record.summary}${record.evidence ? ` (evidence: ${record.evidence})` : ""}`,
+      )
+    }
   }
   lines.push(
     `Members: ${state.members
@@ -791,6 +1073,7 @@ export function formatTeamResult(state: TeamState): string {
   lines.push(
     `Collaboration: ${state.messages.length} messages${breakdown ? ` (${breakdown})` : ""} · ${readReceipts} read receipts · ${state.events.length} events`,
   )
+  if (state.outcome) lines.push(formatOutcomeLine(state.outcome))
   lines.push("Call team_result with this teamID for the full structured result, or team_list to see your teams.")
   return lines.join("\n")
 }
@@ -809,6 +1092,25 @@ function sharedMutex(): KeyedMutex {
 
 /** Team states whose transaction asked for the final result to be delivered after commit. */
 const resultDeliveryRequests = new WeakSet<TeamState>()
+
+/** Events that represent real collaboration progress (not reads, usage samples or status chatter). */
+const PROGRESS_EVENTS = new Set([
+  "team.created",
+  "team.resumed",
+  "task.created",
+  "task.claimed",
+  "task.released",
+  "task.completed",
+  "task.verified",
+  "task.merged",
+  "task.cancelled",
+  "task.reopened",
+  "message",
+  "goal.updated",
+  "member.intent",
+  "member.recovered",
+  "acceptance.recorded",
+])
 
 export class HarmesRuntime {
   private host: TeamHost
@@ -829,6 +1131,14 @@ export class HarmesRuntime {
   >()
   /** Timestamps of recent notice deliveries per `${teamID}:${memberID}` (rate limiting). */
   private noticeTimes = new Map<string, number[]>()
+  /** Per-team stall watchdog timers (unref'd; cleared on terminal transitions and dispose). */
+  private watchdogTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Per-team finalization settlement timers (unref'd; restored on restart). */
+  private finalizationTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** In-process tool output character counts; flushed into team.contextAudit inside the next tx. */
+  private pendingToolAudit = new Map<string, { count: number; chars: number }>()
+  /** Static plugin-side tool schema counters (descriptions shipped by this plugin, not host prompts). */
+  private toolSchemaAudit?: { toolCount: number; descriptionChars: number }
 
   constructor(host: TeamHost, store: StateStore, options: RuntimeOptions = {}) {
     this.host = host
@@ -839,6 +1149,10 @@ export class HarmesRuntime {
       maxNoticeDeliveriesPerMinute: Math.max(0, options.maxNoticeDeliveriesPerMinute ?? 0),
       resultDeliveryLeaseMs: Math.max(1_000, options.resultDeliveryLeaseMs ?? 30_000),
       resultDeliverySettleMs: Math.max(0, options.resultDeliverySettleMs ?? 20),
+      stallNoticeMs: Math.max(0, options.stallNoticeMs ?? 120_000),
+      stallAbortMs: Math.max(0, options.stallAbortMs ?? 600_000),
+      finalizationQuietMs: Math.max(0, options.finalizationQuietMs ?? 1_000),
+      finalizationTimeoutMs: Math.max(1, options.finalizationTimeoutMs ?? 10_000),
     }
     this.instanceID = host.newID("rt")
   }
@@ -852,9 +1166,16 @@ export class HarmesRuntime {
     return this.mutex.run(teamID, async () => {
       const state = await this.store.load(teamID)
       if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+      if (state.lastProgressAt === undefined && state.status === "running") {
+        state.lastProgressAt = state.updatedAt ?? state.createdAt
+      }
       const outbox: TeamEvent[] = []
       const ev = (type: string, fields: Partial<TeamEvent> = {}): TeamEvent => {
         const event: TeamEvent = { teamID: state.id, seq: ++state.eventSeq, at: this.host.now(), type, ...fields }
+        if (PROGRESS_EVENTS.has(type)) {
+          state.lastProgressAt = event.at
+          delete state.stallNoticeAt
+        }
         state.events.push(event)
         outbox.push(event)
         return event
@@ -867,9 +1188,17 @@ export class HarmesRuntime {
       } catch (error) {
         failure = error
       }
+      if (failure === undefined && state.status === "running") {
+        await this.updateBudgetPressure(state, ev)
+      }
+      this.flushPendingToolAudit(state)
       state.updatedAt = this.host.now()
       await this.store.save(state)
       for (const event of outbox) this.host.emit?.(event)
+      if (state.status === "running") this.scheduleWatchdogForState(state)
+      else this.clearWatchdog(state.id)
+      if (state.status === "finalizing") this.armFinalization(state)
+      else this.clearFinalization(state.id)
       // Terminal transitions ask for the final result to be delivered after commit (never while
       // the team state is still mid-transaction), so a slow or failed delivery cannot corrupt it.
       const wantsDelivery = resultDeliveryRequests.has(state)
@@ -884,6 +1213,72 @@ export class HarmesRuntime {
       if (failure !== undefined) throw failure
       return result as T
     })
+  }
+
+  /** Registers plugin-side tool schema sizes for the P0.2 context audit (source chars only). */
+  configureContextAudit(input: { toolCount: number; descriptionChars: number }): void {
+    this.toolSchemaAudit = { toolCount: input.toolCount, descriptionChars: input.descriptionChars }
+  }
+
+  /**
+   * Records the rendered character length of one Harmes tool result. Resolves the team from the
+   * calling session (member or manager); non-Harmes sessions are ignored. Counts stay in memory
+   * until the next team transaction flushes them, avoiding an extra KV write per tool call.
+   */
+  async noteToolOutput(sessionID: string, chars: number, hintedTeamID?: string): Promise<void> {
+    if (!Number.isFinite(chars) || chars < 0) return
+    try {
+      const teams = await this.store.list()
+      const hinted = hintedTeamID ? teams.find((state) => state.id === hintedTeamID) : undefined
+      const matching = teams
+        .filter(
+          (state) =>
+            state.manager?.sessionID === sessionID || state.members.some((member) => member.sessionID === sessionID),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+      const team = hinted ?? matching[0]
+      if (!team) return
+      const current = this.pendingToolAudit.get(team.id) ?? { count: 0, chars: 0 }
+      current.count += 1
+      current.chars += chars
+      this.pendingToolAudit.set(team.id, current)
+    } catch {
+      // audit must never break a tool result
+    }
+  }
+
+  private recordContextPayload(
+    state: TeamState,
+    field: "briefs" | "notices" | "messageDeliveries" | "toolResults",
+    chars: number,
+  ): void {
+    if (!Number.isFinite(chars) || chars <= 0) return
+    const audit = state.contextAudit ?? (state.contextAudit = {})
+    const previous = audit[field] ?? { count: 0, chars: 0 }
+    audit[field] = { count: previous.count + 1, chars: previous.chars + chars }
+    audit.updatedAt = this.host.now()
+  }
+
+  private flushPendingToolAudit(state: TeamState): void {
+    const pending = this.pendingToolAudit.get(state.id)
+    if (!pending) return
+    this.pendingToolAudit.delete(state.id)
+    if (pending.count <= 0 || pending.chars <= 0) return
+    const audit = state.contextAudit ?? (state.contextAudit = {})
+    const previous = audit.toolResults ?? { count: 0, chars: 0 }
+    audit.toolResults = { count: previous.count + pending.count, chars: previous.chars + pending.chars }
+    audit.updatedAt = this.host.now()
+  }
+
+  private effectiveContextAudit(state: TeamState): TeamContextAudit {
+    const audit: TeamContextAudit = state.contextAudit ? structuredClone(state.contextAudit) : {}
+    const pending = this.pendingToolAudit.get(state.id)
+    if (pending && pending.count > 0) {
+      const previous = audit.toolResults ?? { count: 0, chars: 0 }
+      audit.toolResults = { count: previous.count + pending.count, chars: previous.chars + pending.chars }
+      audit.updatedAt = this.host.now()
+    }
+    return audit
   }
 
   /**
@@ -929,6 +1324,14 @@ export class HarmesRuntime {
         `member ${memberID} is offline (its session is gone); it cannot act for the team any more`,
       )
     }
+    if (member.status === "unavailable") {
+      const failure = member.failure
+      const reason = failure ? `${failure.kind}${failure.message ? `: ${failure.message}` : ""}` : "repeated execution failures"
+      throw new TeamError(
+        "member_unavailable",
+        `member ${memberID} is unavailable after ${reason}; wait for its session to recover or let a teammate take over`,
+      )
+    }
     return member
   }
 
@@ -947,13 +1350,111 @@ export class HarmesRuntime {
     const member = this.member(state, memberID)
     if (member.status === next) return false
     member.status = next
-    // An offline member can never finish or hand back its work: its locks must not block the team.
+    // An offline/unavailable member can never finish or hand back its work: its locks must not block the team.
     if (next === "offline") this.releaseMemberLocks(state, ev, memberID, "member_offline")
+    if (next === "unavailable") this.releaseMemberLocks(state, ev, memberID, "member_unavailable")
     const payload = { sessionID: member.sessionID, status: next, ...data }
     if (next === "offline") ev("member.offline", { memberID, data: payload })
+    else if (next === "unavailable") ev("member.unavailable", { memberID, data: payload })
     else if (next === "working") ev("member.busy", { memberID, data: payload })
     else ev("member.idle", { memberID, data: payload })
     return true
+  }
+
+  /** Clears a member's self-reported intent when it pointed at a task that is no longer active. */
+  private clearIntentForTask(state: TeamState, memberID: string, taskID: string): void {
+    const member = state.members.find((m) => m.id === memberID)
+    if (member?.intent?.taskID === taskID) delete member.intent
+  }
+
+  /**
+   * Reopens a claimed task when its owner fails or disappears, releasing its locks so a teammate
+   * can take over. Emits task.reopened and a short notice to the remaining active members.
+   */
+  private async reopenClaimedTask(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    memberID: string,
+    task: TeamTask,
+    reason: string,
+  ): Promise<void> {
+    if (task.status !== "claimed" || task.owner !== memberID) return
+    task.status = "open"
+    delete task.owner
+    task.updatedAt = this.host.now()
+    this.clearIntentForTask(state, memberID, task.id)
+    this.releaseTaskLocks(state, ev, memberID, task.id, reason)
+    ev("task.reopened", { memberID, taskID: task.id, data: { reason } })
+    await this.notice(
+      state,
+      ev,
+      `[Harmes · team ${state.id} · task reopened]\n` +
+        `${memberID} can no longer finish ${task.id} "${task.title}" (${reason}). ` +
+        `It is open again: a teammate should take it over with team_claim ${task.id} (or coordinate with the team).`,
+      { excludeMemberID: memberID, taskID: task.id, dedupeKey: `reopened:${task.id}:${state.eventSeq}` },
+    )
+  }
+
+  /** Fails the team when no member can act any more (all offline or unavailable). */
+  /** Builds a separated outcome for a direct terminal transition (breaker/cancel/failure). */
+  private directOutcome(state: TeamState, compliance: BudgetCompliance, budgetReason: string): TeamOutcome {
+    const now = this.host.now()
+    const tokens = state.budget.tokensObserved
+    const limit = state.budget.tokenBudget
+    const messages = state.budget.messagesSpent
+    const maxMessages = state.budget.maxMessages
+    const split = state.budget.usage?.breakdown
+    const costObserved = state.budget.usage?.costObserved
+    return {
+      decidedAt: now,
+      delivery: deliveryOutcome(state),
+      collaboration: collaborationOutcome(state),
+      budget: {
+        limit,
+        observed: tokens,
+        compliant: compliance === "compliant" ? true : compliance === "exceeded" ? false : null,
+        compliance,
+        overrun: Math.max(0, tokens - limit),
+        messagesLimit: maxMessages,
+        messagesObserved: messages,
+        messagesCompliant: messages <= maxMessages,
+        ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+        ...(typeof costObserved === "number" ? { costObserved } : {}),
+        confirmedAt: now,
+        reason: budgetReason,
+      },
+      reward: 0,
+      wallTimeMs: Math.max(0, now - state.createdAt),
+      settlement: { attempts: 0, durationMs: 0, reason: "not_applicable" },
+    }
+  }
+
+  private async maybeFailAllUnavailable(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    if ((state.status !== "running" && state.status !== "paused") || state.members.length === 0) return
+    if (!state.members.every((m) => m.status === "offline" || m.status === "unavailable")) return
+    const causes = state.members.map((m) => {
+      const failure = m.failure
+      return `${m.id}:${m.status}${failure ? `(${failure.kind})` : ""}`
+    })
+    state.status = "failed"
+    state.reason = `all members unavailable (${causes.join(", ")})`
+    state.reward = 0
+    state.outcome = this.directOutcome(state, "unknown", "team failed before final budget settlement")
+    ev("team.failed", {
+      data: {
+        reason: "all_members_unavailable",
+        members: state.members.map((m) => ({
+          id: m.id,
+          status: m.status,
+          ...(m.failure ? { failure: { ...m.failure } } : {}),
+        })),
+      },
+    })
+    this.clearAllLocks(state, ev, "team_failed")
+    this.requestResultDelivery(state)
   }
 
   /**
@@ -1030,7 +1531,11 @@ export class HarmesRuntime {
    * (completed / cancelled / budget_exhausted) are frozen and ignore every late host event;
    * a paused team still tracks session deletion so `resume` does not wake a dead session.
    */
-  async noteSessionEvent(type: string, sessionID: string): Promise<void> {
+  async noteSessionEvent(
+    type: string,
+    sessionID: string,
+    info: { error?: string; message?: string; reason?: string } = {},
+  ): Promise<void> {
     const teams = await this.store.list()
     for (const state of teams) {
       const member = state.members.find((m) => m.sessionID === sessionID)
@@ -1040,23 +1545,74 @@ export class HarmesRuntime {
         const target = current.members.find((m) => m.id === member.id)
         if (!target || target.status === "offline") return
         if (type === "session.deleted") {
+          const held = this.currentTaskOf(current, target.id)
+          if (held) await this.reopenClaimedTask(current, ev, target.id, held, "session_deleted")
           this.setMemberStatus(current, target.id, "offline", ev, { reason: "session deleted" })
+          await this.maybeFailAllUnavailable(current, ev)
           return
         }
         if (current.status !== "running") return
         if (type === "session.execution.started") {
+          if (target.status === "unavailable") {
+            delete target.failure
+            ev("member.recovered", { memberID: target.id, data: { reason: "execution_started" } })
+          }
           this.setMemberStatus(current, target.id, "working", ev, { reason: "execution_started" })
           return
         }
-        if (
-          type === "session.execution.succeeded" ||
-          type === "session.execution.failed" ||
-          type === "session.execution.interrupted"
-        ) {
+        if (type === "session.execution.succeeded") {
+          const wasUnavailable = target.status === "unavailable"
+          delete target.failure
+          if (wasUnavailable) {
+            ev("member.recovered", { memberID: target.id, data: { reason: "execution_succeeded" } })
+          }
           if (!this.currentTaskOf(current, target.id)) {
-            this.setMemberStatus(current, target.id, "available", ev, { reason: "execution_finished", outcome: type })
+            this.setMemberStatus(current, target.id, "available", ev, {
+              reason: wasUnavailable ? "member_recovered" : "execution_finished",
+              outcome: type,
+            })
             // Event-driven wakeup: a member that just went idle gets one coalesced wake notice
             // when there is claimable work or unread mail it has not been woken for yet.
+            await this.maybeWakeIdle(current, ev, target.id)
+          }
+          return
+        }
+        if (type === "session.execution.failed") {
+          const errorText = (info.error ?? info.message ?? "execution failed").trim() || "execution failed"
+          const kind = classifyMemberFailure(errorText)
+          const count = (target.failure?.count ?? 0) + 1
+          const persistent = isPersistentFailure(kind, count)
+          target.failure = { kind, count, at: this.host.now(), message: errorText, ...(persistent ? { persistent: true } : {}) }
+          const held = this.currentTaskOf(current, target.id)
+          if (held) await this.reopenClaimedTask(current, ev, target.id, held, `member_failure:${kind}`)
+          ev("member.execution_failed", {
+            memberID: target.id,
+            ...(held ? { taskID: held.id } : {}),
+            data: { kind, count, persistent, error: errorText, taskReopened: !!held },
+          })
+          if (persistent) {
+            this.setMemberStatus(current, target.id, "unavailable", ev, {
+              reason: "execution_failure",
+              kind,
+              error: errorText,
+              count,
+            })
+            await this.maybeFailAllUnavailable(current, ev)
+          } else {
+            this.setMemberStatus(current, target.id, "available", ev, {
+              reason: "execution_failed",
+              outcome: type,
+              kind,
+              count,
+              error: errorText,
+            })
+            await this.maybeWakeIdle(current, ev, target.id)
+          }
+          return
+        }
+        if (type === "session.execution.interrupted") {
+          if (!this.currentTaskOf(current, target.id)) {
+            this.setMemberStatus(current, target.id, "available", ev, { reason: "execution_finished", outcome: type })
             await this.maybeWakeIdle(current, ev, target.id)
           }
         }
@@ -1164,6 +1720,8 @@ export class HarmesRuntime {
       messages: [],
       events: [],
       budget,
+      independentAcceptance: [],
+      lastProgressAt: now,
       taskSeq: 0,
       messageSeq: 0,
       eventSeq: 0,
@@ -1242,14 +1800,16 @@ export class HarmesRuntime {
   async bootstrap(teamID: string): Promise<void> {
     await this.tx(teamID, async (state, ev) => {
       for (const member of state.members) {
+        const brief = formatTeamBrief(state, member)
         try {
           await this.host.deliver({
             sessionID: member.sessionID,
-            text: formatTeamBrief(state, member),
+            text: brief,
             description: `Harmes team ${state.id}: shared goal`,
             metadata: { harmes: { teamID: state.id, kind: "brief", memberID: member.id } },
             delivery: "steer",
           })
+          this.recordContextPayload(state, "briefs", brief.length)
         } catch (error) {
           ev("brief.delivery_failed", { memberID: member.id, data: { error: String(error) } })
         }
@@ -1295,9 +1855,8 @@ export class HarmesRuntime {
     options: { afterSeq?: number; markRead?: boolean } = {},
   ): Promise<TeamView> {
     return this.tx(teamID, async (state, ev) => {
-      // Abrupt terminal states (breaker tripped / cancelled) are frozen: reading must never
-      // mutate the ledger after the breaker snapshot was taken. A completed team keeps normal
-      // accounting (no breaker can trip any more) so late evidence stays readable.
+      // Terminal states are frozen at their settled snapshot; `finalizing` still syncs usage so
+      // in-flight reads can be accounted before the reward decision.
       if (!this.ledgerFrozen(state)) {
         try {
           await this.syncObservedUsage(state, ev, "observe")
@@ -1343,6 +1902,9 @@ export class HarmesRuntime {
     member?: TeamMember,
     options: { afterSeq?: number; read?: { count: number; messageIDs: string[] } } = {},
   ): TeamView {
+    const pressure = budgetPressure(state)
+    const phase = budgetPhase(state)
+    const reservation = budgetReservation(state, this.host.now())
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
     const messages =
       options.afterSeq !== undefined
@@ -1363,6 +1925,8 @@ export class HarmesRuntime {
         status: m.status,
         ...(currentTask !== undefined ? { currentTask } : {}),
         ...(current?.title !== undefined ? { currentTaskTitle: current.title } : {}),
+        ...(m.intent ? { intent: { ...m.intent } } : {}),
+        ...(m.failure ? { failure: { ...m.failure } } : {}),
         ...(memberLocks.length > 0 ? { locks: memberLocks } : {}),
         unread: this.unreadFor(state, m.id).length,
         ...(m.usage
@@ -1396,15 +1960,28 @@ export class HarmesRuntime {
         ...(t.evidence !== undefined ? { evidence: t.evidence } : {}),
         ...(t.verifiedBy !== undefined ? { verifiedBy: t.verifiedBy } : {}),
         ...(t.verifyEvidence !== undefined ? { verifyEvidence: t.verifyEvidence } : {}),
+        ...(t.closure ? { closure: { ...t.closure } } : {}),
       })),
       budget: {
         tokenBudget: state.budget.tokenBudget,
         tokensObserved: state.budget.tokensObserved,
+        remainingTokens: Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved),
+        percentUsed:
+          state.budget.tokenBudget > 0
+            ? Math.min(100, Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 1000) / 10)
+            : 0,
+        pressure,
+        phase,
+        wrapUp: pressure !== "normal" || phase === "settling",
+        reservation,
+        safeRemainingTokens: reservation.safeRemainingTokens,
         messageUnits: state.budget.messageUnits ?? state.budget.tokensSpent ?? 0,
         maxMessages: state.budget.maxMessages,
         messagesSpent: state.budget.messagesSpent,
         ...(state.budget.usage ? { usage: { ...state.budget.usage } } : {}),
       },
+      ...(state.outcome ? { outcome: state.outcome } : {}),
+      ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
       recentMessages: messages.map((m) => ({
         id: m.id,
         seq: m.seq,
@@ -1417,6 +1994,11 @@ export class HarmesRuntime {
         ...(m.evidence !== undefined ? { evidence: m.evidence } : {}),
         readBy: (m.reads ?? []).map((read) => read.memberID),
       })),
+      cursor: {
+        messageSeq: state.messageSeq,
+        eventSeq: state.eventSeq,
+        ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
+      },
       unread: { count: unread.length, messageIDs: unread.map((m) => m.id) },
       ...(options.read ? { read: options.read } : {}),
       fileLocks: locks.map((lock) => ({
@@ -1434,6 +2016,9 @@ export class HarmesRuntime {
           status: m.status,
           ...(m.currentTask !== undefined ? { taskID: m.currentTask } : {}),
           ...(m.currentTaskTitle !== undefined ? { taskTitle: m.currentTaskTitle } : {}),
+          ...(m.intent ? { intent: m.intent.text } : {}),
+          ...(m.intent?.taskID !== undefined ? { intentTaskID: m.intent.taskID } : {}),
+          ...(m.intent ? { intentAt: m.intent.at } : {}),
           locks: m.locks ?? [],
           unread: m.unread,
         })),
@@ -1477,9 +2062,18 @@ export class HarmesRuntime {
     return ledger
   }
 
-  /** Abrupt terminal states keep the ledger frozen at their final snapshot. */
+  /**
+   * Finalized terminal states keep the ledger frozen at the settled snapshot. `finalizing` is NOT
+   * frozen: late/in-flight usage must still be accounted before the reward decision. A `completed`
+   * team is frozen only after finalization has confirmed a quiet, fully-read usage snapshot.
+   */
   private ledgerFrozen(state: TeamState): boolean {
-    return state.status === "budget_exhausted" || state.status === "cancelled"
+    return (
+      state.status === "completed" ||
+      state.status === "budget_exhausted" ||
+      state.status === "cancelled" ||
+      state.status === "failed"
+    )
   }
 
   /**
@@ -1504,6 +2098,7 @@ export class HarmesRuntime {
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     kind: "sample" | "event" = "sample",
     breakdown?: TokenBreakdown,
+    cost?: number,
   ): UsageSample {
     const now = this.host.now()
     const usage: MemberUsage =
@@ -1533,6 +2128,25 @@ export class HarmesRuntime {
     }
     usage.samples = (usage.samples ?? 0) + 1
     usage.lastSampledAt = now
+    let costDelta: number | undefined
+    if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+      if (usage.costBaseline === undefined) {
+        usage.costBaseline = cost
+        usage.costLastObserved = cost
+        usage.costObserved = usage.costObserved ?? 0
+      } else {
+        const previousCost = usage.costLastObserved ?? usage.costBaseline
+        if (cost > previousCost) {
+          costDelta = cost - previousCost
+          usage.costLastObserved = cost
+          usage.costObserved = (usage.costObserved ?? 0) + costDelta
+          if (state.budget.usage) {
+            state.budget.usage.costObserved = (state.budget.usage.costObserved ?? 0) + costDelta
+          }
+          if (state.status === "finalizing" && state.settlement) state.settlement.lastActivityAt = now
+        }
+      }
+    }
     if (usage.baseline === null || usage.lastObserved === null) {
       usage.baseline = current
       usage.lastObserved = current
@@ -1566,6 +2180,12 @@ export class HarmesRuntime {
       usage.lastObserved = current
       usage.tokensObserved += delta
       state.budget.tokensObserved += delta
+      if (state.budget.usage) {
+        const recent = state.budget.usage.recentDeltas ?? (state.budget.usage.recentDeltas = [])
+        recent.push(delta)
+        if (recent.length > 12) recent.splice(0, recent.length - 12)
+      }
+      if (state.status === "finalizing" && state.settlement) state.settlement.lastActivityAt = now
       if (usage.rollbackAt !== undefined) delete usage.rollbackAt
       let breakdownDelta: TokenBreakdown | undefined
       if (breakdown) {
@@ -1588,6 +2208,7 @@ export class HarmesRuntime {
         delta,
         memberTokens: usage.tokensObserved,
         ...(breakdownDelta ? { breakdownDelta } : {}),
+        ...(costDelta !== undefined ? { costDelta } : {}),
         ...(usage.breakdown ? { breakdown: { ...usage.breakdown.observed } } : {}),
       }
     }
@@ -1644,13 +2265,19 @@ export class HarmesRuntime {
   /** Reads one session's cumulative total and (when the host reports it) its token split. */
   private async readMemberUsage(
     sessionID: string,
-  ): Promise<{ current?: number; breakdown?: TokenBreakdown; error?: string }> {
+  ): Promise<{ current?: number; breakdown?: TokenBreakdown; cost?: number; error?: string }> {
     try {
       if (this.host.usageDetail) {
         const detail = await this.host.usageDetail(sessionID)
         if (detail && typeof detail.total === "number" && Number.isFinite(detail.total)) {
           const split = detail.breakdown ? cleanBreakdown(detail.breakdown) : undefined
-          return { current: detail.total, ...(split ? { breakdown: split } : {}) }
+          const cost =
+            typeof detail.cost === "number" && Number.isFinite(detail.cost) && detail.cost >= 0 ? detail.cost : undefined
+          return {
+            current: detail.total,
+            ...(split ? { breakdown: split } : {}),
+            ...(cost !== undefined ? { cost } : {}),
+          }
         }
       }
       if (this.host.usage) {
@@ -1666,7 +2293,7 @@ export class HarmesRuntime {
   private async syncObservedUsage(
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
-    source: "observe" | "mutation" | "host-event" | "resume" = "observe",
+    source: "observe" | "mutation" | "host-event" | "resume" | "settlement" = "observe",
   ): Promise<void> {
     if (!this.host.usage && !this.host.usageDetail) return
     // budget_exhausted / cancelled are frozen: the breaker snapshot is final evidence, not a live counter.
@@ -1685,6 +2312,7 @@ export class HarmesRuntime {
         ev,
         "sample",
         reading.breakdown,
+        reading.cost,
       )
       if (sample.delta > 0) totalDelta += sample.delta
       if (sample.delta > 0 || sample.rollback || sample.first || !sample.ok) noteworthy = true
@@ -1723,6 +2351,180 @@ export class HarmesRuntime {
   }
 
   /**
+   * Announces budget pressure once per level and tells active members to wrap up. At critical
+   * pressure new tasks are blocked by addTask; existing tasks can still be completed, merged,
+   * cancelled and verified so the team can close within its remaining budget.
+   */
+  private async updateBudgetPressure(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    if (state.status !== "running") return
+    const pressure = budgetPressure(state)
+    if (pressure === "normal") return
+    const previous = state.budget.wrapUpWarned
+    if (previous === "critical" || previous === pressure) return
+    state.budget.wrapUpWarned = pressure
+    const tokenPercent =
+      state.budget.tokenBudget > 0
+        ? Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 100)
+        : 0
+    const remainingTokens = Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved)
+    const remainingMessages = Math.max(0, state.budget.maxMessages - state.budget.messagesSpent)
+    const reservation = budgetReservation(state, this.host.now())
+    const phase = budgetPhase(state)
+    ev(pressure === "critical" ? "budget.critical" : "budget.warning", {
+      data: {
+        pressure,
+        phase,
+        tokensObserved: state.budget.tokensObserved,
+        tokenBudget: state.budget.tokenBudget,
+        remainingTokens,
+        tokenPercent,
+        messagesSpent: state.budget.messagesSpent,
+        maxMessages: state.budget.maxMessages,
+        remainingMessages,
+        reservation,
+        safeRemainingTokens: reservation.safeRemainingTokens,
+        newTasksBlocked: pressure === "critical",
+        memberMessagesBlocked: pressure === "critical",
+      },
+    })
+    const reserveNote =
+      reservation.method === "recent-usage-deltas"
+        ? ` Estimated reserve ${reservation.totalReserve} tokens (from ${reservation.sampleCount} recent readings; advisory, not enforced), safe remaining estimate ${reservation.safeRemainingTokens}.`
+        : ""
+    const guidance =
+      pressure === "critical"
+        ? `Budget critical (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
+          `New tasks are blocked. Member messages are also blocked. Stop starting work: finish claimed tasks, verify completed tasks directly, ` +
+          `and merge or cancel redundant tasks with evidence so the team can close.${reserveNote}`
+        : `Budget warning (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
+          `Prioritize closing: verify completed tasks, merge or cancel duplicate tasks, and avoid new work or long broadcasts.${reserveNote}`
+    await this.notice(state, ev, `[Harmes · team ${state.id} · budget ${pressure}]\n${guidance}`, {
+      dedupeKey: `budget:${pressure}`,
+    })
+  }
+
+  /** Re-arms watchdogs/settlement for teams already in storage (e.g. after a host/plugin restart). */
+  async restoreWatchdogs(): Promise<void> {
+    for (const state of await this.store.list()) {
+      if (state.status === "running") this.scheduleWatchdogForState(state)
+      else if (state.status === "finalizing") this.armFinalization(state)
+    }
+  }
+
+  private scheduleWatchdogForState(state: TeamState): void {
+    const last = state.lastProgressAt ?? state.updatedAt ?? state.createdAt
+    const quiet = this.host.now() - last
+    const next: number[] = []
+    const noticeMs = this.options.stallNoticeMs
+    const abortMs = this.options.stallAbortMs
+    if (noticeMs > 0 && (state.stallNoticeAt === undefined || state.stallNoticeAt < last)) {
+      next.push(quiet >= noticeMs ? 1 : noticeMs - quiet)
+    }
+    if (abortMs > 0) next.push(quiet >= abortMs ? 1 : abortMs - quiet)
+    if (next.length > 0) this.scheduleWatchdog(state.id, Math.min(...next))
+    else this.clearWatchdog(state.id)
+  }
+
+  /** Schedules the next stall check for a team (unref'd, one timer per team); only for running teams. */
+  private scheduleWatchdog(teamID: string, overrideMs?: number): void {
+    const noticeMs = this.options.stallNoticeMs
+    const abortMs = this.options.stallAbortMs
+    if (noticeMs <= 0 && abortMs <= 0) return
+    const existing = this.watchdogTimers.get(teamID)
+    if (existing) clearTimeout(existing)
+    let delay = overrideMs
+    if (delay === undefined) {
+      const candidates: number[] = []
+      if (noticeMs > 0) candidates.push(noticeMs)
+      if (abortMs > 0) candidates.push(abortMs)
+      delay = Math.min(...candidates)
+    }
+    delay = Math.max(1, Math.min(delay, 2_147_000_000))
+    const timer = setTimeout(() => {
+      this.watchdogTimers.delete(teamID)
+      void this.runWatchdog(teamID).catch(() => undefined)
+    }, delay)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.watchdogTimers.set(teamID, timer)
+  }
+
+  private clearWatchdog(teamID: string): void {
+    const timer = this.watchdogTimers.get(teamID)
+    if (timer) clearTimeout(timer)
+    this.watchdogTimers.delete(teamID)
+  }
+
+  /** Reminds active members once per quiet period, then fails the team if configured and still stuck. */
+  private async runWatchdog(teamID: string): Promise<void> {
+    const state = await this.store.load(teamID)
+    if (!state) {
+      this.clearWatchdog(teamID)
+      return
+    }
+    if (state.status !== "running") {
+      this.clearWatchdog(teamID)
+      return
+    }
+    const now = this.host.now()
+    const last = state.lastProgressAt ?? state.updatedAt ?? state.createdAt
+    const quiet = now - last
+    const noticeMs = this.options.stallNoticeMs
+    const abortMs = this.options.stallAbortMs
+    if (abortMs > 0 && quiet >= abortMs) {
+      await this.tx(teamID, async (current, ev) => {
+        if (current.status !== "running") return
+        const currentLast = current.lastProgressAt ?? current.updatedAt ?? current.createdAt
+        const currentQuiet = this.host.now() - currentLast
+        if (currentQuiet < abortMs) return
+        current.status = "failed"
+        current.reason = `no progress for ${Math.round(currentQuiet / 1000)}s`
+        current.reward = 0
+        current.outcome = this.directOutcome(current, "unknown", "team stalled before final budget settlement")
+        ev("team.failed", {
+          data: { reason: "stalled", quietForMs: currentQuiet, lastProgressAt: currentLast },
+        })
+        await this.interruptAll(current, ev, "stalled")
+        this.clearAllLocks(current, ev, "stalled")
+        this.requestResultDelivery(current)
+      })
+      const after = await this.store.load(teamID)
+      if (!after || after.status !== "running") return
+      this.scheduleWatchdog(teamID, Math.max(1, abortMs - (this.host.now() - (after.lastProgressAt ?? after.updatedAt ?? after.createdAt))))
+      return
+    }
+    if (noticeMs > 0 && quiet >= noticeMs) {
+      await this.tx(teamID, async (current, ev) => {
+        if (current.status !== "running") return
+        const currentLast = current.lastProgressAt ?? current.updatedAt ?? current.createdAt
+        const currentQuiet = this.host.now() - currentLast
+        if (currentQuiet < noticeMs) return
+        if (current.stallNoticeAt !== undefined && current.stallNoticeAt >= currentLast) return
+        current.stallNoticeAt = this.host.now()
+        ev("team.stalled", { data: { quietForMs: currentQuiet, lastProgressAt: currentLast } })
+        await this.notice(
+          current,
+          ev,
+          `[Harmes · team ${current.id} · stalled]\n` +
+            `No collaboration progress for ${Math.round(currentQuiet / 1000)}s. Re-read team_observe and close the loop: ` +
+            `complete or verify finished work, merge or cancel redundant tasks, or state the concrete blocker.`,
+          { dedupeKey: `stalled:${currentLast}` },
+        )
+      })
+    }
+    const after = await this.store.load(teamID)
+    if (!after || after.status !== "running") return
+    const afterLast = after.lastProgressAt ?? after.updatedAt ?? after.createdAt
+    const afterQuiet = this.host.now() - afterLast
+    const next: number[] = []
+    if (abortMs > 0 && afterQuiet < abortMs) next.push(abortMs - afterQuiet)
+    if (noticeMs > 0 && after.stallNoticeAt === undefined && afterQuiet < noticeMs) next.push(noticeMs - afterQuiet)
+    if (next.length > 0) this.scheduleWatchdog(teamID, Math.min(...next))
+  }
+
+  /**
    * Live usage from the host's `session.usage.updated` event (v2.7.0 publishes it after every
    * `session.step.ended` / `session.usage.recorded` with the session's cumulative tokens).
    * Best effort: the event stream is volatile, so observe/mutation syncs remain the source of truth.
@@ -1742,7 +2544,7 @@ export class HarmesRuntime {
         this.usageLedger(current, ev)
         const target = current.members.find((m) => m.id === member.id)
         if (!target) return
-        const sample = this.applyUsageReading(current, target, total, undefined, ev, "event", split)
+        const sample = this.applyUsageReading(current, target, total, undefined, ev, "event", split, undefined)
         if (sample.delta > 0 || sample.first || !sample.ok) {
           ev("usage.sampled", {
             data: {
@@ -1800,10 +2602,34 @@ export class HarmesRuntime {
       this.requireActiveMember(state, memberID)
       const title = input.title.trim()
       if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
+      if (budgetPressure(state) === "critical") {
+        throw new TeamError(
+          "budget_wrap_up",
+          `team budget is nearly exhausted (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`,
+        )
+      }
       const deps = [...new Set(input.deps ?? [])]
       for (const dep of deps) {
-        if (!state.tasks.some((t) => t.id === dep)) {
-          throw new TeamError("invalid_dependency", `unknown dependency: ${dep}`)
+        const dependency = state.tasks.find((t) => t.id === dep)
+        if (!dependency) throw new TeamError("invalid_dependency", `unknown dependency: ${dep}`)
+        if (dependency.status === "cancelled") {
+          throw new TeamError("invalid_dependency", `dependency ${dep} was cancelled; use its replacement task or pick another dependency`)
+        }
+      }
+      if (looksLikeVerificationTask(title)) {
+        const waiting = state.tasks.find((t) => t.status === "done")
+        if (waiting) {
+          throw new TeamError(
+            "verification_task_not_needed",
+            `task ${waiting.id} is done and waiting for verification; call team_verify ${waiting.id} with concrete evidence directly instead of creating a separate verification task`,
+          )
+        }
+        const verifyDep = deps.map((dep) => state.tasks.find((t) => t.id === dep)!).find((t) => looksLikeVerificationTask(t.title))
+        if (verifyDep) {
+          throw new TeamError(
+            "verification_chain_forbidden",
+            `task ${verifyDep.id} is already a verification task; verification must not be chained — call team_verify directly on the completed task`,
+          )
         }
       }
       const id = input.id ?? `t${++state.taskSeq}`
@@ -1848,8 +2674,9 @@ export class HarmesRuntime {
             ev,
             `[Harmes · team ${state.id} · possible overlap]\n` +
               `Task ${task.id} "${task.title}" looks similar to: ${lines.join(" | ")}.\n` +
-              `This is an advisory heuristic, not a decision: nothing was merged, cancelled or reassigned. ` +
-              `Check team_observe / the file locks and coordinate before duplicating work.`,
+              `This is an advisory heuristic, not a decision: nothing was merged, cancelled or reassigned automatically. ` +
+              `Check team_observe / the file locks and coordinate before duplicating work. If you confirm the overlap, ` +
+              `retire the duplicate with team_merge_task (into the task that covers the work) or team_cancel_task, both requiring concrete evidence.`,
             { taskID: task.id, dedupeKey: `overlap:${task.id}` },
           )
         }
@@ -1883,6 +2710,10 @@ export class HarmesRuntime {
       task.status = "claimed"
       task.owner = memberID
       task.updatedAt = this.host.now()
+      const owner = this.member(state, memberID)
+      if (!owner.intent || owner.intent.taskID !== task.id) {
+        owner.intent = { text: `Working on ${task.id}: ${task.title}`, taskID: task.id, at: this.host.now() }
+      }
       ev("task.claimed", { memberID, taskID, data: { owner: memberID } })
       this.setMemberStatus(state, memberID, "working", ev, { reason: "task_claimed", taskID })
       return { state, task }
@@ -1907,6 +2738,7 @@ export class HarmesRuntime {
       task.status = "open"
       delete task.owner
       task.updatedAt = this.host.now()
+      this.clearIntentForTask(state, memberID, taskID)
       ev("task.released", { memberID, taskID, data: { reason: input.reason ?? "" } })
       this.releaseTaskLocks(state, ev, memberID, taskID, "task_released")
       this.setMemberStatus(state, memberID, "available", ev, { reason: "task_released", taskID })
@@ -1928,6 +2760,9 @@ export class HarmesRuntime {
       if (recipient.status === "offline") {
         throw new TeamError("member_offline", `cannot hand off task ${input.taskID} to ${recipient.id}: the member is offline`)
       }
+      if (recipient.status === "unavailable") {
+        throw new TeamError("member_unavailable", `cannot hand off task ${input.taskID} to ${recipient.id}: the member is unavailable`)
+      }
       const task = this.task(state, input.taskID)
       if (task.owner !== memberID || task.status !== "claimed") {
         throw new TeamError("not_owner", `task ${input.taskID} is not claimed by you`)
@@ -1940,6 +2775,8 @@ export class HarmesRuntime {
       await this.ensureBudget(state, ev)
       task.owner = recipient.id
       task.updatedAt = this.host.now()
+      this.clearIntentForTask(state, memberID, task.id)
+      recipient.intent = { text: `Working on ${task.id}: ${task.title}`, taskID: task.id, at: this.host.now() }
       ev("task.handoff", { memberID, taskID: task.id, data: { from: memberID, to: recipient.id } })
       this.transferTaskLocks(state, ev, memberID, recipient.id, task.id)
       this.setMemberStatus(state, memberID, "available", ev, { reason: "handoff_out", taskID: task.id, to: recipient.id })
@@ -1973,6 +2810,7 @@ export class HarmesRuntime {
       task.summary = summary
       task.evidence = input.evidence?.trim() || undefined
       task.updatedAt = this.host.now()
+      this.clearIntentForTask(state, memberID, task.id)
       ev("task.completed", { memberID, taskID: task.id, data: { evidence: task.evidence ?? "" } })
       this.releaseTaskLocks(state, ev, memberID, task.id, "task_completed")
       this.setMemberStatus(state, memberID, "available", ev, { reason: "task_completed", taskID: task.id })
@@ -2010,23 +2848,540 @@ export class HarmesRuntime {
     })
   }
 
+  /** Shares what a member is doing right now; visible to every member via observe/world. */
+  async setIntent(
+    teamID: string,
+    memberID: string,
+    input: { text: string; taskID?: string },
+  ): Promise<{ state: TeamState; member: TeamMember }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireRunning(state)
+      const member = this.requireActiveMember(state, memberID)
+      const text = input.text.trim()
+      if (text.length === 0) throw new TeamError("invalid_intent", "intent text must not be empty")
+      if (input.taskID) {
+        const task = this.task(state, input.taskID)
+        if (task.status === "cancelled") {
+          throw new TeamError("invalid_intent", `task ${input.taskID} is cancelled; state an intent for active work`)
+        }
+      }
+      member.intent = {
+        text: text.slice(0, 500),
+        at: this.host.now(),
+        ...(input.taskID ? { taskID: input.taskID } : {}),
+      }
+      ev("member.intent", {
+        memberID,
+        ...(input.taskID ? { taskID: input.taskID } : {}),
+        data: { text: member.intent.text },
+      })
+      return { state, member }
+    })
+  }
+
+  /**
+   * Merges a redundant task into an active replacement with a reason and evidence. The source
+   * becomes cancelled with closure.supersededBy = target; dependencies on it are rewritten to the
+   * target; its owner is freed and locks are released. Completion only considers active tasks.
+   */
+  async mergeTask(
+    teamID: string,
+    memberID: string,
+    input: { taskID: string; into: string; reason: string; evidence: string },
+  ): Promise<{ state: TeamState; task: TeamTask; into: TeamTask }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireRunning(state)
+      this.requireActiveMember(state, memberID)
+      const reason = input.reason.trim()
+      const evidence = input.evidence.trim()
+      if (reason.length === 0 || evidence.length === 0) {
+        throw new TeamError("evidence_required", "merging a task requires a reason and concrete evidence")
+      }
+      const task = this.task(state, input.taskID)
+      const target = this.task(state, input.into)
+      if (task.id === target.id) throw new TeamError("task_merge_self", "a task cannot be merged into itself")
+      if (task.status === "cancelled") {
+        throw new TeamError(
+          "task_already_cancelled",
+          `task ${task.id} is already cancelled${task.closure?.supersededBy ? ` (merged into ${task.closure.supersededBy})` : ""}`,
+        )
+      }
+      if (target.status === "cancelled") {
+        throw new TeamError("task_target_cancelled", `target task ${target.id} is cancelled; pick an active task that covers the work`)
+      }
+      // Plan dependency rewrites and reject a merge that would introduce a dependency cycle.
+      const plannedDeps = new Map<string, string[]>()
+      for (const t of state.tasks) {
+        if (t.status === "cancelled" || t.id === task.id) continue
+        let next = t.deps.map((dep) => (dep === task.id ? target.id : dep))
+        if (t.id === target.id) next = next.filter((dep) => dep !== task.id)
+        next = [...new Set(next.filter((dep) => dep !== t.id))]
+        plannedDeps.set(t.id, next)
+      }
+      const visiting = new Set<string>()
+      const visited = new Set<string>()
+      const hasCycle = (id: string): boolean => {
+        if (visiting.has(id)) return true
+        if (visited.has(id)) return false
+        visiting.add(id)
+        for (const dep of plannedDeps.get(id) ?? []) {
+          if (plannedDeps.has(dep) && hasCycle(dep)) return true
+        }
+        visiting.delete(id)
+        visited.add(id)
+        return false
+      }
+      for (const id of plannedDeps.keys()) {
+        if (hasCycle(id)) {
+          throw new TeamError("dependency_cycle", `merging ${task.id} into ${target.id} would create a dependency cycle`)
+        }
+      }
+      const now = this.host.now()
+      const formerOwner = task.status === "claimed" ? task.owner : undefined
+      task.status = "cancelled"
+      task.closure = { by: memberID, at: now, reason, evidence, supersededBy: target.id }
+      task.updatedAt = now
+      if (formerOwner) {
+        this.releaseTaskLocks(state, ev, formerOwner, task.id, "task_merged")
+        if (!this.currentTaskOf(state, formerOwner)) {
+          const owner = state.members.find((m) => m.id === formerOwner)
+          if (owner && owner.status === "working") {
+            this.setMemberStatus(state, formerOwner, "available", ev, { reason: "task_merged", taskID: task.id })
+          }
+        }
+      }
+      for (const [id, deps] of plannedDeps) {
+        const current = this.task(state, id)
+        current.deps = deps
+      }
+      for (const member of state.members) this.clearIntentForTask(state, member.id, task.id)
+      ev("task.merged", {
+        memberID,
+        taskID: task.id,
+        data: { into: target.id, reason, evidence },
+      })
+      await this.notice(
+        state,
+        ev,
+        `[Harmes · team ${state.id} · task merged]\n` +
+          `${task.id} "${task.title}" was merged into ${target.id} "${target.title}" by ${memberID} (${reason}). ` +
+          `Do not work on ${task.id} any more; the active task is ${target.id}. Evidence: ${evidence}`,
+        { excludeMemberID: memberID, taskID: target.id, dedupeKey: `merged:${task.id}` },
+      )
+      await this.maybeComplete(state, ev)
+      return { state, task, into: target }
+    })
+  }
+
+  /** Cancels a redundant task with a reason and evidence; active dependents must be resolved first. */
+  async cancelTask(
+    teamID: string,
+    memberID: string,
+    input: { taskID: string; reason: string; evidence: string },
+  ): Promise<{ state: TeamState; task: TeamTask }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireRunning(state)
+      this.requireActiveMember(state, memberID)
+      const reason = input.reason.trim()
+      const evidence = input.evidence.trim()
+      if (reason.length === 0 || evidence.length === 0) {
+        throw new TeamError("evidence_required", "cancelling a task requires a reason and concrete evidence")
+      }
+      const task = this.task(state, input.taskID)
+      if (task.status === "cancelled") {
+        throw new TeamError("task_already_cancelled", `task ${task.id} is already cancelled`)
+      }
+      const dependents = state.tasks.filter(
+        (t) => t.id !== task.id && isActiveTask(t) && t.deps.includes(task.id),
+      )
+      if (dependents.length > 0) {
+        throw new TeamError(
+          "task_has_dependents",
+          `task ${task.id} is a dependency of ${dependents.map((t) => t.id).join(", ")}; merge it into a replacement or resolve dependents first`,
+        )
+      }
+      const now = this.host.now()
+      const formerOwner = task.status === "claimed" ? task.owner : undefined
+      task.status = "cancelled"
+      task.closure = { by: memberID, at: now, reason, evidence }
+      task.updatedAt = now
+      if (formerOwner) {
+        this.releaseTaskLocks(state, ev, formerOwner, task.id, "task_cancelled")
+        if (!this.currentTaskOf(state, formerOwner)) {
+          const owner = state.members.find((m) => m.id === formerOwner)
+          if (owner && owner.status === "working") {
+            this.setMemberStatus(state, formerOwner, "available", ev, { reason: "task_cancelled", taskID: task.id })
+          }
+        }
+      }
+      for (const member of state.members) this.clearIntentForTask(state, member.id, task.id)
+      ev("task.cancelled", { memberID, taskID: task.id, data: { reason, evidence } })
+      await this.notice(
+        state,
+        ev,
+        `[Harmes · team ${state.id} · task cancelled]\n` +
+          `${task.id} "${task.title}" was cancelled by ${memberID} (${reason}). Do not work on it or verify it. Evidence: ${evidence}`,
+        { excludeMemberID: memberID, taskID: task.id, dedupeKey: `cancelled:${task.id}` },
+      )
+      await this.maybeComplete(state, ev)
+      return { state, task }
+    })
+  }
+
+  /** Records the manager's explicit independent acceptance result on the persisted team state. */
+  async recordAcceptance(
+    teamID: string,
+    sessionID: string,
+    input: { status: AcceptanceStatus; summary: string; evidence?: string; taskID?: string },
+  ): Promise<{ state: TeamState; record: AcceptanceRecord }> {
+    return this.tx(teamID, async (state, ev) => {
+      this.requireManager(state, sessionID)
+      const summary = input.summary.trim()
+      if (summary.length === 0) throw new TeamError("invalid_acceptance", "acceptance summary must not be empty")
+      if (input.status !== "passed" && input.status !== "failed" && input.status !== "insufficient") {
+        throw new TeamError("invalid_acceptance", "acceptance status must be passed, failed or insufficient")
+      }
+      if (input.taskID) this.task(state, input.taskID)
+      const record: AcceptanceRecord = {
+        id: this.host.newID("acceptance"),
+        at: this.host.now(),
+        source: "manager",
+        status: input.status,
+        summary,
+        ...(input.evidence?.trim() ? { evidence: input.evidence.trim() } : {}),
+        ...(input.taskID ? { taskID: input.taskID } : {}),
+        recordedBy: sessionID,
+      }
+      state.independentAcceptance = [...(state.independentAcceptance ?? []), record]
+      if (state.outcome) {
+        state.outcome = { ...state.outcome, delivery: deliveryOutcome(state) }
+      }
+      ev("acceptance.recorded", { ...(input.taskID ? { taskID: input.taskID } : {}), data: { record } })
+      return { state, record }
+    })
+  }
+
+  /**
+   * All active tasks are verified: freeze collaboration and enter `finalizing`. The team does NOT
+   * get a reward here. Pending notices/wakes are cancelled, model turns are interrupted as far as
+   * the host allows, and usage must settle (quiet window or bounded timeout) before the final
+   * outcome is decided.
+   */
   private async maybeComplete(state: TeamState, ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent): Promise<void> {
     if (state.status !== "running") return
-    if (state.tasks.length === 0) return
-    if (!state.tasks.every((t) => t.status === "verified")) return
-    state.status = "completed"
-    state.reason = "all tasks verified"
-    state.reward = 1
-    ev("team.completed", { data: { reward: state.reward, tasks: state.tasks.length } })
-    // Offline members stay offline: completion must not invent activity for a deleted session.
-    for (const m of state.members) {
-      if (m.status === "offline") continue
-      this.setMemberStatus(state, m.id, "idle", ev, { reason: "team_completed" })
+    const active = state.tasks.filter(isActiveTask)
+    if (active.length === 0) return
+    if (!active.every((t) => t.status === "verified")) return
+    const now = this.host.now()
+    const baseReason = state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified"
+    const quietMs = this.options.finalizationQuietMs
+    const timeoutMs = this.options.finalizationTimeoutMs
+    state.status = "finalizing"
+    state.reason = `${baseReason}; settling final budget`
+    delete state.reward
+    const settlement: TeamSettlement = {
+      startedAt: now,
+      deadlineAt: now + timeoutMs,
+      lastActivityAt: now,
+      baseReason,
+      attempts: 0,
+      quietMs,
+      timeoutMs,
+      interruptedMembers: [],
+      interruptFailures: [],
+      hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
     }
-    this.clearAllLocks(state, ev, "team_completed")
-    await this.notice(state, ev, "All tasks are verified. The team has completed the shared goal. Team reward: 1.0 (shared equally by every member).", {
-      immediate: true,
+    state.settlement = settlement
+    ev("team.finalizing", {
+      data: {
+        tasks: active.length,
+        ...(state.tasks.length !== active.length ? { cancelled: state.tasks.length - active.length } : {}),
+        baseReason,
+        quietMs,
+        timeoutMs,
+        deadlineAt: settlement.deadlineAt,
+      },
     })
+    this.clearPendingNoticesForTeam(state.id)
+    // Best-effort stop of member turns. Interrupts during finalizing are deliberately NOT mapped
+    // to failures/offline/reopen: noteSessionEvent ignores finalizing state, so a stop cannot
+    // trigger recovery wakeups or task reopening.
+    for (const member of state.members) {
+      if (member.status === "offline" || member.status === "unavailable") continue
+      try {
+        await this.host.interrupt(member.sessionID)
+        settlement.interruptedMembers!.push(member.id)
+        ev("member.interrupted", { memberID: member.id, data: { sessionID: member.sessionID, why: "finalizing" } })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        settlement.interruptFailures!.push({ memberID: member.id, error: message })
+        ev("member.interrupt_failed", { memberID: member.id, data: { error: message, why: "finalizing" } })
+      }
+    }
+    this.clearWatchdog(state.id)
+  }
+
+  private clearPendingNoticesForTeam(teamID: string): void {
+    const prefix = `${teamID}:`
+    for (const [key, entry] of [...this.pendingNotices.entries()]) {
+      if (!key.startsWith(prefix)) continue
+      if (entry.timer) clearTimeout(entry.timer)
+      this.pendingNotices.delete(key)
+    }
+  }
+
+  private ensureSettlement(state: TeamState, now = this.host.now()): TeamSettlement {
+    if (!state.settlement) {
+      const quietMs = this.options.finalizationQuietMs
+      const timeoutMs = this.options.finalizationTimeoutMs
+      const active = state.tasks.filter(isActiveTask)
+      state.settlement = {
+        startedAt: state.updatedAt ?? now,
+        deadlineAt: now + timeoutMs,
+        lastActivityAt: now,
+        baseReason: state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified",
+        attempts: 0,
+        quietMs,
+        timeoutMs,
+        hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
+      }
+    }
+    if (!state.settlement.hostLimitations) state.settlement.hostLimitations = [...SETTLEMENT_HOST_LIMITATIONS]
+    return state.settlement
+  }
+
+  /** Confirms every member has a readable cumulative usage snapshot (or is safely offline-frozen). */
+  private confirmUsage(state: TeamState): { confirmed: boolean; errors: string[] } {
+    if (!this.host.usage && !this.host.usageDetail) {
+      return { confirmed: false, errors: ["host does not expose session usage"] }
+    }
+    const errors: string[] = []
+    for (const member of state.members) {
+      const usage = member.usage
+      const frozenOffline =
+        member.status === "offline" && !!usage && usage.lastObserved !== null && usage.baseline !== null && !usage.lastError
+      if (frozenOffline) continue
+      if (!usage) {
+        errors.push(`${member.id}: no usage reading`)
+        continue
+      }
+      if (usage.baseline === null || usage.lastObserved === null || (usage.samples ?? 0) === 0) {
+        errors.push(`${member.id}: usage baseline could not be read`)
+      }
+      if (usage.lastError) errors.push(`${member.id}: ${usage.lastError}`)
+    }
+    return { confirmed: errors.length === 0, errors }
+  }
+
+  private clearFinalization(teamID: string): void {
+    const timer = this.finalizationTimers.get(teamID)
+    if (timer) clearTimeout(timer)
+    this.finalizationTimers.delete(teamID)
+  }
+
+  /** Arms the single settlement timer for a finalizing team based on persisted timing fields. */
+  private armFinalization(state: TeamState): void {
+    this.clearFinalization(state.id)
+    if (state.status !== "finalizing") return
+    const now = this.host.now()
+    const settle = state.settlement ?? {
+      startedAt: state.updatedAt ?? now,
+      deadlineAt: now + this.options.finalizationTimeoutMs,
+      lastActivityAt: now,
+      baseReason: state.reason ?? "all tasks verified",
+      attempts: 0,
+      quietMs: this.options.finalizationQuietMs,
+      timeoutMs: this.options.finalizationTimeoutMs,
+    }
+    const untilDeadline = Math.max(1, settle.deadlineAt - now)
+    const quietRemaining = Math.max(0, settle.quietMs - (now - settle.lastActivityAt))
+    const delay = Math.max(1, Math.min(untilDeadline, quietRemaining === 0 ? 1 : quietRemaining))
+    const timer = setTimeout(() => {
+      this.finalizationTimers.delete(state.id)
+      void this.runFinalization(state.id).catch(() => undefined)
+    }, delay)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.finalizationTimers.set(state.id, timer)
+  }
+
+  /** One settlement attempt: sync cumulative usage, check quiet/timeout, then decide the outcome. */
+  private async runFinalization(teamID: string): Promise<void> {
+    this.finalizationTimers.delete(teamID)
+    try {
+      await this.tx(teamID, async (state, ev) => {
+        if (state.status !== "finalizing") return
+        const settle = this.ensureSettlement(state)
+        const now = this.host.now()
+        await this.syncObservedUsage(state, ev, "settlement")
+        settle.attempts += 1
+        settle.lastSyncedAt = now
+        settle.lastObservedTokens = state.budget.tokensObserved
+        const confirmation = this.confirmUsage(state)
+        // Match the running breaker's boundary semantics: reaching the token cap is not compliant.
+        const exceeded =
+          state.budget.tokensObserved >= state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
+        const quiet = now - settle.lastActivityAt >= settle.quietMs
+        const timedOut = now >= settle.deadlineAt
+        if (quiet && confirmation.confirmed) {
+          await this.finalizeTeam(state, ev, { reason: "quiet", usageConfirmed: true, usageErrors: [] })
+          return
+        }
+        if (timedOut) {
+          const errors = confirmation.confirmed
+            ? ["usage was still changing at the settlement deadline"]
+            : confirmation.errors.length > 0
+              ? confirmation.errors
+              : ["usage could not be confirmed"]
+          await this.finalizeTeam(state, ev, {
+            reason: "timeout",
+            usageConfirmed: exceeded ? true : false,
+            usageErrors: errors,
+          })
+        }
+      })
+    } catch {
+      // A failed settlement attempt is retried by the timer; a persistent error ends at the
+      // bounded deadline as an unconfirmed (reward 0) outcome rather than a silent success.
+    }
+    const after = await this.store.load(teamID).catch(() => undefined)
+    if (after?.status === "finalizing") this.armFinalization(after)
+  }
+
+  private async finalizeTeam(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    options: { reason: "quiet" | "timeout"; usageConfirmed: boolean; usageErrors: string[] },
+  ): Promise<void> {
+    const now = this.host.now()
+    const settle = this.ensureSettlement(state, now)
+    const tokens = state.budget.tokensObserved
+    const limit = state.budget.tokenBudget
+    const messages = state.budget.messagesSpent
+    const maxMessages = state.budget.maxMessages
+    const tokenExceeded = tokens >= limit
+    const overrun = Math.max(0, tokens - limit)
+    const messageOverrun = Math.max(0, messages - maxMessages)
+    const exceeded = tokenExceeded || messageOverrun > 0
+    const collaboration = collaborationOutcome(state)
+    const delivery = deliveryOutcome(state)
+    const active = state.tasks.filter(isActiveTask)
+    let compliance: BudgetCompliance
+    let status: TeamState["status"]
+    let reward: number
+    let reason: string
+    let budgetReason: string | undefined
+    if (exceeded) {
+      compliance = "exceeded"
+      status = "budget_exhausted"
+      reward = 0
+      const messagePart = messageOverrun > 0 ? `, messages ${messages}/${maxMessages}` : ""
+      reason = `final budget settlement exceeded the team budget (observed ${tokens}/${limit} tokens${messagePart})`
+      budgetReason = tokenExceeded && overrun === 0 ? "observed tokens reached the token budget at final settlement" : "usage exceeded the team budget by final settlement"
+    } else if (!options.usageConfirmed) {
+      compliance = "unknown"
+      status = "failed"
+      reward = 0
+      reason = `budget settlement could not confirm final usage${options.usageErrors.length > 0 ? `: ${options.usageErrors.slice(0, 3).join("; ")}` : ""}`
+      budgetReason = "final usage could not be confirmed before the settlement deadline"
+    } else {
+      compliance = "compliant"
+      status = "completed"
+      reward = 1
+      reason = settle.baseReason
+    }
+    const breakdown = state.budget.usage?.breakdown
+    const outcome: TeamOutcome = {
+      decidedAt: now,
+      delivery,
+      collaboration,
+      budget: {
+        limit,
+        observed: tokens,
+        compliant: compliance === "compliant" ? true : compliance === "exceeded" ? false : null,
+        compliance,
+        overrun,
+        messagesLimit: maxMessages,
+        messagesObserved: messages,
+        messagesCompliant: messages <= maxMessages,
+        ...(breakdown && breakdownSum(breakdown) > 0 ? { breakdown: { ...breakdown } } : {}),
+        ...(typeof state.budget.usage?.costObserved === "number"
+          ? { costObserved: state.budget.usage.costObserved }
+          : {}),
+        confirmedAt: now,
+        ...(budgetReason ? { reason: budgetReason } : {}),
+      },
+      reward,
+      wallTimeMs: Math.max(0, now - state.createdAt),
+      settlement: {
+        attempts: settle.attempts,
+        durationMs: Math.max(0, now - settle.startedAt),
+        reason: options.reason,
+      },
+    }
+    settle.outcome = options.reason
+    settle.finalizedAt = now
+    state.outcome = outcome
+    state.reward = reward
+    state.status = status
+    state.reason = reason
+    this.clearPendingNoticesForTeam(state.id)
+    if (status === "completed") {
+      ev("team.completed", {
+        data: {
+          reward,
+          tasks: active.length,
+          ...(state.tasks.length !== active.length ? { cancelled: state.tasks.length - active.length } : {}),
+          outcome,
+        },
+      })
+      for (const member of state.members) {
+        if (member.status === "offline" || member.status === "unavailable") continue
+        this.setMemberStatus(state, member.id, "idle", ev, { reason: "team_completed" })
+      }
+      this.clearAllLocks(state, ev, "team_completed")
+    } else if (status === "budget_exhausted") {
+      ev("budget.exhausted", {
+        data: {
+          ...state.budget,
+          trigger: "final_settlement",
+          reason,
+          observed: tokens,
+          budget: limit,
+          compliance,
+          overrun,
+          members: state.members.map((member) => ({
+            id: member.id,
+            sessionID: member.sessionID,
+            baseline: member.usage?.baseline ?? null,
+            lastObserved: member.usage?.lastObserved ?? null,
+            tokensObserved: member.usage?.tokensObserved ?? 0,
+            ...(member.usage?.breakdown && breakdownSum(member.usage.breakdown.observed) > 0
+              ? { breakdown: { ...member.usage.breakdown.observed } }
+              : {}),
+          })),
+        },
+      })
+      for (const member of state.members) {
+        if (member.status === "offline" || member.status === "unavailable") continue
+        this.setMemberStatus(state, member.id, "offline", ev, { reason: "budget_exhausted" })
+      }
+    } else {
+      ev("team.failed", {
+        data: {
+          reason: "settlement_unconfirmed",
+          settlementReason: options.reason,
+          errors: options.usageErrors,
+          attempts: settle.attempts,
+        },
+      })
+      for (const member of state.members) {
+        if (member.status === "offline" || member.status === "unavailable") continue
+        this.setMemberStatus(state, member.id, "offline", ev, { reason: "settlement_unconfirmed" })
+      }
+    }
     this.requestResultDelivery(state)
   }
 
@@ -2037,6 +3392,14 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
+      const tokenCritical =
+        state.budget.tokenBudget > 0 && state.budget.tokensObserved / state.budget.tokenBudget >= BUDGET_CRITICAL_RATIO
+      if (tokenCritical && state.budget.messagesSpent < state.budget.maxMessages) {
+        throw new TeamError(
+          "budget_wrap_up",
+          `team token budget is nearly exhausted (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new tasks and member messages are blocked — finish and verify existing tasks directly`,
+        )
+      }
       return this.sendLocked(state, ev, memberID, input)
     })
   }
@@ -2140,6 +3503,8 @@ export class HarmesRuntime {
         result.ok = false
         result.error = String(lastError)
         ev("message.delivery_failed", { memberID: recipient.id, messageID: message.id, data: { error: result.error } })
+      } else {
+        this.recordContextPayload(state, "messageDeliveries", formatted.length)
       }
       message.deliveries.push(result)
     }
@@ -2175,6 +3540,7 @@ export class HarmesRuntime {
     state.status = "budget_exhausted"
     state.reason = reason
     state.reward = 0
+    state.outcome = this.directOutcome(state, "exceeded", reason)
     ev("budget.exhausted", {
       data: {
         ...state.budget,
@@ -2204,7 +3570,7 @@ export class HarmesRuntime {
     why: string,
   ): Promise<void> {
     for (const member of state.members) {
-      if (member.status === "offline") continue
+      if (member.status === "offline" || member.status === "unavailable") continue
       try {
         await this.host.interrupt(member.sessionID)
       } catch (error) {
@@ -2229,6 +3595,7 @@ export class HarmesRuntime {
     reason: string,
   ): Promise<void> {
     if (items.length === 0) return
+    if (state.status !== "running") return
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
     const taskIDs = [...new Set(items.map((item) => item.taskID).filter((value): value is string => typeof value === "string"))]
@@ -2254,6 +3621,7 @@ export class HarmesRuntime {
       const times = (this.noticeTimes.get(key) ?? []).filter((at) => now - at < 60_000)
       times.push(now)
       this.noticeTimes.set(key, times)
+      this.recordContextPayload(state, "notices", text.length)
       if (items.length > 1) {
         ev("notice.coalesced", {
           memberID: member.id,
@@ -2300,7 +3668,8 @@ export class HarmesRuntime {
     item: { text: string; taskID?: string; dedupeKey?: string },
     options: { immediate?: boolean } = {},
   ): Promise<void> {
-    if (member.status === "offline") return
+    if (state.status !== "running") return
+    if (member.status === "offline" || member.status === "unavailable") return
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
     const { noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute } = this.options
@@ -2350,8 +3719,9 @@ export class HarmesRuntime {
       if (!key.startsWith(prefix)) continue
       this.pendingNotices.delete(key)
       if (entry.timer) clearTimeout(entry.timer)
+      if (state.status !== "running") continue
       const member = state.members.find((m) => m.id === entry.memberID)
-      if (!member || member.status === "offline") continue
+      if (!member || member.status === "offline" || member.status === "unavailable") continue
       await this.deliverNoticeBatch(state, ev, member, entry.items, "flush")
     }
   }
@@ -2374,9 +3744,11 @@ export class HarmesRuntime {
       if (entry.timer) clearTimeout(entry.timer)
       const state = await this.store.load(entry.teamID)
       if (!state) continue
+      if (state.status !== "running") continue
       await this.tx(entry.teamID, async (current, ev) => {
+        if (current.status !== "running") return
         const member = current.members.find((m) => m.id === entry.memberID)
-        if (!member || member.status === "offline") return
+        if (!member || member.status === "offline" || member.status === "unavailable") return
         await this.deliverNoticeBatch(current, ev, member, entry.items, "timer")
       })
     }
@@ -2388,6 +3760,10 @@ export class HarmesRuntime {
       if (entry.timer) clearTimeout(entry.timer)
     }
     this.pendingNotices.clear()
+    for (const timer of this.watchdogTimers.values()) clearTimeout(timer)
+    this.watchdogTimers.clear()
+    for (const timer of this.finalizationTimers.values()) clearTimeout(timer)
+    this.finalizationTimers.clear()
   }
 
   private async notice(
@@ -2396,8 +3772,9 @@ export class HarmesRuntime {
     text: string,
     options: { excludeMemberID?: string; taskID?: string; dedupeKey?: string; immediate?: boolean } = {},
   ): Promise<void> {
+    if (state.status !== "running") return
     for (const member of state.members) {
-      if (member.status === "offline") continue
+      if (member.status === "offline" || member.status === "unavailable") continue
       if (options.excludeMemberID && member.id === options.excludeMemberID) continue
       await this.noticeTo(
         state,
@@ -2438,8 +3815,10 @@ export class HarmesRuntime {
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     memberID: string,
   ): Promise<void> {
+    if (state.status !== "running") return
+    if (budgetPressure(state) === "critical") return
     const member = this.member(state, memberID)
-    if (member.status === "offline" || member.status === "working") return
+    if (member.status === "offline" || member.status === "unavailable" || member.status === "working") return
     const { openTasks, unread } = this.idleWork(state, memberID)
     if (openTasks.length === 0 && unread.length === 0) return
     const signature = `open:${openTasks.join(",")}|unread:${unread.join(",")}`
@@ -2465,9 +3844,19 @@ export class HarmesRuntime {
       if (state.status === "completed") {
         throw new TeamError("team_completed", "team already completed; nothing to cancel")
       }
+      if (state.settlement && state.settlement.finalizedAt === undefined) {
+        state.settlement.outcome = "cancelled"
+        state.settlement.finalizedAt = this.host.now()
+      }
       state.status = "cancelled"
       state.reason = reason?.trim() || "cancelled by user"
       state.reward = 0
+      state.outcome = this.directOutcome(state, "unknown", "team was cancelled before final budget settlement")
+      this.clearPendingNoticesForTeam(state.id)
+      if (state.settlement && state.settlement.finalizedAt === undefined) {
+        state.settlement.outcome = "cancelled"
+        state.settlement.finalizedAt = this.host.now()
+      }
       ev("team.cancelled", { data: { reason: state.reason, actor: actor ?? "user" } })
       await this.interruptAll(state, ev, "cancelled")
       this.clearAllLocks(state, ev, "cancelled")
@@ -2490,7 +3879,7 @@ export class HarmesRuntime {
       state.reason = input.reason?.trim() || "paused"
       ev("team.paused", { data: { reason: state.reason, actor: input.actor ?? "user" } })
       for (const member of state.members) {
-        if (member.status === "offline") continue
+        if (member.status === "offline" || member.status === "unavailable") continue
         try {
           await this.host.interrupt(member.sessionID)
           ev("member.interrupted", { memberID: member.id, data: { sessionID: member.sessionID, why: "paused" } })
@@ -2514,7 +3903,7 @@ export class HarmesRuntime {
       await this.syncObservedUsage(state, ev, "resume")
       ev("team.resumed", { data: { actor: actor ?? "user" } })
       for (const member of state.members) {
-        if (member.status === "offline") continue
+        if (member.status === "offline" || member.status === "unavailable") continue
         ev("member.resumed", { memberID: member.id, data: { sessionID: member.sessionID } })
       }
       await this.notice(
@@ -2823,7 +4212,7 @@ export class HarmesRuntime {
       reason?: string
       reward?: number
       members: number
-      tasks: { total: number; open: number; claimed: number; done: number; verified: number }
+      tasks: { total: number; open: number; claimed: number; done: number; verified: number; cancelled?: number }
       budget: { tokenBudget: number; tokensObserved: number; messagesSpent: number; maxMessages: number }
       resultDeliveredAt?: number
       createdAt: number
@@ -2840,11 +4229,14 @@ export class HarmesRuntime {
       ...(state.reward !== undefined ? { reward: state.reward } : {}),
       members: state.members.length,
       tasks: {
-        total: state.tasks.length,
+        total: state.tasks.filter(isActiveTask).length,
         open: state.tasks.filter((t) => t.status === "open").length,
         claimed: state.tasks.filter((t) => t.status === "claimed").length,
         done: state.tasks.filter((t) => t.status === "done").length,
         verified: state.tasks.filter((t) => t.status === "verified").length,
+        ...(state.tasks.some((t) => t.status === "cancelled")
+          ? { cancelled: state.tasks.filter((t) => t.status === "cancelled").length }
+          : {}),
       },
       budget: {
         tokenBudget: state.budget.tokenBudget,
@@ -2921,13 +4313,16 @@ export class HarmesRuntime {
         eventSeq: state.eventSeq,
         counts: {
           members: state.members.length,
-          online: state.members.filter((m) => m.status !== "offline").length,
+          online: state.members.filter((m) => m.status !== "offline" && m.status !== "unavailable").length,
           tasks: {
-            total: state.tasks.length,
+            total: state.tasks.filter(isActiveTask).length,
             open: state.tasks.filter((t) => t.status === "open").length,
             claimed: state.tasks.filter((t) => t.status === "claimed").length,
             done: state.tasks.filter((t) => t.status === "done").length,
             verified: state.tasks.filter((t) => t.status === "verified").length,
+            ...(state.tasks.some((t) => t.status === "cancelled")
+              ? { cancelled: state.tasks.filter((t) => t.status === "cancelled").length }
+              : {}),
           },
           overlaps: overlaps.length,
           ...(unread !== undefined ? { unread } : {}),
@@ -2977,6 +4372,8 @@ export class HarmesRuntime {
       status: state.status,
       ...(state.reason !== undefined ? { reason: state.reason } : {}),
       ...(state.reward !== undefined ? { reward: state.reward } : {}),
+      ...(state.outcome ? { outcome: state.outcome } : {}),
+      ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
       goal: state.goal,
       ...(manager ? { manager: this.managerInfo(manager) } : {}),
       members: view.members,
@@ -2986,9 +4383,9 @@ export class HarmesRuntime {
       overlaps: view.overlaps,
       world: view.world,
       recentMessages: this.panelMessages(state),
-      // Harmes stores no independent acceptance records in v0.4.1: the list stays empty instead
-      // of being inferred from team status, reward or member-written "tests passed" messages.
-      independentAcceptance: [],
+      // Only explicit manager-recorded acceptance results; never inferred from team status,
+      // reward or member-written "tests passed" messages.
+      independentAcceptance: [...(state.independentAcceptance ?? [])],
       ...(manager
         ? {
             resultDelivery: {
@@ -3071,6 +4468,257 @@ export class HarmesRuntime {
     return this.cancel(teamID, reason, "manager")
   }
 
+  /**
+   * P0.2 context/cost audit. Exact values come from persistent host-reported totals, usage events
+   * and plugin character counters; estimates use a documented chars/4 heuristic; host-assembled
+   * prompts/rules/skills/tool schemas and per-request counts are reported as unavailable rather
+   * than guessed.
+   */
+  buildContextCostAudit(state: TeamState): ContextCostAudit {
+    const now = this.host.now()
+    const audit = this.effectiveContextAudit(state)
+    const estimate = (chars: number) => Math.ceil(Math.max(0, chars) / 4)
+    const usageSamples: ContextCostAudit["exact"]["usageSamples"] = []
+    let usageSampleCount = 0
+    let truncated = false
+    for (const event of state.events) {
+      if (event.type !== "usage.sampled") continue
+      const members = Array.isArray(event.data?.members) ? (event.data!.members as Array<Record<string, unknown>>) : []
+      for (const sample of members) {
+        const delta = typeof sample.delta === "number" ? sample.delta : 0
+        if (delta <= 0 || typeof sample.memberID !== "string") continue
+        usageSampleCount += 1
+        if (usageSamples.length >= 500) {
+          truncated = true
+          continue
+        }
+        usageSamples.push({
+          seq: event.seq,
+          at: event.at,
+          source: typeof event.data?.source === "string" ? event.data.source : "unknown",
+          memberID: sample.memberID,
+          delta,
+          ...(sample.breakdownDelta && typeof sample.breakdownDelta === "object"
+            ? { breakdownDelta: { ...(sample.breakdownDelta as TokenBreakdown) } }
+            : {}),
+          ...(typeof sample.costDelta === "number" ? { costDelta: sample.costDelta } : {}),
+          memberTokens: typeof sample.memberTokens === "number" ? sample.memberTokens : 0,
+          teamTokensObserved: typeof event.data?.teamTokensObserved === "number" ? event.data.teamTokensObserved : 0,
+        })
+      }
+    }
+    const split = state.budget.usage?.breakdown
+    const costObserved = state.budget.usage?.costObserved
+    const payload = (
+      counter: { count: number; chars: number } | undefined,
+    ): { count: number; chars: number; estimatedTokens: number } | undefined =>
+      counter ? { count: counter.count, chars: counter.chars, estimatedTokens: estimate(counter.chars) } : undefined
+    const briefs = payload(audit.briefs)
+    const notices = payload(audit.notices)
+    const messageDeliveries = payload(audit.messageDeliveries)
+    const toolResults = payload(audit.toolResults)
+    const totalChars =
+      (briefs?.chars ?? 0) + (notices?.chars ?? 0) + (messageDeliveries?.chars ?? 0) + (toolResults?.chars ?? 0)
+    const goalChars = JSON.stringify(state.goal).length
+    const taskChars = JSON.stringify(state.tasks).length
+    const storedMessageChars = state.messages.reduce((sum, message) => sum + message.text.length, 0)
+    const toolSchema = this.toolSchemaAudit
+    const sources: ContextCostAudit["sources"] = [
+      {
+        source: "system_prompt",
+        status: "unavailable",
+        detail: "OpenCode assembles its system prompt outside the plugin API; not exposed to plugins.",
+      },
+      {
+        source: "global_project_rules_agents_md",
+        status: "unavailable",
+        detail: "Global/project AGENTS.md loading is host-side; the plugin cannot inspect or count it.",
+      },
+      {
+        source: "host_tool_definitions",
+        status: "unavailable",
+        detail:
+          "The host tool registry and serialized per-session schema are not exposed; ctx.tool.transform only adds tools globally.",
+      },
+      {
+        source: "harmes_tool_descriptions",
+        status: toolSchema ? "exact" : "unavailable",
+        ...(toolSchema
+          ? { chars: toolSchema.descriptionChars, estimatedTokens: estimate(toolSchema.descriptionChars) }
+          : {}),
+        detail: toolSchema
+          ? `Plugin source descriptions for ${toolSchema.toolCount} tools (character count exact; token count estimated; not host-assembled prompt tokens).`
+          : "Tool schema counters were not configured in this runtime instance.",
+      },
+      {
+        source: "skills",
+        status: "unavailable",
+        detail: "The host skill loader decides which skill content enters a session; plugin API does not expose loaded skill text.",
+      },
+      {
+        source: "team_goal",
+        status: "exact",
+        chars: goalChars,
+        estimatedTokens: estimate(goalChars),
+        detail: "Stored goal/acceptance/constraints source bytes; brief/observe copies are counted separately.",
+      },
+      {
+        source: "team_tasks",
+        status: "estimated",
+        chars: taskChars,
+        estimatedTokens: estimate(taskChars),
+        detail: "Stored task source bytes; actual rendered tool output is counted under tool_results.",
+      },
+      {
+        source: "team_state_observations",
+        status: toolResults ? "exact" : "estimated",
+        chars: toolResults?.chars ?? 0,
+        estimatedTokens: toolResults?.estimatedTokens ?? 0,
+        detail: toolResults
+          ? "Rendered team_observe/team_result/team_status outputs are counted under tool_results; per-field prompt injection cannot be separated."
+          : "No team-state tool output characters recorded yet.",
+      },
+      {
+        source: "message_history",
+        status: "exact",
+        chars: storedMessageChars,
+        estimatedTokens: estimate(storedMessageChars),
+        detail: "Stored message text chars; synthetic delivery payloads are counted under message_deliveries.",
+      },
+      {
+        source: "team_briefs",
+        status: briefs ? "exact" : "estimated",
+        chars: briefs?.chars ?? 0,
+        estimatedTokens: briefs?.estimatedTokens ?? 0,
+        detail: briefs
+          ? `${briefs.count} brief delivery(ies) emitted by the plugin; exact characters, token estimate only.`
+          : "No brief delivery recorded yet.",
+      },
+      {
+        source: "team_notices",
+        status: notices ? "exact" : "estimated",
+        ...(notices ? { chars: notices.chars, estimatedTokens: notices.estimatedTokens } : { chars: 0, estimatedTokens: 0 }),
+        detail: notices
+          ? `${notices.count} notice delivery(ies); exact characters, token estimate only.`
+          : "No notice delivery recorded yet.",
+      },
+      {
+        source: "message_deliveries",
+        status: messageDeliveries ? "exact" : "estimated",
+        ...(messageDeliveries
+          ? { chars: messageDeliveries.chars, estimatedTokens: messageDeliveries.estimatedTokens }
+          : { chars: 0, estimatedTokens: 0 }),
+        detail: messageDeliveries
+          ? `${messageDeliveries.count} synthetic teammate message delivery(ies); exact characters, token estimate only.`
+          : "No teammate message delivery recorded yet.",
+      },
+      {
+        source: "tool_results",
+        status: toolResults ? "exact" : "estimated",
+        ...(toolResults ? { chars: toolResults.chars, estimatedTokens: toolResults.estimatedTokens } : { chars: 0, estimatedTokens: 0 }),
+        detail: toolResults
+          ? `${toolResults.count} Harmes tool result(s) observed in-process; exact characters, token estimate only.`
+          : "No Harmes tool result characters recorded yet.",
+      },
+      {
+        source: "generated_output",
+        status: split ? "exact" : "unavailable",
+        detail: split
+          ? `Host-reported observed growth: output ${split.output} + reasoning ${split.reasoning} tokens (exact).`
+          : "Host did not report a token breakdown.",
+      },
+    ]
+    return {
+      generatedAt: now,
+      exact: {
+        tokens: {
+          observed: state.budget.tokensObserved,
+          ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+          ...(typeof costObserved === "number"
+            ? {
+                costObserved,
+                costSource: "host_session_cost" as const,
+                costNote:
+                  "Host-reported Session.Info.cost only; some providers report 0 for unpriced/free models, so this is not independently verified pricing.",
+              }
+            : {}),
+        },
+        members: state.members.map((member) => {
+          const memberSplit = member.usage?.breakdown?.observed
+          return {
+            id: member.id,
+            sessionID: member.sessionID,
+            tokensObserved: member.usage?.tokensObserved ?? 0,
+            ...(memberSplit && breakdownSum(memberSplit) > 0 ? { breakdown: { ...memberSplit } } : {}),
+            ...(typeof member.usage?.costObserved === "number" ? { costObserved: member.usage.costObserved } : {}),
+            ...(member.usage?.samples !== undefined ? { samples: member.usage.samples } : {}),
+          }
+        }),
+        usageSamples,
+        usageSampleCount,
+        ...(truncated ? { usageSamplesTruncated: true } : {}),
+        modelCalls: {
+          status: "unavailable",
+          reason:
+            "The host exposes cumulative session tokens and usage.updated events, not per-request/model-call records; usage samples are not guaranteed to equal model call count.",
+        },
+        wallTimeMs: Math.max(0, (state.outcome?.decidedAt ?? now) - state.createdAt),
+        conversation: {
+          messages: state.messages.length,
+          readReceipts: state.messages.reduce((sum, message) => sum + (message.reads?.length ?? 0), 0),
+          events: state.events.length,
+        },
+        pluginPayloadChars: audit,
+      },
+      estimated: {
+        method: "chars_div_4_heuristic",
+        note: "Character counts are exact for plugin-emitted payloads; token estimates use chars/4 and are not tokenizer counts or actual prompt usage.",
+        pluginPayload: {
+          ...(briefs ? { briefs } : {}),
+          ...(notices ? { notices } : {}),
+          ...(messageDeliveries ? { messageDeliveries } : {}),
+          ...(toolResults ? { toolResults } : {}),
+          totalChars,
+          totalEstimatedTokens: estimate(totalChars),
+        },
+      },
+      sources,
+      unavailable: [
+        {
+          source: "host_system_prompt",
+          reason: "Not exposed through the plugin API; exact size/tokens cannot be observed here.",
+        },
+        {
+          source: "global_project_rules_agents_md",
+          reason: "Host-side file loading is not exposed; plugin cannot confirm whether or how much was injected.",
+        },
+        {
+          source: "loaded_skills",
+          reason: "Host skill loader contents/visibility are not exposed; plugin only knows it mentions skills in the brief.",
+        },
+        {
+          source: "host_serialized_tool_schemas",
+          reason: "Only plugin source descriptions are countable; host schema serialization/tokenization is not exposed.",
+        },
+        {
+          source: "per_model_call_usage_and_context_tokens",
+          reason: "Host reports cumulative session totals and usage events, not per-request prompt token composition or model-call count.",
+        },
+        {
+          source: "actual_wake_or_model_turn_count",
+          reason: "The host synthetic/delivery API does not report whether a delivery actually started a model turn; only delivery counts and characters are known.",
+        },
+        {
+          source: "true_tokenizer_counts_for_text_payloads",
+          reason: "No model tokenizer is available to the plugin; text payload token numbers are chars/4 estimates only.",
+        },
+        ...(typeof costObserved !== "number"
+          ? [{ source: "actual_currency_cost", reason: "Host did not report a numeric Session.Info.cost; no trusted pricing source applied." }]
+          : []),
+      ],
+    }
+  }
+
   /** Full final/current result for the manager: tasks, evidence, cost and collaboration facts. */
   async managerResult(teamID: string, sessionID: string): Promise<TeamResultView> {
     return this.tx(teamID, async (state, ev) => {
@@ -3102,6 +4750,9 @@ export class HarmesRuntime {
         status: state.status,
         ...(state.reason !== undefined ? { reason: state.reason } : {}),
         ...(state.reward !== undefined ? { reward: state.reward } : {}),
+        ...(state.outcome ? { outcome: state.outcome } : {}),
+        ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
+        contextCost: this.buildContextCostAudit(state),
         goal: state.goal,
         ...(state.manager ? { manager: this.managerInfo(state.manager) } : {}),
         members: state.members.map((member) => {
@@ -3113,6 +4764,8 @@ export class HarmesRuntime {
             status: member.status,
             tokensObserved: member.usage?.tokensObserved ?? 0,
             ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
+            ...(typeof member.usage?.costObserved === "number" ? { costObserved: member.usage.costObserved } : {}),
+            ...(member.failure ? { failure: { ...member.failure } } : {}),
           }
         }),
         tasks: state.tasks.map((task) => ({
@@ -3126,7 +4779,9 @@ export class HarmesRuntime {
           ...(task.evidence !== undefined ? { evidence: task.evidence } : {}),
           ...(task.verifiedBy !== undefined ? { verifiedBy: task.verifiedBy } : {}),
           ...(task.verifyEvidence !== undefined ? { verifyEvidence: task.verifyEvidence } : {}),
+          ...(task.closure !== undefined ? { closure: { ...task.closure } } : {}),
         })),
+        independentAcceptance: [...(state.independentAcceptance ?? [])],
         budget: {
           tokenBudget: state.budget.tokenBudget,
           tokensObserved: state.budget.tokensObserved,

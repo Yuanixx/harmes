@@ -1,212 +1,196 @@
 /**
- * Activity: merged timeline (task / message / lock / verify / budget / system / member / usage)
- * in stable team-sequence order. High-frequency usage.sampled rows are collapsed by default.
- * Messages show delivery and explicit read receipts separately; viewing never marks as read.
+ * Full activity screen: natural-language summaries in a flat timeline; expanding a row reveals
+ * the raw event, full message text and per-recipient delivery/read state. High-frequency usage
+ * samples are collapsed by default. Viewing or expanding never marks messages as read.
  */
 
-import { TERMINAL_NOTICE_NOTE, formatClock, formatInt, type ActivityItem, type ActivityKind, type ActivityView, type PanelSnapshot } from "../model.ts"
+import {
+  TERMINAL_NOTICE_NOTE,
+  activityPlainText,
+  formatClock,
+  formatRelativeTime,
+  type ActivityItem,
+  type ActivityView,
+  type PanelSnapshot,
+} from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, callout, card, emptyLine, metaText, sectionTitle, toneColor } from "./shared.ts"
-import { renderBudgetDetails } from "./budget.ts"
+import { divider, emptyLine, metaText, navRow, toneColor } from "./shared.ts"
 
-const KIND_TEXT: Record<ActivityKind, string> = {
-  task: "任务",
-  verify: "验证",
-  message: "消息",
-  lock: "协作锁",
-  budget: "预算",
-  system: "系统",
-  usage: "用量采样",
-  member: "成员",
+function plainToneColor(item: ActivityItem): string {
+  if (item.tone === "danger") return "status-danger"
+  if (item.tone === "success") return "status-success"
+  if (item.tone === "warning") return "status-warning"
+  return "text-base"
 }
 
-function renderActivityRow(ctx: RenderContext, item: ActivityItem, narrow: boolean): UiNode {
-  const { ui } = ctx
-  const children: UiNode[] = [
-    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
-      ui.text(`#${item.seq}`, { size: 12, color: "text-weaker", mono: true }),
-      ui.text(formatClock(item.at), { size: 12, color: "text-weaker", tabular: true }),
-      badge(ui, KIND_TEXT[item.kind] ?? item.kind, item.tone === "neutral" ? "neutral" : item.tone),
-      ui.text(item.title, { size: 13, weight: "medium", color: toneColor(item.tone), wrap: true, grow: 1 }),
-    ]),
+function renderExpanded(ctx: RenderContext, snapshot: PanelSnapshot, item: ActivityItem): UiNode {
+  const { ui, actions } = ctx
+  const nameOf = (id: string): string => snapshot.members.find((member) => member.id === id)?.name ?? id
+  const nodes: UiNode[] = [
+    ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }),
   ]
-  if (item.detail) {
-    children.push(ui.text(item.detail, { size: 12, color: "text-base", wrap: true, maxLines: narrow ? 5 : 3, selectable: true }))
-  }
   if (item.message) {
     const message = item.message
-    const deliveryTone = message.delivery.status === "failed" ? "danger" : message.delivery.status === "partial" ? "warning" : "neutral"
-    const readTone = message.read.readBy.length > 0 ? "success" : "warning"
-    children.push(
-      ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
-        ui.text(`${message.from} → ${message.to.join(", ")} · ${message.performative}`, { size: 12, color: "text-weak" }),
-        badge(ui, `送达：${message.delivery.label}`, deliveryTone),
-        badge(ui, message.read.label, readTone),
-      ]),
+    nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
+    const recipients = message.recipients.map((recipient) => {
+      const delivery =
+        recipient.delivery === "ok" ? "已送达" : recipient.delivery === "failed" ? "投递失败" : "投递未知"
+      const read = recipient.read ? "已读" : "未读"
+      return `${nameOf(recipient.memberID)}（${delivery}，${read}）`
+    })
+    if (recipients.length > 0) {
+      nodes.push(ui.text(`收件人：${recipients.join("、")}`, { size: 12, color: "text-weak", wrap: true }))
+    }
+    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · 已读：${message.read.label}`, {
+      size: 12,
+      color: "text-weaker",
+      wrap: true,
+    }))
+    if (message.refs.length > 0) {
+      nodes.push(ui.text(`引用：${message.refs.join("、")}`, { size: 12, color: "text-weaker", wrap: true }))
+    }
+    if (message.evidence) {
+      nodes.push(ui.text(`证据：${message.evidence}`, { size: 12, color: "text-weaker", mono: true, wrap: true, selectable: true }))
+    }
+  }
+  nodes.push(ui.text(`#${item.seq} · ${item.raw.type} · ${formatClock(item.at)}`, { size: 12, color: "text-weaker", mono: true, wrap: true }))
+  if (item.taskID) {
+    nodes.push(
+      navRow(ctx, {
+        label: `查看任务 ${item.taskID}`,
+        onPress: () => actions.openTask(item.taskID!),
+        py: 4,
+        children: [ui.text("查看任务", { size: 12, color: "text-weak", grow: 1 })],
+      }),
     )
-    if (message.read.readBy.length === 0) {
-      children.push(metaText(ui, "未收到已读回执：查看面板不会替成员标记已读。", { wrap: true }))
-    }
-    if (message.refs.length > 0 || message.evidence) {
-      children.push(metaText(ui, `关联：${[...message.refs, ...(message.evidence ? [message.evidence] : [])].join(" · ")}`, { wrap: true }))
-    }
   }
-  if (item.memberID || item.taskID) {
-    children.push(metaText(ui, [item.memberID ? `成员 ${item.memberID}` : "", item.taskID ? `任务 ${item.taskID}` : ""].filter(Boolean).join(" · ")))
-  }
-  return ui.frame(
-    {
-      w: "full",
-      direction: "col",
-      gap: 4,
-      pad: 8,
-      radius: 6,
-      fill: "surface-1",
-      border: "border-weak",
-      borderWidth: 1,
-    },
-    children,
-  )
+  return ui.col({ w: "full", gap: 3, pl: 14, pb: 4 }, nodes)
 }
 
-export function renderActivity(ctx: RenderContext, activityView: ActivityView, snapshot: PanelSnapshot): UiNode[] {
+function renderActivityRow(ctx: RenderContext, snapshot: PanelSnapshot, item: ActivityItem): UiNode {
   const { ui, view, actions, state } = ctx
-  const narrow = ctx.width < 480
-  const wide = ctx.width >= 900
-  const nodes: UiNode[] = []
-  const overview = ctx.state.view?.overview
-  const budget = overview?.budget
-
-  if (budget) {
-    nodes.push(
-      ui.collapsible(
-        {
-          w: "full",
-          title: "预算用量与明细分布",
-          open: state.budgetOpen,
-          icon: "window-analytics",
-          badge: `${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} · ${budget.percentLabel}`,
-          onToggle: view.Handler(() => actions.toggleBudget()),
-        },
-        [ui.col({ w: "full", gap: 8, pt: 8 }, renderBudgetDetails(ctx, budget))],
-      ),
-    )
-  }
-
-  if (state.refreshError) {
-    nodes.push(
-      callout(ui, "warning", [
-        ui.text(`增量刷新失败：${state.refreshError}`, { size: 12, color: "status-warning", wrap: true }),
-        metaText(ui, "当前显示的是上次成功读取的数据；可按「刷新」重试，面板不会自动轮询。"),
+  const expanded = state.expandedActivityKey === item.key
+  const plain = activityPlainText(item, snapshot)
+  const header = ui.frame(
+    {
+      w: "full",
+      direction: "row",
+      gap: 8,
+      align: "start",
+      py: 5,
+      px: 4,
+      radius: 6,
+      hover: "surface-hover",
+      focusable: true,
+      role: "button",
+      label: `${formatRelativeTime(item.at, state.clock)} ${plain}`,
+      onPress: view.Handler(() => actions.toggleActivityItem(item.key)),
+      ...(expanded ? { selected: true } : {}),
+    },
+    [
+      ui.col({ grow: 1, gap: 1 }, [
+        ui.text(plain, { size: 13, color: plainToneColor(item), wrap: true }),
       ]),
-    )
-  }
+      ui.text(formatRelativeTime(item.at, state.clock), {
+        size: 12,
+        color: "text-weaker",
+        noWrap: true,
+        minW: 44,
+        textAlign: "end",
+      }),
+    ],
+  )
+  if (!expanded) return header
+  return ui.col({ w: "full", gap: 2 }, [header, renderExpanded(ctx, snapshot, item)])
+}
 
-  const filterControls: UiNode[] = []
-  if (narrow) {
-    filterControls.push(
-      ui.select({
-        value: state.activityMember,
-        options: [{ value: "all", label: "全部成员" }, ...activityView.members.map((member) => ({ value: member.id, label: member.name }))],
-        onChange: view.Handler((ev) => actions.setActivityMember(ev.value ?? "all")),
-      }),
-      ui.select({
-        value: state.activityKind,
-        options: activityView.kinds.map((kind) => ({ value: kind.kind, label: kind.label })),
-        onChange: view.Handler((ev) => actions.setActivityKind((ev.value ?? "all") as ActivityKind | "all")),
-      }),
-    )
-  } else if (wide) {
-    filterControls.push(
-      ui.segmented({
-        items: [{ id: "all", label: "全部成员" }, ...activityView.members.map((member) => ({ id: member.id, label: member.name }))],
-        value: state.activityMember,
-        onChange: view.Handler((ev) => actions.setActivityMember(ev.value ?? "all")),
-      }),
-      ui.segmented({
-        items: activityView.kinds.map((kind) => ({ id: kind.kind, label: kind.label })),
-        value: state.activityKind,
-        onChange: view.Handler((ev) => actions.setActivityKind((ev.value ?? "all") as ActivityKind | "all")),
-      }),
-    )
-  } else {
-    filterControls.push(
-      ui.segmented({
-        items: [{ id: "all", label: "全部成员" }, ...activityView.members.map((member) => ({ id: member.id, label: member.name }))],
-        value: state.activityMember,
-        onChange: view.Handler((ev) => actions.setActivityMember(ev.value ?? "all")),
-      }),
-      ui.select({
-        value: state.activityKind,
-        options: activityView.kinds.map((kind) => ({ value: kind.kind, label: kind.label })),
-        onChange: view.Handler((ev) => actions.setActivityKind((ev.value ?? "all") as ActivityKind | "all")),
-      }),
-    )
-  }
+export function renderActivity(ctx: RenderContext, snapshot: PanelSnapshot): UiNode[] {
+  const { ui, view, actions, state } = ctx
+  const activity: ActivityView = ctx.state.view!.activity
+  const nodes: UiNode[] = []
+  const filtersActive = state.activityMember !== "all" || state.activityKind !== "all" || state.activityTaskID !== null
 
   nodes.push(
-    card(ui, { pad: 10, gap: 6 }, [
-      ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
-        ui.text(`动态 ${activityView.items.length} / ${activityView.allCount}`, { size: 13, weight: "semibold", color: "text-strong" }),
-        metaText(ui, "按团队序号升序稳定排列；同一序号只显示一次"),
-        ui.button({
-          text: state.showUsageSamples ? "隐藏用量采样" : `显示用量采样 (${activityView.hiddenUsageSamples})`,
-          variant: state.showUsageSamples ? "primary" : "ghost",
-          size: "small",
-          onPress: view.Handler(() => actions.toggleUsageSamples()),
+    ui.row(
+      { w: "full", align: "center", gap: 6, wrap: true },
+      [
+        ui.select({
+          w: 130,
+          value: state.activityMember,
+          options: [{ value: "all", label: "全部成员" }, ...activity.members.map((member) => ({ value: member.id, label: member.name }))],
+          onChange: view.Handler((ev) => actions.setActivityMember(ev.value ?? "all")),
         }),
-      ]),
-      ui.row({ w: "full", align: "center", gap: 8, wrap: true }, filterControls),
-      state.activityTaskID
-        ? ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
-            badge(ui, `任务筛选：${state.activityTaskID}`, "accent"),
-            ui.button({ text: "清除任务筛选", variant: "ghost", size: "small", onPress: view.Handler(() => actions.clearActivityTask()) }),
-          ])
-        : null,
-      activityView.hiddenUsageSamples > 0 && !state.showUsageSamples
-        ? metaText(ui, `已折叠 ${activityView.hiddenUsageSamples} 条高频 usage.sampled 采样（默认折叠，可按需展开）。`, { wrap: true })
-        : null,
-      state.eventsTruncated
-        ? metaText(ui, `仅加载最近的事件窗口（起始序号 > ${state.historyFloor}）；更早的历史未在面板中显示。`, { wrap: true })
-        : null,
-    ].filter((node): node is UiNode => node !== null)),
-  )
-
-  if (activityView.items.length === 0) {
-    nodes.push(
-      card(ui, { pad: 12, gap: 6 }, [
-        emptyLine(ui, activityView.allCount === 0 ? "该团队还没有事件记录。" : "当前筛选条件下没有事件。"),
-        activityView.allCount > 0
+        ui.select({
+          w: 120,
+          value: state.activityKind,
+          options: activity.kinds.map((kind) => ({ value: kind.kind, label: kind.label })),
+          onChange: view.Handler((ev) => actions.setActivityKind((ev.value ?? "all") as typeof state.activityKind)),
+        }),
+        activity.hiddenUsageSamples > 0
           ? ui.button({
-              text: "清除筛选",
+              text: `显示用量采样 (${activity.hiddenUsageSamples})`,
               variant: "ghost",
               size: "small",
-              onPress: view.Handler(() => {
-                actions.setActivityMember("all")
-                actions.setActivityKind("all")
-                actions.clearActivityTask()
-              }),
+              onPress: view.Handler(() => actions.toggleUsageSamples()),
             })
+          : state.showUsageSamples
+            ? ui.button({
+                text: "隐藏用量采样",
+                variant: "ghost",
+                size: "small",
+                pressed: true,
+                onPress: view.Handler(() => actions.toggleUsageSamples()),
+              })
+            : null,
+      ].filter((node): node is UiNode => node !== null),
+    ),
+  )
+
+  const visibleTotal = Math.max(0, activity.allCount - activity.hiddenUsageSamples)
+  const countText = filtersActive
+    ? `显示 ${activity.items.length} / 全部 ${visibleTotal} 条`
+    : `共 ${activity.items.length} 条活动`
+  nodes.push(
+    ui.row(
+      { w: "full", align: "center", gap: 6, wrap: true },
+      [
+        ui.text(countText, { size: 12, color: "text-weak", grow: 1 }),
+        state.activityTaskID
+          ? ui.text(`按任务 ${state.activityTaskID} 筛选`, { size: 12, color: "text-weaker" })
           : null,
-      ].filter((node): node is UiNode => node !== null)),
-    )
-  } else if (activityView.items.length > 60) {
-    const items = activityView.items
+        filtersActive
+          ? ui.button({ text: "清除筛选", variant: "ghost", size: "small", onPress: view.Handler(() => actions.clearActivityFilters()) })
+          : null,
+      ].filter((node): node is UiNode => node !== null),
+    ),
+  )
+  if (state.eventsTruncated) {
+    nodes.push(metaText(ui, `事件历史已截断，仅保留最近窗口（从 #${state.historyFloor} 起）。`, { wrap: true }))
+  }
+  nodes.push(metaText(ui, TERMINAL_NOTICE_NOTE, { wrap: true }))
+
+  if (activity.items.length === 0) {
+    nodes.push(emptyLine(ui, filtersActive ? "当前筛选下没有活动。" : "暂无活动。"))
+    return nodes
+  }
+
+  if (activity.items.length > 60) {
     nodes.push(
       ui.virtualList({
         w: "full",
-        count: items.length,
-        estimatedRowHeight: narrow ? 104 : 88,
-        version: `${state.revision}:${items.length}:${state.activityMember}:${state.activityKind}:${state.activityTaskID ?? ""}:${state.showUsageSamples}`,
-        rowKey: (index: number) => items[index].key,
-        gap: 4,
-        renderRow: (index: number) => renderActivityRow(ctx, items[index], narrow),
+        count: activity.items.length,
+        estimatedRowHeight: 44,
+        version: `${state.revision}:${state.expandedActivityKey ?? ""}:${ctx.width}`,
+        rowKey: (index) => activity.items[index].key,
+        renderRow: (index) => renderActivityRow(ctx, snapshot, activity.items[index]),
       }),
     )
-  } else {
-    nodes.push(ui.col({ w: "full", gap: 6 }, activityView.items.map((item) => renderActivityRow(ctx, item, narrow))))
+    return nodes
   }
 
-  nodes.push(metaText(ui, TERMINAL_NOTICE_NOTE + " 消息的「已送达」与「已读回执」分开显示；发送失败、部分送达与未收到回执各有文案。", { wrap: true }))
+  activity.items.forEach((item, index) => {
+    if (index > 0) nodes.push(divider(ui))
+    nodes.push(renderActivityRow(ctx, snapshot, item))
+  })
   return nodes
 }

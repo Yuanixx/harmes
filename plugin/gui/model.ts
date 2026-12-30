@@ -231,6 +231,40 @@ export function formatClock(at: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
+/** Short relative time for compact lists: 刚刚 / N 分前 / N 小时前 / N 天前. */
+export function formatRelativeTime(at: number, now: number): string {
+  if (!Number.isFinite(at) || at <= 0) return "—"
+  if (!Number.isFinite(now) || now <= 0) return formatClock(at)
+  const diff = Math.max(0, now - at)
+  const minute = 60_000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < minute) return "刚刚"
+  if (diff < hour) return `${Math.floor(diff / minute)} 分前`
+  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
+  return `${Math.floor(diff / day)} 天前`
+}
+
+/** Compact token figures for the home screen and sticky footer: 84,000 → 84k，180,500 → 180.5k. */
+export function formatCompactTokens(value: number): string {
+  if (!Number.isFinite(value)) return "0"
+  const safe = Math.max(0, value)
+  if (safe < 1000) return formatInt(safe)
+  const units: Array<{ size: number; suffix: string }> = [
+    { size: 1_000_000_000, suffix: "b" },
+    { size: 1_000_000, suffix: "m" },
+    { size: 1_000, suffix: "k" },
+  ]
+  for (const unit of units) {
+    if (safe >= unit.size) {
+      const scaled = Math.round((safe / unit.size) * 10) / 10
+      const text = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(1)
+      return `${text}${unit.suffix}`
+    }
+  }
+  return formatInt(safe)
+}
+
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—"
   if (ms < 1000) return `${Math.round(ms)}ms`
@@ -283,6 +317,134 @@ const STATUS_LABELS: Record<string, { label: string; tone: Tone }> = {
 export function statusView(status: string): { label: string; tone: Tone; terminal: boolean } {
   const meta = STATUS_LABELS[status] ?? { label: status || "未知", tone: "neutral" as Tone }
   return { ...meta, terminal: isTerminalStatus(status) }
+}
+
+// ------------------------------------------------------------------ session header entry indicator
+
+/** Native pill tones (contract 1.23 `UiPillProps.tone` / `ComposerPillView.tone`). */
+export type IndicatorTone = "accent" | "success" | "warning" | "danger"
+
+/** Plain shape the `session.header` slot pill renders; synchronous and render-safe. */
+export interface IndicatorPillView {
+  label: string
+  /** Shorter form for compact headers where the title needs room. */
+  shortLabel: string
+  icon: string
+  tone?: IndicatorTone
+  title: string
+}
+
+export const INDICATOR_ICON = "harmes:team"
+export const INDICATOR_BUDGET_WARN_RATIO = 0.8
+export const INDICATOR_BUDGET_DANGER_RATIO = 0.95
+
+/**
+ * Builds the compact status pill from `panelScope` teams for one session.
+ *
+ * - `null` hides the pill (no visible team, forbidden or offline).
+ * - `teams` arrives already scoped by `panelAccess(sessionID)` and sorted manager-first /
+ *   newest-first by the server, so `teams[0]` matches the panel's default team.
+ * - Priority: terminal states (预算耗尽 / 已取消 / 已完成) > 已暂停 > 成员异常 > 预算临近
+ *   > 待验证 > 疑似重叠 > 运行中. Only `panelScope` fields are read; no snapshot is fetched.
+ */
+export function buildIndicatorView(
+  teams: PanelTeamSummary[] | null | undefined,
+  options: { demo?: boolean } = {},
+): IndicatorPillView | null {
+  if (!Array.isArray(teams) || teams.length === 0) return null
+  const team = teams[0]
+  if (!team || typeof team !== "object") return null
+
+  const count = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+  const statusCode = typeof team.status === "string" ? team.status : ""
+  const status = statusView(statusCode)
+  const counts = team.counts && typeof team.counts === "object" ? team.counts : ({} as PanelTeamSummary["counts"])
+  const tasks = counts.tasks && typeof counts.tasks === "object" ? counts.tasks : ({} as PanelTeamSummary["counts"]["tasks"])
+  const budget = team.budget && typeof team.budget === "object" ? team.budget : ({} as PanelTeamSummary["budget"])
+
+  const totalTasks = count(tasks.total)
+  const verified = Math.min(totalTasks, count(tasks.verified))
+  const done = count(tasks.done)
+  const claimed = count(tasks.claimed)
+  const open = count(tasks.open)
+  const members = count(counts.members)
+  const online = Math.min(members, count(counts.online))
+  const overlaps = count(counts.overlaps)
+  const tokenBudget = count(budget.tokenBudget)
+  const tokensObserved = count(budget.tokensObserved)
+  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const percentLabel = formatPercent(ratio)
+  const overBudget = tokenBudget > 0 && tokensObserved > tokenBudget
+
+  let label: string
+  let shortLabel: string
+  let tone: IndicatorTone | undefined
+  if (statusCode === "budget_exhausted") {
+    label = "预算耗尽"
+    shortLabel = label
+    tone = "danger"
+  } else if (statusCode === "cancelled") {
+    label = "已取消"
+    shortLabel = label
+  } else if (statusCode === "completed") {
+    label = "已完成"
+    shortLabel = label
+    tone = "success"
+  } else if (statusCode === "paused") {
+    label = "已暂停"
+    shortLabel = label
+    tone = "warning"
+  } else if (members > 0 && online < members) {
+    label = `${online}/${members}`
+    shortLabel = label
+    tone = "danger"
+  } else if (tokenBudget > 0 && ratio >= INDICATOR_BUDGET_WARN_RATIO) {
+    label = `预算 ${percentLabel}`
+    shortLabel = percentLabel
+    tone = overBudget || ratio >= INDICATOR_BUDGET_DANGER_RATIO ? "danger" : "warning"
+  } else if (done > 0) {
+    label = `${online}人 · 待验证`
+    shortLabel = `待验证 ${done}`
+    tone = "warning"
+  } else if (overlaps > 0) {
+    label = `${online}人 · ${overlaps} 项重叠`
+    shortLabel = `重叠 ${overlaps}`
+    tone = "warning"
+  } else if (statusCode === "running") {
+    label = `${online}人 · ${verified}/${totalTasks}`
+    shortLabel = `${online}人`
+    tone = "accent"
+  } else {
+    label = status.label
+    shortLabel = label
+  }
+
+  const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, Math.max(1, max - 1))}…` : text)
+  const objectiveRaw = typeof team.objective === "string" ? team.objective.trim() : ""
+  const objective = objectiveRaw.length > 0 ? clip(objectiveRaw, 60) : "未命名目标"
+  const details: string[] = [status.label, `在线 ${online}/${members}`, `已验证 ${verified}/${totalTasks}`]
+  if (claimed > 0) details.push(`进行中 ${claimed}`)
+  if (open > 0) details.push(`待认领 ${open}`)
+  if (done > 0) details.push(`待验证 ${done}`)
+  if (overlaps > 0) details.push(`疑似重叠 ${overlaps} 项（仅提醒）`)
+  if (members > 0 && online < members) details.push(`离线 ${members - online} 人`)
+  if (tokenBudget > 0) {
+    details.push(`Token 预算 ${percentLabel}（${formatInt(tokensObserved)}/${formatInt(tokenBudget)}）${overBudget ? "，已超额" : ""}`)
+  }
+  if (statusCode === "paused" && typeof team.reason === "string" && team.reason.trim().length > 0) {
+    details.push(`原因 ${clip(team.reason.trim(), 40)}`)
+  }
+  if (teams.length > 1) details.push(`另有 ${teams.length - 1} 个团队可见`)
+
+  const baseTitle = `Harmes 团队 · ${objective} · ${details.join(" · ")} · 点击查看或收起团队面板`
+  return {
+    label: options.demo ? `演示 · ${label}` : label,
+    shortLabel: options.demo ? `演示 · ${shortLabel}` : shortLabel,
+    icon: INDICATOR_ICON,
+    ...(tone ? { tone } : {}),
+    title: options.demo ? `演示数据（离线夹具） · ${baseTitle}` : baseTitle,
+  }
 }
 
 const MEMBER_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -916,13 +1078,15 @@ export function diagnose(snapshot: PanelSnapshot, events: PanelEvent[]): Diagnos
 
 // ------------------------------------------------------------------ attention (top 3)
 
+export type AttentionScreen = "home" | "member" | "tasks" | "activity" | "acceptance" | "resources" | "goal" | "issues"
+
 export interface AttentionItem {
   id: string
   severity: Severity
   tone: Tone
   title: string
   detail: string
-  target?: { view: "overview" | "tasks" | "activity" | "results"; id?: string }
+  target?: { screen: AttentionScreen; id?: string }
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2, info: 3 }
@@ -942,7 +1106,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         tone: "danger",
         title: "疑似全员鉴权失败",
         detail: diagnostic.detail,
-        target: { view: "activity" },
+        target: { screen: "issues" },
       })
     }
     if (diagnostic.kind === "terminal_delivery") {
@@ -952,7 +1116,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         tone: "danger",
         title: "终态结果投递失败",
         detail: diagnostic.detail,
-        target: { view: "results" },
+        target: { screen: "goal" },
       })
     }
   }
@@ -966,9 +1130,9 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
       title: label,
       detail:
         budget.exhaustion?.trigger === "messages"
-          ? `消息 ${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}，已超过上限；终态 reward ${snapshot.reward ?? 0}。`
-          : `已用 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}；终态 reward ${snapshot.reward ?? 0}。`,
-      target: { view: "activity", id: "budget" },
+          ? `消息 ${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}，已超过上限。`
+          : `已用 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}。`,
+      target: { screen: "resources" },
     })
   } else if (budget.warning) {
     items.push({
@@ -977,7 +1141,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
       tone: budget.warning.level === "strong" ? "danger" : "warning",
       title: budget.warning.level === "strong" ? "预算即将耗尽" : "预算已用超过 80%",
       detail: budget.warning.text,
-      target: { view: "activity", id: "budget" },
+      target: { screen: "resources" },
     })
   }
 
@@ -990,21 +1154,27 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         severity: allOffline ? "high" : "medium",
         tone: allOffline ? "danger" : "warning",
         title: allOffline ? "全部成员离线" : `${offline.length} 名成员离线`,
-        detail: `离线成员：${offline.map((member) => `${member.name} (${member.id})`).join("、")}。离线成员无法行动或接收任务，负责人离线时其任务仍保持原状态。`,
-        target: { view: "overview" },
+        detail: `离线成员：${offline.map((member) => member.name).join("、")}。离线成员无法行动或接收任务，负责人离线时其任务仍保持原状态。`,
+        target: { screen: "member", id: offline[0].id },
       })
     }
   }
 
   if (snapshot.overlaps.length > 0 && !status.terminal) {
-    const pairs = snapshot.overlaps.map((overlap) => `${overlap.a} ↔ ${overlap.b}`).join("、")
+    const pairText = snapshot.overlaps
+      .map((overlap) => {
+        const titleA = overlap.titles.a || snapshot.tasks.find((task) => task.id === overlap.a)?.title || overlap.a
+        const titleB = overlap.titles.b || snapshot.tasks.find((task) => task.id === overlap.b)?.title || overlap.b
+        return `「${titleA}」与「${titleB}」`
+      })
+      .join("、")
     items.push({
       id: "overlap:active",
       severity: "medium",
       tone: "warning",
       title: "疑似重复工作",
-      detail: `任务 ${pairs} 标题/路径高度相似（启发式提醒，仅作提醒，不会自动取消、合并或重分配）。`,
-      target: { view: "tasks", id: snapshot.overlaps[0].a },
+      detail: `任务 ${pairText} 标题/路径高度相似（仅作提醒，不会自动取消、合并或重分配）。`,
+      target: { screen: "tasks", id: snapshot.overlaps[0].a },
     })
   }
 
@@ -1012,13 +1182,14 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
     ? []
     : snapshot.tasks.filter((task) => task.status === "claimed" && task.owner && snapshot.members.find((m) => m.id === task.owner)?.status === "offline")
   if (offlineOwnerTasks.length > 0) {
+    const ownerName = (owner?: string): string => snapshot.members.find((member) => member.id === owner)?.name ?? owner ?? "?"
     items.push({
       id: "tasks:owner_offline",
       severity: "medium",
       tone: "warning",
       title: "任务负责人离线",
-      detail: offlineOwnerTasks.map((task) => `${task.id}（${task.owner}）`).join("、") + " 仍处于进行中；需要管理器决定后续处理。",
-      target: { view: "tasks", id: offlineOwnerTasks[0].id },
+      detail: offlineOwnerTasks.map((task) => `「${task.title}」（${ownerName(task.owner)}）`).join("、") + " 仍处于进行中；需要管理器决定后续处理。",
+      target: { screen: "tasks", id: offlineOwnerTasks[0].id },
     })
   }
 
@@ -1030,8 +1201,8 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         severity: "medium",
         tone: "warning",
         title: `${unfinished.length} 项任务未通过验证`,
-        detail: `未验证任务：${unfinished.map((task) => `${task.id}（${taskStatusView(task.status).label}）`).join("、")}。`,
-        target: { view: "results" },
+        detail: `未验证任务：${unfinished.map((task) => `「${task.title}」（${taskStatusView(task.status).label}）`).join("、")}。`,
+        target: { screen: "tasks" },
       })
     }
     if (snapshot.manager && snapshot.resultDelivery?.deliveredAt === undefined && !snapshot.resultDelivery?.error) {
@@ -1040,8 +1211,8 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         severity: "medium",
         tone: "warning",
         title: "终态结果尚未送达管理器",
-        detail: "团队已到终态，但尚无 resultDeliveredAt 记录；结果仍保存在团队状态中。",
-        target: { view: "results" },
+        detail: "团队已到终态，但尚无送达记录；结果仍保存在团队状态中。",
+        target: { screen: "goal" },
       })
     }
     if (snapshot.independentAcceptance.length === 0) {
@@ -1051,7 +1222,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         tone: "neutral",
         title: "尚无独立验收记录",
         detail: "团队终态与成员互验不能替代独立交付验收；当前没有外部验收记录。",
-        target: { view: "results" },
+        target: { screen: "acceptance" },
       })
     }
   } else {
@@ -1063,7 +1234,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
         tone: "neutral",
         title: `${awaiting} 项任务等待其他成员验证`,
         detail: "只有其他成员才能验证；未验证任务不计入已完成。",
-        target: { view: "tasks" },
+        target: { screen: "tasks" },
       })
     }
   }
@@ -1073,9 +1244,9 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
       id: "manager:absent",
       severity: "info",
       tone: "neutral",
-      title: "旧版 / RPC 团队没有管理器会话",
-      detail: "该团队不是通过 team_create 创建，没有 manager.sessionID；终态结果不会回传给某个管理器会话。",
-      target: { view: "results" },
+      title: "没有关联的管理器会话",
+      detail: "该团队不是通过 team_create 创建，没有管理器会话；终态结果不会回传给某个管理器会话。",
+      target: { screen: "goal" },
     })
   }
 
@@ -1090,6 +1261,12 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
 
 export type ActivityKind = "task" | "message" | "lock" | "verify" | "budget" | "system" | "usage" | "member"
 
+export interface ActivityMessageRecipient {
+  memberID: string
+  delivery: "ok" | "failed" | "unknown"
+  read: boolean
+}
+
 export interface ActivityMessageInfo {
   from: string
   to: string[]
@@ -1099,6 +1276,7 @@ export interface ActivityMessageInfo {
   evidence?: string
   delivery: { status: "delivered" | "failed" | "partial" | "unknown"; label: string; failed: string[] }
   read: { readBy: string[]; label: string }
+  recipients: ActivityMessageRecipient[]
 }
 
 export interface ActivityItem {
@@ -1249,6 +1427,21 @@ function messageInfoFor(
     readBy,
     label: readBy.length === 0 ? "未收到已读回执" : `已读回执：${readBy.join(", ")}`,
   }
+  // Per-recipient send/delivery/read state for broadcast and multi-recipient messages.
+  const recipientIDs = [...new Set([...to, ...failed])]
+  const recipients: ActivityMessageRecipient[] = recipientIDs.map((memberID) => ({
+    memberID,
+    delivery: failed.includes(memberID)
+      ? "failed"
+      : snapshotMessage?.deliveries
+        ? deliveryOk.includes(memberID)
+          ? "ok"
+          : "unknown"
+        : delivered.includes(memberID)
+          ? "ok"
+          : "unknown",
+    read: readBy.includes(memberID),
+  }))
   return {
     from,
     to,
@@ -1258,6 +1451,7 @@ function messageInfoFor(
     ...(snapshotMessage?.evidence ? { evidence: snapshotMessage.evidence } : {}),
     delivery,
     read,
+    recipients,
   }
 }
 
@@ -1406,13 +1600,182 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
 export function buildActivityItems(snapshot: PanelSnapshot, events: PanelEvent[]): ActivityItem[] {
   const sorted = [...events].sort((a, b) => a.seq - b.seq)
   const seen = new Set<number>()
+  const seenMessages = new Set<string>()
   const items: ActivityItem[] = []
   for (const event of sorted) {
     if (seen.has(event.seq)) continue
     seen.add(event.seq)
-    items.push(describeEvent(event, snapshot, sorted))
+    const item = describeEvent(event, snapshot, sorted)
+    // One broadcast is one entry even when several events reference the same message id.
+    if (event.type === "message" && item.messageID) {
+      if (seenMessages.has(item.messageID)) continue
+      seenMessages.add(item.messageID)
+    }
+    items.push(item)
   }
   return items
+}
+
+/** Events worth surfacing in the home screen's short "最近活动" list (progress and collaboration). */
+const HOME_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
+  "team.created",
+  "team.bootstrapped",
+  "team.completed",
+  "team.cancelled",
+  "team.paused",
+  "team.resumed",
+  "team.result_delivered",
+  "team.result_delivery_failed",
+  "goal.updated",
+  "task.created",
+  "task.claimed",
+  "task.released",
+  "task.completed",
+  "task.verified",
+  "message",
+  "budget.exhausted",
+])
+
+export function isHomeActivity(item: ActivityItem): boolean {
+  return HOME_ACTIVITY_TYPES.has(item.type)
+}
+
+const MESSAGE_VERBS: Record<string, string> = {
+  handoff: "交接给",
+  broadcast: "通知",
+  finding: "反馈给",
+  question: "询问",
+  answer: "回复",
+  request: "请求",
+  message: "发给",
+}
+
+/**
+ * Natural-language one-line summary for default surfaces. Raw technical titles/details stay on
+ * `ActivityItem` and are shown only when a row is expanded or in the full activity screen.
+ */
+export function activityPlainText(item: ActivityItem, snapshot: PanelSnapshot): string {
+  const nameOf = (id: string | undefined, fallback = "系统"): string => {
+    if (!id) return fallback
+    return snapshot.members.find((member) => member.id === id)?.name ?? id
+  }
+  const taskOf = (id: string | undefined): string => {
+    if (!id) return ""
+    return snapshot.tasks.find((task) => task.id === id)?.title ?? `任务 ${id}`
+  }
+  const clip = (text: string, max: number): string => {
+    const clean = text.replace(/\s+/g, " ").trim()
+    if (!clean) return ""
+    return clean.length > max ? `${clean.slice(0, Math.max(1, max - 1))}…` : clean
+  }
+  // Default surfaces use natural language: raw task ids like "t3" stay in expanded details.
+  const plainBody = (text: string): string =>
+    text.replace(/[ \t]*(?<![A-Za-z0-9])t\d+(?![A-Za-z0-9])[ \t]*/gi, "对应任务")
+  const data = isRecord(item.raw.data) ? item.raw.data : {}
+  const actor = nameOf(item.memberID)
+  switch (item.type) {
+    case "team.created":
+      return "团队已创建"
+    case "team.bootstrapped":
+      return "团队目标已同步给成员"
+    case "team.completed":
+      return "团队完成了全部任务"
+    case "team.cancelled":
+      return "团队已取消"
+    case "team.paused":
+      return "团队已暂停"
+    case "team.resumed":
+      return "团队已恢复"
+    case "team.result_delivered":
+      return "结果已送达管理者会话"
+    case "team.result_delivery_failed":
+      return "结果投递失败"
+    case "team.result_delivery_deferred":
+      return "结果投递稍后进行"
+    case "goal.updated":
+      return "团队目标已更新"
+    case "task.created":
+      return `${actor} 创建任务「${clip(toStr(data.title, taskOf(item.taskID)), 26)}」`
+    case "task.claimed":
+      return `${actor} 认领了「${clip(taskOf(item.taskID), 26)}」`
+    case "task.completed":
+      return `${actor} 完成了「${clip(taskOf(item.taskID), 26)}」`
+    case "task.verified":
+      return `${actor} 验证了「${clip(taskOf(item.taskID), 26)}」`
+    case "task.released":
+      return `${actor} 放回了「${clip(taskOf(item.taskID), 26)}」`
+    case "task.overlap_suspected": {
+      const overlaps = Array.isArray(data.overlaps) ? data.overlaps.filter(isRecord) : []
+      const first = overlaps[0]
+      if (first) {
+        const titles = isRecord(first.titles) ? first.titles : {}
+        const titleA = toStr(titles.a, taskOf(toStr(first.a)))
+        const titleB = toStr(titles.b, taskOf(toStr(first.b)))
+        return `「${clip(titleA, 18)}」与「${clip(titleB, 18)}」可能重复（仅提醒）`
+      }
+      return "发现可能重复的任务（仅提醒）"
+    }
+    case "message": {
+      const message = item.message
+      if (!message) return "发送了一条消息"
+      const verb = MESSAGE_VERBS[message.performative] ?? "发给"
+      const toNames = message.to.map((id) => nameOf(id)).join("、") || "团队"
+      const body = message.text.startsWith("(") ? "" : clip(plainBody(message.text), 36)
+      return `${nameOf(message.from)} ${verb} ${toNames}${body ? `：${body}` : ""}`
+    }
+    case "message.delivery_failed":
+      return `${actor} 的消息发送失败`
+    case "message.read":
+      return `${actor} 已读消息`
+    case "file.locked":
+      return `${actor} 开始处理 ${toStr(data.path, "工作文件")}`
+    case "file.unlocked":
+      return `${actor} 释放了 ${toStr(data.path, "工作文件")}`
+    case "file.lock_transferred":
+      return `${nameOf(toStr(data.from))} 把 ${toStr(data.path, "工作文件")} 交给了 ${nameOf(toStr(data.to))}`
+    case "file.locks_cleared":
+      return "工作文件占用已清理"
+    case "budget.exhausted":
+      return "团队预算已耗尽"
+    case "usage.sampled":
+      return "记录了一次用量变化"
+    case "usage.baseline_established":
+      return "开始记录用量"
+    case "usage.rollback":
+      return "用量读数回退，累计保持不变"
+    case "usage.sample_failed":
+      return "用量读取失败"
+    case "usage.sample_recovered":
+      return "用量读取恢复"
+    case "usage.ledger_adopted":
+      return "用量记录已迁移"
+    case "member.busy":
+      return `${actor} 开始工作`
+    case "member.idle":
+      return `${actor} 空闲下来`
+    case "member.offline":
+      return `${actor} 离线`
+    case "member.interrupted":
+      return `${actor} 被中断`
+    case "member.resumed":
+      return `${actor} 恢复工作`
+    case "member.idle_wake":
+      return `${actor} 被唤醒查看待办`
+    case "notice.rate_limited":
+      return "通知发送稍作等待"
+    case "notice.coalesced":
+      return "多条通知合并发送"
+    case "notice.deduplicated":
+      return "重复通知已合并"
+    case "notice.delivery_failed":
+      return "通知发送失败"
+    case "brief.delivery_failed":
+      return "团队简报发送失败"
+    case "state.migrated":
+      return "团队状态已迁移"
+    default:
+      return item.title || item.type
+  }
 }
 
 export interface ActivityFilter {
@@ -1436,7 +1799,7 @@ const KIND_LABELS: Array<{ kind: ActivityKind | "all"; label: string }> = [
   { kind: "task", label: "任务" },
   { kind: "verify", label: "验证" },
   { kind: "message", label: "消息" },
-  { kind: "lock", label: "协作锁" },
+  { kind: "lock", label: "文件占用" },
   { kind: "budget", label: "预算" },
   { kind: "member", label: "成员" },
   { kind: "system", label: "系统" },
@@ -1450,7 +1813,13 @@ export function buildActivity(snapshot: PanelSnapshot, events: PanelEvent[], fil
     if (item.type === "usage.sampled" && !filter.showUsageSamples) return false
     if (filter.kind && filter.kind !== "all" && item.kind !== filter.kind) return false
     if (filter.type && item.type !== filter.type) return false
-    if (filter.memberID && item.memberID !== filter.memberID) return false
+    if (filter.memberID && item.memberID !== filter.memberID) {
+      // A member's activity includes messages they sent or received, not just events they authored.
+      const participated = item.message
+        ? item.message.from === filter.memberID || item.message.to.includes(filter.memberID)
+        : false
+      if (!participated) return false
+    }
     if (filter.taskID && item.taskID !== filter.taskID) return false
     return true
   })
@@ -1635,7 +2004,7 @@ export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = 
       total,
       note:
         total === 0
-          ? "Harmes 未记录独立验收；团队状态、reward 与成员互验都不能替代独立交付验收。"
+          ? "Harmes 未记录独立验收；团队状态与成员互验都不能替代独立交付验收。"
           : "独立验收记录来自外部验收器；与团队执行结论分开展示，二者可以不同。",
     },
     resource,
@@ -1739,7 +2108,7 @@ export function buildOverview(snapshot: PanelSnapshot, events: PanelEvent[] = []
     budget: buildBudget(snapshot, events),
     overlaps: snapshot.overlaps,
     diagnostics: diagnose(snapshot, events),
-    recent: activity.items.filter((item) => item.important).slice(-6),
+    recent: activity.items.filter(isHomeActivity).slice(-6),
     terminalKey: status.terminal ? `${snapshot.teamID}:terminal:${snapshot.status}` : "",
   }
 }
@@ -2112,6 +2481,49 @@ function toLoadError(error: { code: string; message: string }): LoadState<never>
     return { status: "forbidden", code: error.code, message: error.message }
   }
   return { status: "error", code: error.code, message: error.message }
+}
+
+export interface RpcHostResponse {
+  ok?: boolean
+  status?: number
+  json?: unknown
+  text?: string
+  error?: string
+}
+
+/**
+ * Normalizes a host `Server.RpcAsync` response into the plugin RPC handler result.
+ *
+ * The HTTP endpoint wraps handler output as `{ output: <result> }`; depending on the host
+ * build `ServerResponse.json` may expose that envelope unchanged or already unwrapped. Both
+ * shapes are accepted so the panel does not fail with "无法识别的响应" on a valid `{ output }`.
+ */
+export function decodeRpcResponse(res: RpcHostResponse | null | undefined): unknown {
+  if (!res || typeof res !== "object") {
+    return { ok: false, error: { code: "rpc_bad_response", message: "RPC 返回了无法识别的响应" } }
+  }
+  if (res.ok === false) {
+    const detail = toStr(res.error || res.text || "RPC 调用失败").trim().slice(0, 200) || "RPC 调用失败"
+    return {
+      ok: false,
+      error: {
+        code: `rpc_http_${res.status || "error"}`,
+        message: res.status ? `HTTP ${res.status}：${detail}` : detail,
+      },
+    }
+  }
+  const body = res.json
+  if (isRecord(body)) {
+    if (isRecord(body.output)) return body.output
+    return body
+  }
+  return {
+    ok: false,
+    error: {
+      code: "rpc_bad_response",
+      message: res.text ? `RPC 返回了无法识别的响应：${toStr(res.text).slice(0, 200)}` : "RPC 返回了无法识别的响应",
+    },
+  }
 }
 
 /**

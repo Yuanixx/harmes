@@ -81,8 +81,15 @@ export interface HarmesInstallOptions {
   noticeCoalesceMs?: number
   noticeMinIntervalMs?: number
   maxNoticeDeliveriesPerMinute?: number
+  /** Stall handling (defaults: remind after 120s, fail after 600s; 0 disables). */
+  stallNoticeMs?: number
+  stallAbortMs?: number
   /** Grace window after claiming a result delivery before re-reading the claim (default 20ms). */
   resultDeliverySettleMs?: number
+  /** Usage quiet window before a finalizing team may settle (ms, default 1000). */
+  finalizationQuietMs?: number
+  /** Maximum time in finalizing before settlement fails as unconfirmed (ms, default 10000). */
+  finalizationTimeoutMs?: number
 }
 
 export interface HarmesInstallHandle {
@@ -155,6 +162,19 @@ export function tokenBreakdown(tokens: unknown): TokenBreakdown | undefined {
   }
 }
 
+/** Normalises `Session.Info.cost` (number or `{ amount }`/`{ value }` money shape) to a finite non-negative number. */
+export function numericCost(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw
+  if (typeof raw === "object" && raw !== null) {
+    const record = raw as Record<string, unknown>
+    for (const key of ["amount", "value"]) {
+      const value = record[key]
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value
+    }
+  }
+  return undefined
+}
+
 /** `Session.create` takes a `Location.Ref` (`{ directory, workspaceID? }`), not a full `Location.Info`. */
 function toLocationRef(location: unknown): Record<string, unknown> | undefined {
   if (typeof location !== "object" || location === null) return undefined
@@ -194,7 +214,38 @@ export function resolveOptions(
   nonNegative("noticeMinIntervalMs")
   nonNegative("maxNoticeDeliveriesPerMinute")
   nonNegative("resultDeliverySettleMs")
+  nonNegative("stallNoticeMs")
+  nonNegative("stallAbortMs")
+  nonNegative("finalizationQuietMs")
+  positive("finalizationTimeoutMs")
   return { ...out, ...explicit }
+}
+
+/** Extracts a short failure/reason string from a host session event without assuming one shape. */
+function failureInfo(data: Record<string, unknown> | undefined): { error?: string; message?: string; reason?: string } {
+  if (!data) return {}
+  const pick = (value: unknown, depth: number, out: string[]): void => {
+    if (typeof value === "string") {
+      if (value.trim()) out.push(value.trim())
+      return
+    }
+    if (!value || typeof value !== "object" || depth <= 0) return
+    const record = value as Record<string, unknown>
+    for (const key of ["message", "data", "cause", "error", "reason", "code", "name"]) {
+      if (record[key] !== undefined) pick(record[key], depth - 1, out)
+    }
+  }
+  const out: { error?: string; message?: string; reason?: string } = {}
+  if (data.error !== undefined) {
+    const parts: string[] = []
+    pick(data.error, 3, parts)
+    const text = [...new Set(parts)].join(" ").slice(0, 500)
+    if (text) out.error = text
+  }
+  if (typeof data.message === "string" && data.message.trim()) out.message = data.message.slice(0, 500)
+  if (typeof data.reason === "string" && data.reason.trim()) out.reason = data.reason.slice(0, 500)
+  if (!out.error && out.message) out.error = out.message
+  return out
 }
 
 const MEMBER_EVENTS = [
@@ -326,11 +377,12 @@ export async function installHarmes(
       return sumTokens(info?.tokens)
     },
     async usageDetail(sessionID) {
-      const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown } | undefined
+      const info = (await ctx.session.get({ sessionID })) as { tokens?: unknown; cost?: unknown } | undefined
       const total = sumTokens(info?.tokens)
       if (total === undefined) return undefined
       const breakdown = tokenBreakdown(info?.tokens)
-      return { total, ...(breakdown ? { breakdown } : {}) }
+      const cost = numericCost(info?.cost)
+      return { total, ...(breakdown ? { breakdown } : {}), ...(cost !== undefined ? { cost } : {}) }
     },
     async sessionInfo(sessionID) {
       // Best effort: Session.Info carries `agent` (the model follows the agent config); some hosts
@@ -360,7 +412,16 @@ export async function installHarmes(
     noticeMinIntervalMs: effective.noticeMinIntervalMs ?? 500,
     maxNoticeDeliveriesPerMinute: effective.maxNoticeDeliveriesPerMinute ?? 20,
     ...(effective.resultDeliverySettleMs !== undefined ? { resultDeliverySettleMs: effective.resultDeliverySettleMs } : {}),
+    ...(effective.stallNoticeMs !== undefined ? { stallNoticeMs: effective.stallNoticeMs } : {}),
+    ...(effective.stallAbortMs !== undefined ? { stallAbortMs: effective.stallAbortMs } : {}),
+    ...(effective.finalizationQuietMs !== undefined ? { finalizationQuietMs: effective.finalizationQuietMs } : {}),
+    ...(effective.finalizationTimeoutMs !== undefined ? { finalizationTimeoutMs: effective.finalizationTimeoutMs } : {}),
   })
+  try {
+    await runtime.restoreWatchdogs()
+  } catch {
+    // watchdog restoration must never prevent the plugin from loading
+  }
 
   // Keep member status truthful from real session lifecycle events (best effort: the host may not
   // expose an event stream, in which case status stays driven by task actions alone).
@@ -369,7 +430,7 @@ export async function installHarmes(
     void (async () => {
       try {
         for await (const event of ctx.event!.subscribe({ types: MEMBER_EVENTS, signal: monitorAbort.signal })) {
-          const data = (event?.data as { sessionID?: unknown; tokens?: unknown } | undefined) ?? undefined
+          const data = (event?.data as { sessionID?: unknown; tokens?: unknown; [key: string]: unknown } | undefined) ?? undefined
           const sessionID = data?.sessionID
           if (typeof sessionID !== "string" || typeof event?.type !== "string") continue
           try {
@@ -378,7 +439,7 @@ export async function installHarmes(
               if (total !== undefined) await runtime.noteUsage(sessionID, total, tokenBreakdown(data?.tokens))
               continue
             }
-            await runtime.noteSessionEvent(event.type, sessionID)
+            await runtime.noteSessionEvent(event.type, sessionID, failureInfo(data))
           } catch {
             // activity/usage tracking must never break the event loop
           }
@@ -510,6 +571,10 @@ export async function installHarmes(
     maxMaxMessages: effective.maxMaxMessagesPerTeam ?? 1000,
     maxActiveTeams: effective.maxActiveTeamsPerSession ?? 1,
   })
+  runtime.configureContextAudit({
+    toolCount: specs.length,
+    descriptionChars: specs.reduce((sum, spec) => sum + spec.description.length, 0),
+  })
   const toolNames: string[] = []
   await ctx.tool.transform((editor) => {
     for (const spec of specs) {
@@ -543,12 +608,29 @@ export async function installHarmes(
               return toolFailure("permission_denied", error instanceof Error ? error.message : String(error))
             }
           }
+          const hintTeamID = (() => {
+            const v = value && typeof value === "object" ? (value as Record<string, unknown>) : undefined
+            if (typeof v?.teamID === "string") return v.teamID
+            return undefined
+          })()
           try {
             const result = await spec.run(value, context.sessionID, { agent: context.agent })
+            const out = result.output as Record<string, unknown> | undefined
+            const nested = out?.result && typeof out.result === "object" ? (out.result as Record<string, unknown>) : undefined
+            const nestedState = out?.state && typeof out.state === "object" ? (out.state as Record<string, unknown>) : undefined
+            const resultTeamID =
+              (typeof out?.teamID === "string" ? out.teamID : undefined) ??
+              (typeof nested?.teamID === "string" ? nested.teamID : undefined) ??
+              (typeof nestedState?.id === "string" ? nestedState.id : undefined)
+            await runtime.noteToolOutput(context.sessionID, result.content.length, hintTeamID ?? resultTeamID)
             return { output: { ok: true, ...result.output }, content: result.content }
           } catch (error) {
-            if (error instanceof TeamError) return toolFailure(error.code, error.message)
-            return toolFailure("internal", error instanceof Error ? error.message : String(error))
+            const failure =
+              error instanceof TeamError
+                ? toolFailure(error.code, error.message)
+                : toolFailure("internal", error instanceof Error ? error.message : String(error))
+            await runtime.noteToolOutput(context.sessionID, failure.content.length, hintTeamID)
+            return failure
           }
         },
       })

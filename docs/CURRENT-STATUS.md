@@ -180,9 +180,9 @@ Harmes 团队运行时**（TypeScript，零依赖，23 个 `team_*` 工具 + 12 
 ## 八、可复核命令
 
 ```bash
-cd E:/hermes/plugin && node --test test/*.test.ts            # tests 95, pass 95（plugin 26 + budget 15 + v041 6 + panel 19 + gui-controller 12 + gui-render 17）
-cd E:/hermes && node tools/panel-demo/build.mjs --check      # 离线原型 bundle 最新（11 模块）
-cd E:/hermes && node tools/panel-demo/verify.mjs             # 离线原型（演示数据）CDP 交互检查 19/19 + 截图 docs/assets/panel/
+cd E:/hermes/plugin && node --test test/*.test.ts            # tests 120, pass 120（含 GUI 面板：controller/render/layout/indicator）
+cd E:/hermes && node tools/panel-demo/build.mjs --check      # 离线原型 bundle 最新（16 模块）
+cd E:/hermes && node tools/panel-demo/verify.mjs             # 离线原型（演示数据）CDP 交互检查 20/20 + 截图 docs/assets/panel/
 cd E:/hermes && node tools/skills/sync.mjs --check --global  # skills 源与仓库/全局副本一致
 cd E:/hermes && node --test tools/first-task/*.test.ts       # tests 6, pass 6
 cd E:/hermes && node tools/first-task/dryrun.ts              # dryrun OK · completed · reward=1 · tokensObserved=3930 · ACCEPTED(6/6) · negative rejected · 7 文件证据包

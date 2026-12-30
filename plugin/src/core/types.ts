@@ -18,11 +18,117 @@ export type Performative =
   | "share"
   | "accept"
 
-export type TeamStatus = "running" | "paused" | "completed" | "cancelled" | "budget_exhausted" | "failed"
+export type TeamStatus =
+  | "running"
+  | "paused"
+  | "finalizing"
+  | "completed"
+  | "cancelled"
+  | "budget_exhausted"
+  | "failed"
 
-export type TaskStatus = "open" | "claimed" | "done" | "verified"
+export type TaskStatus = "open" | "claimed" | "done" | "verified" | "cancelled"
 
-export type MemberStatus = "available" | "working" | "idle" | "offline"
+export type MemberStatus = "available" | "working" | "idle" | "offline" | "unavailable"
+
+export type MemberFailureKind = "auth" | "model_unavailable" | "rate_limit" | "network" | "execution_error" | "unknown"
+
+export type BudgetPressure = "normal" | "warning" | "critical"
+
+/** Advisory budget phase; `settling` is finalizing/terminal and `tight` means reserve is exhausted. */
+export type BudgetPhase = "normal" | "warning" | "tight" | "critical" | "settling"
+
+export type BudgetCompliance = "compliant" | "exceeded" | "unknown"
+
+export type AcceptanceStatus = "passed" | "failed" | "insufficient"
+
+/**
+ * Dynamic budget reservation (estimated, not enforced). Computed from recent observed positive
+ * usage deltas; the token cap itself remains enforced from cumulative observed usage.
+ */
+export interface BudgetReservation {
+  estimated: true
+  enforced: false
+  method: "recent-usage-deltas" | "no-history"
+  activeMembers: number
+  inFlightMembers: number
+  wrapUpMembers: number
+  estimatedTurnTokens: number
+  inFlightReserve: number
+  wrapUpReserve: number
+  totalReserve: number
+  safeRemainingTokens: number
+  sampleCount: number
+  computedAt: number
+}
+
+/** Persisted settlement bookkeeping while a team is finalizing. */
+export interface TeamSettlement {
+  startedAt: number
+  deadlineAt: number
+  /** Last time a positive usage delta arrived or was sampled during finalizing. */
+  lastActivityAt: number
+  baseReason: string
+  attempts: number
+  quietMs: number
+  timeoutMs: number
+  lastSyncedAt?: number
+  lastObservedTokens?: number
+  interruptedMembers?: string[]
+  interruptFailures?: Array<{ memberID: string; error: string }>
+  outcome?: "quiet" | "timeout" | "cancelled"
+  finalizedAt?: number
+  /** Explicit boundaries of what the plugin can control/observe in the host (never overclaim). */
+  hostLimitations?: string[]
+}
+
+export interface TeamOutcome {
+  decidedAt: number
+  delivery: {
+    status: AcceptanceStatus | "unrecorded"
+    accepted: boolean | null
+    evidence?: string
+    summary?: string
+    recordID?: string
+    recordedAt?: number
+  }
+  collaboration: {
+    completed: boolean
+    tasksVerified: number
+    tasksTotal: number
+    cancelledTasks?: number
+  }
+  budget: {
+    limit: number
+    observed: number
+    compliant: boolean | null
+    compliance: BudgetCompliance
+    overrun: number
+    messagesLimit: number
+    messagesObserved: number
+    messagesCompliant: boolean | null
+    breakdown?: TokenBreakdown
+    costObserved?: number
+    confirmedAt?: number
+    reason?: string
+  }
+  reward: number
+  wallTimeMs: number
+  settlement: {
+    attempts: number
+    durationMs: number
+    reason: "quiet" | "timeout" | "not_applicable"
+  }
+}
+
+/** Exact character counters for payloads emitted by Harmes itself (token counts are estimates). */
+export interface TeamContextAudit {
+  briefs?: { count: number; chars: number }
+  notices?: { count: number; chars: number }
+  messageDeliveries?: { count: number; chars: number }
+  toolResults?: { count: number; chars: number }
+  updatedAt?: number
+}
 
 export interface TeamGoal {
   objective: string
@@ -79,6 +185,10 @@ export interface MemberUsage {
   lastError?: string
   /** Set when a reading went below the high-water mark; cleared once usage passes it again. */
   rollbackAt?: number
+  /** Session-lifetime cost when the host reports it; team-attributable cost is delta-accounted. */
+  costBaseline?: number
+  costLastObserved?: number
+  costObserved?: number
 }
 
 export interface TeamMember {
@@ -92,6 +202,27 @@ export interface TeamMember {
   usage?: MemberUsage
   /** Present after the first event-driven idle wakeup (v0.4). */
   lastIdleWake?: IdleWakeState
+  /** Self-reported current work (shared with teammates through observe / world). */
+  intent?: MemberIntent
+  /** Last execution failure classification; cleared after a successful execution. */
+  failure?: MemberFailure
+}
+
+export interface MemberIntent {
+  text: string
+  at: number
+  /** Optional task this intent refers to. Cleared automatically when that task is retired. */
+  taskID?: string
+}
+
+export interface MemberFailure {
+  kind: MemberFailureKind
+  message?: string
+  /** Consecutive failed executions since the last success. */
+  count: number
+  at: number
+  /** True once the runtime considers the member unavailable. */
+  persistent?: boolean
 }
 
 export interface TeamTask {
@@ -105,8 +236,31 @@ export interface TeamTask {
   evidence?: string
   verifiedBy?: string
   verifyEvidence?: string
+  /** Present when a task is cancelled or merged into another task (status = "cancelled"). */
+  closure?: TaskClosure
   createdAt: number
   updatedAt: number
+}
+
+export interface TaskClosure {
+  by: string
+  at: number
+  reason: string
+  evidence: string
+  /** Target task id when this task was merged into another task. */
+  supersededBy?: string
+}
+
+/** Explicit independent acceptance record; never inferred from team status or chat messages. */
+export interface AcceptanceRecord {
+  id: string
+  at: number
+  source: string
+  status: AcceptanceStatus
+  summary: string
+  evidence?: string
+  taskID?: string
+  recordedBy?: string
 }
 
 export interface DeliveryResult {
@@ -152,6 +306,10 @@ export interface TeamUsageLedger {
   syncs?: number
   /** Team-wide observed split (sum of member breakdowns), present when the host reports a split. */
   breakdown?: TokenBreakdown
+  /** Recent positive per-reading deltas (most recent last, capped), used for advisory reserve estimates. */
+  recentDeltas?: number[]
+  /** Team-attributable cost reported by the host, when the host exposes a numeric cost. */
+  costObserved?: number
 }
 
 export interface TeamBudget {
@@ -172,6 +330,8 @@ export interface TeamBudget {
   tokensSpent?: number
   maxMessages: number
   messagesSpent: number
+  /** Highest wrap-up pressure level already announced for this budget. */
+  wrapUpWarned?: "warning" | "critical"
   /** Delta ledger metadata; present once usage accounting is active (host reports usage). */
   usage?: TeamUsageLedger
 }
@@ -246,6 +406,18 @@ export interface TeamState {
   messages: TeamMessage[]
   events: TeamEvent[]
   budget: TeamBudget
+  /** Explicit independent acceptance records (manager-recorded, persisted with team state). */
+  independentAcceptance?: AcceptanceRecord[]
+  /** Present while the team is finalizing: settlement attempt state and deadline. */
+  settlement?: TeamSettlement
+  /** Final separated outcome (delivery / collaboration / budget / reward), decided after settlement. */
+  outcome?: TeamOutcome
+  /** Exact character counters for plugin-emitted payloads (P0.2 context audit). */
+  contextAudit?: TeamContextAudit
+  /** Last meaningful collaboration progress (task/message/goal/intent); used for stall detection. */
+  lastProgressAt?: number
+  /** When the current quiet period was flagged as stalled (cleared by the next progress event). */
+  stallNoticeAt?: number
   taskSeq: number
   messageSeq: number
   eventSeq: number

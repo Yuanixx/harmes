@@ -404,6 +404,34 @@ interface CommandSpec {
   run: (input?: string) => any
 }
 
+type SlotName = "session.header"
+
+interface SessionHeaderSlotProps {
+  sessionId?: string
+  directory?: string
+  server?: string
+  /** The timeline is on screen. */
+  active?: boolean
+  /** The title needs the room, so draw the compact form. */
+  compact?: boolean
+}
+
+interface SlotSpec<K extends SlotName = SlotName> {
+  /** Its id within the plugin. */
+  id: string
+  /** The slot. */
+  at: K
+  /** Ascending order. */
+  order?: number
+  /** Draws its content, or `null | undefined` for nothing. */
+  render: (view: View, props: SessionHeaderSlotProps) => UiNode | null | undefined
+}
+
+interface Contribution {
+  Withdraw(): void
+  Refresh(): void
+}
+
 interface WindowContext<TOptions = Record<string, unknown>> {
   readonly id: string
   readonly contract: string
@@ -417,6 +445,7 @@ interface WindowContext<TOptions = Record<string, unknown>> {
   GetService(name: "App"): AppService
   AddCommand(spec: CommandSpec): unknown
   AddPanel(spec: PanelSpec): unknown
+  AddSlot<K extends SlotName>(spec: SlotSpec<K>): Contribution
 }
 
 interface PluginHalf {
@@ -437,6 +466,15 @@ interface TaskLibrary {
 }
 
 declare const task: TaskLibrary
+declare const console: {
+  log(...args: any[]): void
+  info(...args: any[]): void
+  warn(...args: any[]): void
+  error(...args: any[]): void
+  debug(...args: any[]): void
+}
+declare function setTimeout<A extends unknown[] = []>(callback: (...args: A) => unknown, ms?: number, ...args: A): number
+declare function clearTimeout(id?: number | null): void
 
 declare module "@opencode/plugin" {
   const plugin: PluginLibrary

@@ -10,6 +10,7 @@ import {
   RequestGuard,
   ScopedCache,
   TerminalNoticeTracker,
+  activityPlainText,
   buildActivity,
   buildAttention,
   buildBudget,
@@ -21,10 +22,14 @@ import {
   buildTasks,
   createFixtureDataSource,
   createRpcDataSource,
+  decodeRpcResponse,
   dedupeEvents,
   diagnose,
+  formatCompactTokens,
   formatInt,
   formatPercent,
+  formatRelativeTime,
+  isHomeActivity,
   mergeEvents,
   normalizeEvent,
   normalizeSnapshot,
@@ -496,6 +501,51 @@ test("cross-session isolation: scope and snapshot are per session; empty list di
   assert.equal(failed.status, "error")
 })
 
+test("RPC transport: accepts host { output } envelope and surfaces HTTP failures clearly", async () => {
+  const handler = { ok: true, sessionID: "ses_a", teams: [] }
+  assert.deepEqual(decodeRpcResponse({ ok: true, status: 200, text: "", json: { output: handler } }), handler)
+  assert.deepEqual(decodeRpcResponse({ ok: true, status: 200, text: "", json: handler }), handler)
+  assert.deepEqual(
+    decodeRpcResponse({ ok: true, status: 200, text: "", json: { output: { ok: false, error: { code: "panel_forbidden", message: "no" } } } }),
+    { ok: false, error: { code: "panel_forbidden", message: "no" } },
+  )
+  assert.deepEqual(decodeRpcResponse({ ok: false, status: 404, text: "Not Found", json: { output: null } }), {
+    ok: false,
+    error: { code: "rpc_http_404", message: "HTTP 404：Not Found" },
+  })
+  assert.deepEqual(decodeRpcResponse({ ok: true, status: 200, text: "html", json: undefined }), {
+    ok: false,
+    error: { code: "rpc_bad_response", message: "RPC 返回了无法识别的响应：html" },
+  })
+
+  const wrapped = createRpcDataSource(async () =>
+    decodeRpcResponse({ ok: true, status: 200, text: "", json: { output: { ok: true, sessionID: "ses_a", teams: [] } } }),
+  )
+  wrapped.setSession("ses_a")
+  const scope = await wrapped.scope()
+  assert.equal(scope.status, "ok")
+  if (scope.status === "ok") assert.equal(scope.data.sessionID, "ses_a")
+
+  const denied = createRpcDataSource(async () =>
+    decodeRpcResponse({
+      ok: true,
+      status: 200,
+      text: "",
+      json: { output: { ok: false, error: { code: "panel_forbidden", message: "not allowed" } } },
+    }),
+  )
+  denied.setSession("ses_denied")
+  assert.equal((await denied.scope()).status, "forbidden")
+
+  const down = createRpcDataSource(async () =>
+    decodeRpcResponse({ ok: false, status: 503, text: "service unavailable", json: undefined }),
+  )
+  down.setSession("ses_a")
+  const failed = await down.scope()
+  assert.equal(failed.status, "error")
+  if (failed.status === "error") assert.match(failed.message, /HTTP 503.*service unavailable/)
+})
+
 test("RPC data source: structured errors map to forbidden/error, cache keys isolate server/workspace/session/team, stale guard works", async () => {
   const calls: Array<{ method: string; input: any }> = []
   let release: (() => void) | undefined
@@ -906,7 +956,12 @@ test("runtime panel RPC output feeds the same model as fixtures (fake host, no m
   // Finish the team: one terminal notice, then none on a repeated snapshot / reconnect.
   await host.callTool("team_complete", A, { task: "t1", summary: "done", evidence: "gui/model.ts" })
   await host.callTool("team_verify", B, { task: "t1", evidence: "reviewed" })
-  const finalSnap = await source.snapshot(teamID)
+  const waitStarted = Date.now()
+  let finalSnap = await source.snapshot(teamID)
+  while (Date.now() - waitStarted < 1500 && finalSnap.status === "ok" && finalSnap.data.snapshot.status !== "completed") {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    finalSnap = await source.snapshot(teamID)
+  }
   assert.equal(finalSnap.status, "ok")
   if (finalSnap.status !== "ok") return
   const finalView = buildPanelView(finalSnap.data.snapshot, (await source.events(teamID, 0) as any).data.events)
@@ -922,4 +977,58 @@ test("runtime panel RPC output feeds the same model as fixtures (fake host, no m
   assert.equal(restored.observe(finalSnap.data.snapshot), null)
   const resultMessages = host.inbox(manager.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result")
   assert.equal(resultMessages.length, 1)
+})
+
+test("natural-language helpers: relative time, compact tokens and plain activity summaries hide internal ids", () => {
+  const now = 1_800_000_000_000
+  assert.equal(formatRelativeTime(now - 20_000, now), "刚刚")
+  assert.equal(formatRelativeTime(now - 60_000, now), "1 分前")
+  assert.equal(formatRelativeTime(now - 2 * 60_000, now), "2 分前")
+  assert.equal(formatRelativeTime(now - 3 * 3_600_000, now), "3 小时前")
+  assert.equal(formatRelativeTime(now - 2 * 86_400_000, now), "2 天前")
+  assert.equal(formatRelativeTime(0, now), "—")
+
+  assert.equal(formatCompactTokens(0), "0")
+  assert.equal(formatCompactTokens(999), "999")
+  assert.equal(formatCompactTokens(1_000), "1k")
+  assert.equal(formatCompactTokens(84_000), "84k")
+  assert.equal(formatCompactTokens(180_500), "180.5k")
+  assert.equal(formatCompactTokens(200_308), "200.3k")
+  assert.equal(formatCompactTokens(1_500_000), "1.5m")
+
+  const normal = fixtureSnapshot("normal")
+  const normalEvents = fixtureEvents("normal")
+  const all = buildActivity(normal, normalEvents)
+  const handoff = all.items.find((item) => item.type === "message" && item.message?.performative === "handoff")!
+  const handoffPlain = activityPlainText(handoff, normal)
+  assert.equal(handoffPlain, "Agent B 交接给 Agent C：README 已补完，测试写好后请 C 一起复核对应任务。")
+  assert.equal(/\bt\d+\b/.test(handoffPlain), false, "default summary replaces raw task ids")
+  const broadcast = all.items.find((item) => item.type === "message" && item.message?.performative === "broadcast")!
+  assert.match(activityPlainText(broadcast, normal), /^Agent A 通知 Agent B、Agent C：/)
+  const completed = all.items.find((item) => item.type === "task.completed")!
+  assert.match(activityPlainText(completed, normal), /^Agent [A-Z] 完成了「.+」$/)
+  const homeItems = all.items.filter(isHomeActivity)
+  assert.ok(homeItems.length > 0 && homeItems.length < all.items.length)
+  assert.equal(homeItems.some((item) => item.type === "message.read"), false)
+  assert.equal(homeItems.some((item) => item.type === "usage.sampled"), false)
+  assert.equal(homeItems.some((item) => item.type === "file.locked"), false)
+  assert.equal(all.items.some((item) => item.type === "message.read"), true, "raw activity still contains receipts")
+
+  // Attention targets now point at drilldown screens instead of the old tabs.
+  const freetier = fixtureSnapshot("freetier")
+  const freetierEvents = fixtureEvents("freetier")
+  const attention = buildAttention(freetier, freetierEvents)
+  const overlap = attention.find((item) => item.id === "overlap:active") ?? null
+  if (overlap) {
+    assert.equal(overlap.target?.screen, "tasks")
+    assert.equal(overlap.target?.id, freetier.overlaps[0].a)
+  }
+  const authAttention = buildAttention(fixtureSnapshot("auth-failure"), fixtureEvents("auth-failure"))
+  assert.deepEqual(authAttention.find((item) => item.id === "diagnostic:auth")!.target, { screen: "issues" })
+
+  // Default surfaces avoid the old jargon words in model-generated attention details.
+  const budgetAttention = buildAttention(fixtureSnapshot("freetier"), freetierEvents)
+  const budgetItem = budgetAttention.find((item) => item.id === "budget:exhausted")!
+  assert.equal(/reward/.test(budgetItem.detail), false)
+  assert.equal(budgetItem.target?.screen, "resources")
 })

@@ -38,6 +38,8 @@
     replayTimers: [],
     toastTimer: 0,
     lastNoticeKey: "",
+    lastScrollKey: "",
+    scrollPositions: {},
   }
 
   var els = {
@@ -96,11 +98,11 @@
       }
     }
     return {
-      setTab: function (tab) {
-        c.setTab(tab)
+      back: function () {
+        c.back()
       },
-      cycleTab: function (delta) {
-        c.cycleTab(delta)
+      goHome: function () {
+        c.goHome()
       },
       selectTeam: function (teamID) {
         guard(c.switchTeam(teamID))
@@ -108,11 +110,56 @@
       selectTask: function (taskID) {
         c.selectTask(taskID)
       },
+      closeTaskDetail: function () {
+        c.closeTaskDetail()
+      },
+      openTask: function (taskID) {
+        c.openTask(taskID)
+      },
+      openTasks: function () {
+        c.openTasks()
+      },
+      openMemberTasks: function (memberID) {
+        c.openMemberTasks(memberID)
+      },
+      openMember: function (memberID) {
+        c.openMember(memberID)
+      },
+      openMemberActivity: function (memberID) {
+        c.openMemberActivity(memberID)
+      },
+      openActivity: function () {
+        c.openActivity()
+      },
+      showTaskActivity: function (taskID) {
+        c.showTaskActivity(taskID)
+      },
+      openAcceptance: function () {
+        c.openAcceptance()
+      },
+      openResources: function () {
+        c.openResources()
+      },
+      openGoal: function () {
+        c.openGoal()
+      },
+      openIssues: function () {
+        c.openIssues()
+      },
+      toggleActivityItem: function (key) {
+        c.toggleActivityItem(key)
+      },
       setTaskOwnerFilter: function (value) {
         c.setTaskOwnerFilter(value)
       },
+      setTaskStatusFilter: function (status) {
+        c.setTaskStatusFilter(status)
+      },
       toggleTaskHintsOnly: function () {
         c.toggleTaskHintsOnly()
+      },
+      clearTaskFilters: function () {
+        c.clearTaskFilters()
       },
       toggleDependencyGraph: function () {
         c.toggleDependencyGraph()
@@ -126,14 +173,11 @@
       setActivityTask: function (taskID) {
         c.setActivityTask(taskID)
       },
+      clearActivityFilters: function () {
+        c.clearActivityFilters()
+      },
       toggleUsageSamples: function () {
         c.toggleUsageSamples()
-      },
-      toggleBudget: function () {
-        c.toggleBudget()
-      },
-      setBudgetOpen: function (open) {
-        c.setBudgetOpen(open)
       },
       dismissNotice: function () {
         c.dismissNotice()
@@ -146,12 +190,6 @@
       },
       goToAttention: function (target) {
         c.goToAttention(target)
-      },
-      showTaskActivity: function (taskID) {
-        c.showTaskActivity(taskID)
-      },
-      clearActivityTask: function () {
-        c.clearActivityTask()
       },
       copySummary: function () {
         var text = c.copySummaryText()
@@ -205,16 +243,37 @@
     }
     var tree = D.renderPanel(ctx)
     var scroller = els.panelRoot.querySelector(".scroll-y")
-    var keepScroll = scroller ? scroller.scrollTop : 0
+    var currentScroll = scroller ? scroller.scrollTop : 0
+    var prevKey = app.lastScrollKey
+    if (prevKey) app.scrollPositions[prevKey] = currentScroll
+    var nextKey = scrollKey(state)
+    var keepScroll = nextKey === prevKey ? currentScroll : app.scrollPositions[nextKey] || 0
     var dom = Dom.renderTree(tree, { maxRows: 120 })
     els.panelRoot.textContent = ""
     els.panelRoot.appendChild(dom)
     var nextScroller = els.panelRoot.querySelector(".scroll-y")
-    if (nextScroller && keepScroll > 0) nextScroller.scrollTop = keepScroll
+    if (nextScroller) nextScroller.scrollTop = keepScroll
+    app.lastScrollKey = nextKey
     els.panel.style.width = width + "px"
     els.panel.style.height = panelHeight() + "px"
     document.body.dataset.theme = app.theme
     syncToolbar(state)
+  }
+
+  function scrollKey(state) {
+    var detail = state.screen === "tasks" && state.taskDetailOpen && state.selectedTaskID ? "detail:" + state.selectedTaskID : ""
+    return [
+      state.screen,
+      state.selectedMemberID || "",
+      detail,
+      state.taskOwnerFilter,
+      state.taskStatusFilter,
+      state.taskHintsOnly ? "hints" : "-",
+      state.activityMember,
+      state.activityKind,
+      state.activityTaskID || "",
+      state.expandedActivityKey || "",
+    ].join("|")
   }
 
   function syncToolbar(state) {
@@ -258,6 +317,8 @@
     app.scenarioId = scenario.id
     app.scenario = scenario
     app.flowStep = 0
+    app.lastScrollKey = ""
+    app.scrollPositions = {}
     var fixtures = scenario.fixtureIds.map(function (fid) {
       return D.getFixture(fid)
     }).filter(Boolean)
@@ -270,7 +331,7 @@
       initialNoticeKeys: [],
       onChange: scheduleRender,
       notify: function (notice) {
-        showToast(notice.label, "reward " + (notice.reward === undefined ? "—" : notice.reward) + " · 每个团队终态只提示一次；历史记录保留在「结果」与「动态」页。")
+        showToast(notice.label, "详情见 Harmes 团队面板。每个团队终态只提示一次。")
       },
     })
     app.controller = controller
@@ -288,24 +349,55 @@
   }
 
   function applyInitialParams(c) {
+    var screenParam = params.get("screen")
+    // Legacy `tab=` links from earlier prototypes.
     var tab = params.get("tab")
-    if (tab && ["overview", "tasks", "activity", "results"].indexOf(tab) >= 0) c.setTab(tab)
-    if (params.get("budget") === "1") c.setBudgetOpen(true)
+    if (!screenParam && tab) {
+      screenParam = tab === "overview" ? "home" : tab === "results" ? "home" : tab
+    }
+    var screen = ["home", "member", "tasks", "activity", "acceptance", "resources", "goal", "issues"].indexOf(screenParam) >= 0 ? screenParam : "home"
+    var task = params.get("task")
+    var selMember = params.get("selmember")
+    if (screen === "member") {
+      var firstMember = c.state().snapshot && c.state().snapshot.members[0] ? c.state().snapshot.members[0].id : "A"
+      c.openMember(selMember || firstMember)
+    } else if (screen === "tasks") {
+      c.openTasks()
+      if (task) c.openTask(task)
+    } else if (screen === "activity") {
+      c.openActivity()
+    } else if (screen === "acceptance") {
+      c.openAcceptance()
+    } else if (screen === "resources") {
+      c.openResources()
+    } else if (screen === "goal") {
+      c.openGoal()
+    } else if (screen === "issues") {
+      c.openIssues()
+    } else {
+      c.goHome()
+      if (selMember) c.openMember(selMember)
+    }
     if (params.get("usage") === "1") c.toggleUsageSamples()
-    var member = params.get("member")
-    if (member) c.setActivityMember(member)
+    var amember = params.get("amember") || params.get("member")
+    if (amember) c.setActivityMember(amember)
     var kind = params.get("kind")
     if (kind) c.setActivityKind(kind)
-    var task = params.get("task")
-    if (task) c.selectTask(task)
     var atask = params.get("atask")
-    if (atask) c.showTaskActivity(atask)
+    if (atask) {
+      if (screen !== "activity") c.showTaskActivity(atask)
+      else c.setActivityTask(atask)
+    }
     var graph = params.get("graph")
     if (graph === "1") c.toggleDependencyGraph()
     var hints = params.get("hints")
     if (hints === "1") c.toggleTaskHintsOnly()
     var noticeDismissed = params.get("notice") === "0"
     if (noticeDismissed) c.dismissNotice()
+    var status = params.get("status")
+    if (status && ["open", "claimed", "done", "verified"].indexOf(status) >= 0) c.setTaskStatusFilter(status)
+    var owner = params.get("owner")
+    if (owner) c.setTaskOwnerFilter(owner)
   }
 
   function replayStream() {
@@ -341,46 +433,48 @@
 
   var FLOW_STEPS = [
     {
-      label: "发现预算异常",
-      hint: "概览顶部摘要列出需要关注的事项；预算耗尽、疑似重复任务与未验证任务按严重度排序。点任意一条可跳到对应页签。",
+      label: "终态首页",
+      hint: "打开面板只看目标、团队执行（预算耗尽）与交付验收（尚无记录）两行结论，以及已验证任务 0/5、独立验收 —、Token 消耗 200.3k、缓存读取 80%；其他信息按需点开。",
       run: function (c, a) {
-        a.setTab("overview")
+        a.goHome()
         scrollMainTop()
       },
     },
     {
-      label: "展开预算",
-      hint: "「动态」页顶部的预算抽屉展示 200,308 / 200,000 tokens、超额 308，以及总处理量、生成量、缓存读取量与占比；没有金额来源时不显示估算。",
+      label: "查看资源明细",
+      hint: "「查看资源明细」展示 200,308 / 200,000 tokens（100.2%，超额 308）、用量拆分、金额缺失说明；成员用量每行都点进各自详情。",
       run: function (c, a) {
-        a.setTab("activity")
-        a.setBudgetOpen(true)
+        a.openResources()
         scrollMainTop()
       },
     },
     {
-      label: "查看离线成员",
-      hint: "回到「概览」：3 名成员均因预算耗尽离线，各自用量与占团队比例、未读消息与协作锁一一列出。",
+      label: "查看成员详情",
+      hint: "成员详情只保留状态、当前任务、工作文件、自然语言协作记录与总处理量/缓存读取；「查看相关任务」会带着成员筛选进入任务列表。",
       run: function (c, a) {
-        a.setTab("overview")
-        scrollMainTop()
-      },
-    },
-    {
-      label: "打开重叠任务",
-      hint: "「任务」页：t1 与 t5 疑似重叠（相似度 0.86）只作启发式提醒，不会自动取消、合并或重分配；点任务卡查看详情、依赖、证据与协作锁。",
-      run: function (c, a) {
-        a.setTab("tasks")
+        a.openResources()
         var state = c.state()
         var snap = state.snapshot
-        if (snap && snap.tasks && snap.tasks.some(function (t) { return t.id === "t1" })) a.selectTask("t1")
+        if (snap && snap.members && snap.members.some(function (m) { return m.id === "A" })) a.openMember("A")
         scrollMainTop()
       },
     },
     {
-      label: "核查结果与证据",
-      hint: "「结果」页把团队执行（服务端状态 / reward / 已验证任务数）与交付物独立验收分开显示：本场景尚无独立验收记录，结论以两行各自为准。",
+      label: "确认疑似重复",
+      hint: "任务详情保留原始编号与重叠诊断：t1 与 t5 可能重复（相似度 0.86，启发式评分，不是概率），仅作提醒，不会自动取消、合并或重分配。",
       run: function (c, a) {
-        a.setTab("results")
+        a.openTasks()
+        var state = c.state()
+        var snap = state.snapshot
+        if (snap && snap.tasks && snap.tasks.some(function (t) { return t.id === "t1" })) a.openTask("t1")
+        scrollMainTop()
+      },
+    },
+    {
+      label: "回到协作记录",
+      hint: "「查看协作记录」默认使用自然语言；展开某行才显示原始事件、完整消息与投递/已读状态。切到「6 · 交付通过但超预算」场景可对比交付验收通过 6/6。",
+      run: function (c, a) {
+        a.openActivity()
         scrollMainTop()
       },
     },
@@ -536,24 +630,22 @@
       })
     }
 
-    // global keyboard shortcuts mirror the panel's root keys (ArrowLeft/Right, 1-4, Escape, r)
+    // global keyboard shortcuts mirror the panel's root keys (Escape 返回/关闭提示, r 刷新)
     window.addEventListener("keydown", function (ev) {
       var tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : ""
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return
       var c = app.controller
       if (!c) return
-      if (ev.key === "ArrowLeft") {
-        ev.preventDefault()
-        c.cycleTab(-1)
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault()
-        c.cycleTab(1)
-      } else if (ev.key >= "1" && ev.key <= "4") {
-        var order = ["overview", "tasks", "activity", "results"]
-        c.setTab(order[Number(ev.key) - 1])
-      } else if (ev.key === "Escape") {
-        if (c.state().notice) c.dismissNotice()
+      if (ev.key === "Escape") {
+        var st = c.state()
+        if (st.screen === "tasks" && st.taskDetailOpen && st.selectedTaskID && app.width < 720) {
+          c.closeTaskDetail()
+        } else if (st.screen !== "home") {
+          c.back()
+        } else if (st.notice) {
+          c.dismissNotice()
+        }
       } else if (ev.key === "r" || ev.key === "R") {
         c.refresh()
       }

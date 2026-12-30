@@ -58,6 +58,9 @@ test("create: one independent root session per member, shared goal brief deliver
     "team_release",
     "team_complete",
     "team_verify",
+    "team_set_intent",
+    "team_merge_task",
+    "team_cancel_task",
     "team_request_help",
     "team_offer_help",
     "team_propose",
@@ -71,6 +74,7 @@ test("create: one independent root session per member, shared goal brief deliver
     "team_resume",
     "team_cancel",
     "team_result",
+    "team_record_acceptance",
     "team_lock_file",
     "team_unlock_file",
   ]
@@ -200,19 +204,23 @@ test("loop: members create, claim, talk, complete and verify each other's work u
 
   const finalVerify = await host.callTool("team_verify", A, { task: "t3", evidence: "re-ran the CLI round trip myself: ok" })
   assert.equal(finalVerify.output.ok, true)
+  assert.equal((await host.callRpc("get", { teamID })).status, "finalizing", "completion waits for final budget settlement")
+  await waitFor(async () => (await host.callRpc("get", { teamID })).status === "completed", "team completed after finalization")
 
   const state = await host.callRpc("get", { teamID })
   assert.equal(state.status, "completed")
   assert.equal(state.reward, 1)
+  assert.equal(state.outcome.budget.compliance, "compliant")
   assert.ok(state.tasks.every((t: any) => t.status === "verified" && t.verifiedBy && t.verifyEvidence))
   // team reward is a single shared value; no per-member reward field exists
   for (const member of state.members) assert.equal("reward" in member, false)
 
+  // Completion must not wake members with a success notice; reward settlement is complete first.
   for (const sid of [A, B, C]) {
-    const notice = host.lastInbox(sid)
-    assert.equal(notice?.metadata?.harmes?.kind, "notice")
-    assert.ok(notice?.text.includes("Team reward: 1.0"))
+    assert.ok(!host.inbox(sid).some((item) => item.text.includes("Team reward: 1.0")), "no completion wake notice to members")
   }
+  assert.ok(state.events.some((e: any) => e.type === "team.finalizing"))
+  assert.ok(state.events.some((e: any) => e.type === "team.completed" && e.data.reward === 1))
 
   const toolEvents = host.events()
   const types = toolEvents.map((e: any) => e.type)
@@ -360,6 +368,7 @@ test("persistence: a fresh runtime on the same KV recovers an in-flight team and
   assert.equal((await second.callTool("team_complete", first.sessionOf("B"), { task: "t2", summary: "tests written", evidence: "tests/test_kb.py" })).output.ok, true)
   assert.equal((await second.callTool("team_verify", first.sessionOf("A"), { task: "t2", evidence: "ran tests: 4 passed" })).output.ok, true)
   assert.equal((await second.callTool("team_verify", first.sessionOf("B"), { task: "t1", evidence: "ran the store tests" })).output.ok, true)
+  await waitFor(async () => (await second.callRpc("get", { teamID: first.teamID })).status === "completed", "recovered team completed after finalization")
   const finalState = await second.callRpc("get", { teamID: first.teamID })
   assert.equal(finalState.status, "completed")
   assert.equal(finalState.reward, 1)
@@ -657,7 +666,7 @@ test("pause/resume and audit: pause interrupts and blocks mutations, resume wake
 test("every team tool exposes Standard JSON Schema (draft 2020-12) for real host registration", async () => {
   const { buildToolSpecs } = await import("../src/core/tools.ts")
   const specs = buildToolSpecs({} as never)
-  assert.equal(specs.length, 23)
+  assert.equal(specs.length, 27)
   for (const spec of specs) {
     const input = spec.input["~standard"].jsonSchema.input({ target: "draft-2020-12" }) as Record<string, unknown>
     assert.equal(input.type, "object", `${spec.name} input type`)
@@ -948,6 +957,7 @@ test("member lifecycle: task transitions emit busy/idle events, offline members 
   // complete + verify t2 -> team completes; active members become idle, offline C stays offline
   await host.callTool("team_complete", A, { task: "t2", summary: "t2 done" })
   await host.callTool("team_verify", B, { task: "t2", evidence: "checked t2" })
+  await waitFor(async () => (await stateOf()).status === "completed", "team completed after finalization")
   state = await stateOf()
   assert.equal(state.status, "completed")
   assert.equal(state.reward, 1)
@@ -1125,6 +1135,7 @@ test("v0.4 result: completion delivers a final result notice to the manager and 
   await host.callTool("team_complete", B, { task: "t1", summary: "wrote deliverable", evidence: "out/answer.txt" })
   const verified = await host.callTool("team_verify", A, { task: "t1", evidence: "checked out/answer.txt" })
   assert.equal(verified.output.ok, true)
+  await waitFor(async () => (await host.callRpc("get", { teamID })).status === "completed", "team completed after finalization")
 
   const resultNotices = host.inbox(user.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result")
   assert.equal(resultNotices.length, 1, "the final result is delivered exactly once")
@@ -1155,8 +1166,8 @@ test("v0.4 result: completion delivers a final result notice to the manager and 
   assert.ok(status.output.team.resultDeliveredAt > 0)
   assert.match(status.content, /result delivered at/)
 
-  // C's session was never used; it still receives the completion notice (active member).
-  assert.ok(host.inbox(C).some((item) => (item.metadata?.harmes as any)?.kind === "notice" && item.text.includes("All tasks are verified")))
+  // C's session was never used; completion must not wake members with a notice.
+  assert.ok(!host.inbox(C).some((item) => (item.metadata?.harmes as any)?.kind === "notice" && item.text.includes("All tasks are verified")))
   // A second team_result read does not deliver the result again.
   await host.callTool("team_result", user.id, { teamID })
   assert.equal(host.inbox(user.id).filter((item) => (item.metadata?.harmes as any)?.kind === "result").length, 1)

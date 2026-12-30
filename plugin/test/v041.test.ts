@@ -152,6 +152,15 @@ test("v0.41 result delivery: two runtimes sharing only storage deliver one final
     second.callTool("team_verify", B, { task: "t1", evidence: "checked the output" }),
   ])
   assert.ok(v1.output.ok || v2.output.ok, "at least one verify succeeds")
+  const waitUntil = async (predicate: () => boolean | Promise<boolean>, label: string) => {
+    const started = Date.now()
+    while (Date.now() - started < 1500) {
+      if (await predicate()) return
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    throw new Error(`timed out waiting for ${label}`)
+  }
+  await waitUntil(() => first.inbox(user.id).filter(RESULT_KIND).length === 1, "final result delivery")
 
   const results = first.inbox(user.id).filter(RESULT_KIND)
   assert.equal(results.length, 1, "exactly one final result message reaches the manager")

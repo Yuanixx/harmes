@@ -7,7 +7,15 @@
  */
 
 import { S, array, object, optional, type Schema } from "./schema.ts"
-import type { HarmesRuntime, ManagedLimits, ManagerStatusView, TeamResultView, TeamView } from "./runtime.ts"
+import {
+  formatOutcomeLine,
+  looksLikeVerificationTask,
+  type HarmesRuntime,
+  type ManagedLimits,
+  type ManagerStatusView,
+  type TeamResultView,
+  type TeamView,
+} from "./runtime.ts"
 
 export interface ToolResult {
   output: Record<string, unknown>
@@ -40,6 +48,8 @@ export function renderView(view: TeamView, teamID: string): string {
       .map(
         (m) =>
           `${m.id}=${m.name} [${m.status}${m.currentTask ? `:${m.currentTask}` : ""}]${
+            m.intent ? ` intent="${m.intent.text.replace(/\s+/g, " ").slice(0, 120)}"` : ""
+          }${m.failure ? ` failure=${m.failure.kind}x${m.failure.count}` : ""}${
             m.usage ? ` tokens=${m.usage.tokensObserved}` : ""
           }${m.unread > 0 ? ` unread=${m.unread}` : ""}`,
       )
@@ -54,15 +64,36 @@ export function renderView(view: TeamView, teamID: string): string {
       const deps = t.deps.length > 0 ? ` deps=[${t.deps.join(",")}]` : ""
       const verified = t.verifiedBy ? ` verifiedBy=${t.verifiedBy}` : ""
       lines.push(`- ${t.id} [${t.status}]${owner}${deps}${verified} ${t.title}`)
-      if (t.summary) lines.push(`    summary: ${t.summary}`)
-      if (t.evidence) lines.push(`    evidence: ${t.evidence}`)
-      if (t.verifyEvidence) lines.push(`    verification: ${t.verifyEvidence}`)
+      if (t.closure) {
+        const merged = t.closure.supersededBy ? ` merged into ${t.closure.supersededBy}` : " cancelled"
+        lines.push(`    closure:${merged} by ${t.closure.by} (${t.closure.reason}); evidence: ${t.closure.evidence}`)
+      }
+      // Verified evidence stays in persisted state/result; do not repeat long evidence blocks in
+      // every subsequent observe payload once the task is closed.
+      if (t.status !== "verified") {
+        if (t.summary) lines.push(`    summary: ${t.summary}`)
+        if (t.evidence) lines.push(`    evidence: ${t.evidence}`)
+        if (t.verifyEvidence) lines.push(`    verification: ${t.verifyEvidence}`)
+      }
     }
   }
-  const observedNote = view.budget.usage ? "real session usage growth, includes cache reads" : "host reports no usage"
+  const observedNote = view.budget.usage ? "real session growth, incl. cache reads" : "host reports no usage"
+  const reserve = view.budget.reservation
+  const reserveNote =
+    reserve.method === "recent-usage-deltas"
+      ? ` · phase ${view.budget.phase} · safe-remaining estimate ${view.budget.safeRemainingTokens} (estimated reserve ${reserve.totalReserve}; advisory)`
+      : ` · phase ${view.budget.phase}`
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · message-size estimate ${view.budget.messageUnits} units (audit only, not tokens)`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure} · message-size estimate ${view.budget.messageUnits} (audit only)`,
   )
+  if (view.budget.pressure === "critical") {
+    lines.push(
+      "Budget critical: new tasks are blocked; member messages are also blocked. Close the loop now: complete/verify existing tasks and merge or cancel redundant tasks with evidence.",
+    )
+  } else if (view.budget.pressure === "warning") {
+    lines.push("Budget warning: prioritize closing — verify completed tasks, merge/cancel duplicates, avoid new work or long broadcasts.")
+  }
+  if (view.outcome) lines.push(formatOutcomeLine(view.outcome))
   const held = view.you ? view.tasks.find((t) => t.owner === view.you!.id && t.status === "claimed") : undefined
   if (held) {
     lines.push(
@@ -79,9 +110,11 @@ export function renderView(view: TeamView, teamID: string): string {
       `Unread for you: ${view.unread.count} (${view.unread.messageIDs.join(", ")}) — call team_observe with markRead:true to read and acknowledge them.`,
     )
   }
-  if (view.recentMessages.length > 0) {
-    lines.push("Recent messages:")
-    for (const m of view.recentMessages) {
+  const unreadIDs = new Set(view.unread.messageIDs)
+  const shownMessages = view.cursor?.afterSeq !== undefined ? view.recentMessages : view.recentMessages.filter((m) => unreadIDs.has(m.id))
+  if (shownMessages.length > 0) {
+    lines.push(view.cursor?.afterSeq !== undefined ? `Messages after #${view.cursor.afterSeq}:` : "Unread messages:")
+    for (const m of shownMessages.slice(0, 8)) {
       const refs = m.refs.length > 0 ? ` refs=[${m.refs.join(",")}]` : ""
       const readBy = m.readBy.length > 0 ? ` readBy=[${m.readBy.join(",")}]` : ""
       lines.push(
@@ -121,9 +154,21 @@ export function renderResult(result: TeamResultView): string {
   if (result.tasks.length === 0) lines.push("  none")
   for (const task of result.tasks) {
     lines.push(`- ${task.id} [${task.status}]${task.owner ? ` owner=${task.owner}` : ""}${task.verifiedBy ? ` verifiedBy=${task.verifiedBy}` : ""} ${task.title}`)
+    if (task.closure) {
+      const merged = task.closure.supersededBy ? ` merged into ${task.closure.supersededBy}` : " cancelled"
+      lines.push(`    closure:${merged} by ${task.closure.by} (${task.closure.reason}); evidence: ${task.closure.evidence}`)
+    }
     if (task.summary) lines.push(`    summary: ${task.summary}`)
     if (task.evidence) lines.push(`    evidence: ${task.evidence}`)
     if (task.verifyEvidence) lines.push(`    verification: ${task.verifyEvidence}`)
+  }
+  const acceptance = result.independentAcceptance ?? []
+  lines.push(`Independent acceptance (${acceptance.length}):`)
+  if (acceptance.length === 0) lines.push("  none recorded")
+  for (const record of acceptance) {
+    lines.push(
+      `- [${record.status}] ${record.source} @ ${new Date(record.at).toISOString()}: ${record.summary}${record.evidence ? ` (evidence: ${record.evidence})` : ""}`,
+    )
   }
   lines.push(
     `Members: ${result.members.map((m) => `${m.id}=${m.name} [${m.status}] tokens=${m.tokensObserved}`).join(", ")}`,
@@ -131,12 +176,24 @@ export function renderResult(result: TeamResultView): string {
   lines.push(
     `Cost: observed tokens ${result.budget.tokensObserved}/${result.budget.tokenBudget} (not money) · messages ${result.budget.messagesSpent}/${result.budget.maxMessages} · message-size estimate ${result.budget.messageUnits} units (audit only)`,
   )
+  if (result.outcome) lines.push(formatOutcomeLine(result.outcome))
+  if (result.settlement) {
+    lines.push(
+      `Settlement: reason=${result.settlement.outcome ?? "pending"} · attempts=${result.settlement.attempts} · quiet=${result.settlement.quietMs}ms · timeout=${result.settlement.timeoutMs}ms${result.settlement.finalizedAt ? ` · finalized ${new Date(result.settlement.finalizedAt).toISOString()}` : ""}`,
+    )
+  }
   const perf = Object.entries(result.collaboration.byPerformative)
     .map(([key, count]) => `${key}=${count}`)
     .join(", ")
   lines.push(
     `Collaboration: ${result.collaboration.messages} messages${perf ? ` (${perf})` : ""} · ${result.collaboration.handoffs} handoffs · ${result.collaboration.readReceipts} read receipts · ${result.events.total} events`,
   )
+  const audit = result.contextCost
+  if (audit) {
+    lines.push(
+      `Context cost audit: exact observed=${audit.exact.tokens.observed} tokens${audit.exact.usageSampleCount ? ` (${audit.exact.usageSampleCount} usage sample(s))` : ""} · plugin payload chars=${audit.estimated.pluginPayload.totalChars} (est ~${audit.estimated.pluginPayload.totalEstimatedTokens} tokens, chars/4) · exact model-call count unavailable · host prompt/rules/skills unavailable`,
+    )
+  }
   lines.push(`Recent events: ${result.events.last.map((event) => event.type).join(" -> ")}`)
   return lines.join("\n")
 }
@@ -148,7 +205,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "observe",
       description:
-        "Read the shared team state: goal and acceptance criteria, members and their current tasks, all tasks, remaining budget, recent messages, and how many messages addressed to you are still unread. Call this first and whenever you need to re-orient. Pass markRead:true to record read receipts for your unread messages (does not cost message budget).",
+        "Read shared state: goal, members/intents, tasks/closures, budget pressure/remaining, unread count and recent messages. Call first and to re-orient. markRead:true records read receipts (not message budget); afterSeq=<last message seq> returns only newer messages and saves context.",
       input: object({ afterSeq: optional(S.number()), markRead: optional(S.boolean()) }),
       output: S.any(),
       async run(input, sessionID) {
@@ -216,7 +273,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "create_task",
       description:
-        "Add a task to the shared task list. Create tasks for work you believe the team needs; you do not have to claim them yourself. deps lists task ids that must be done before the task can be claimed.",
+        "Add a shared task (check team_observe first to avoid duplicates). deps = task ids that must be done before claiming. Never create verification-only tasks: call team_verify directly on a completed task. At critical budget pressure new tasks and member messages are blocked.",
       input: object({
         title: S.nonEmptyString(),
         deps: optional(array(S.string())),
@@ -225,7 +282,13 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
         const { task } = await runtime.addTask(teamID, memberID, { title: input.title, deps: input.deps })
-        return { output: { taskID: task.id }, content: `Created task ${task.id}: ${task.title}` }
+        const warning = looksLikeVerificationTask(task.title)
+          ? `\nNote: "${task.title}" looks like a verification-only task. Prefer team_verify directly on the completed task; a separate verification task adds its own complete + verify cycle and is rejected once a done task is waiting.`
+          : ""
+        return {
+          output: { taskID: task.id },
+          content: `Created task ${task.id}: ${task.title}${warning}`,
+        }
       },
     },
     {
@@ -284,7 +347,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "verify",
       description:
-        "Verify a task completed by another member. You must give concrete evidence of how you checked it (command output, test result, inspected file). You cannot verify your own task.",
+        "Verify a task completed by another member. You must give concrete evidence of how you checked it (command output, test result, inspected file). You cannot verify your own task. Call this directly on a completed task; never create a separate verification task.",
       input: object({
         task: S.nonEmptyString(),
         evidence: S.nonEmptyString(),
@@ -299,6 +362,72 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
           note: input.note,
         })
         return { output: { taskID: task.id, status: task.status }, content: `${task.id} verified.` }
+      },
+    },
+    {
+      name: "set_intent",
+      description:
+        "Share what you are doing right now with the team (short, concrete, e.g. 'solving task t2; will verify t3 next'). Teammates see it in team_observe (world.intents) and can avoid duplicate work. Update it whenever your plan changes.",
+      input: object({
+        text: S.nonEmptyString(),
+        task: optional(S.nonEmptyString()),
+      }),
+      output: S.any(),
+      async run(input, sessionID) {
+        const { teamID, memberID } = await caller(sessionID)
+        const { member } = await runtime.setIntent(teamID, memberID, { text: input.text, taskID: input.task })
+        return {
+          output: { intent: member.intent ?? null },
+          content: `Shared intent: ${member.intent?.text ?? input.text}${input.task ? ` (task ${input.task})` : ""}.`,
+        }
+      },
+    },
+    {
+      name: "merge_task",
+      description:
+        "Merge a redundant task into an active task covering the same work (reason + concrete evidence required). Frees owner/locks, marks the source cancelled (supersededBy=into), and rewrites dependents to the target. Never merge unrelated tasks; the target still needs completion/verification.",
+      input: object({
+        task: S.nonEmptyString(),
+        into: S.nonEmptyString(),
+        reason: S.nonEmptyString(),
+        evidence: S.nonEmptyString(),
+      }),
+      output: S.any(),
+      async run(input, sessionID) {
+        const { teamID, memberID } = await caller(sessionID)
+        const { task, into } = await runtime.mergeTask(teamID, memberID, {
+          taskID: input.task,
+          into: input.into,
+          reason: input.reason,
+          evidence: input.evidence,
+        })
+        return {
+          output: { taskID: task.id, status: task.status, supersededBy: into.id },
+          content: `Merged ${task.id} into ${into.id}; ${task.id} is cancelled and ${into.id} remains active. Verify ${into.id} when it is done.`,
+        }
+      },
+    },
+    {
+      name: "cancel_task",
+      description:
+        "Cancel a redundant/obsolete task with a reason and concrete evidence. Fails while active tasks depend on it; cancelled tasks stay in history and are ignored by team completion.",
+      input: object({
+        task: S.nonEmptyString(),
+        reason: S.nonEmptyString(),
+        evidence: S.nonEmptyString(),
+      }),
+      output: S.any(),
+      async run(input, sessionID) {
+        const { teamID, memberID } = await caller(sessionID)
+        const { task } = await runtime.cancelTask(teamID, memberID, {
+          taskID: input.task,
+          reason: input.reason,
+          evidence: input.evidence,
+        })
+        return {
+          output: { taskID: task.id, status: task.status },
+          content: `Cancelled ${task.id}; completion now only requires active tasks to be verified.`,
+        }
       },
     },
     {
@@ -428,7 +557,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "create",
       description:
-        "Create a Harmes team of independent agent sessions that share one goal and work it out themselves (no preset division of labour). Use this when the user asks for Harmes / a team to build or investigate something substantial. Only the session that creates the team can manage it afterwards; team members cannot create nested teams; one active team per session by default. Members inherit your agent/model unless overridden. Returns the teamID and member sessions; progress arrives automatically and the final result is delivered to this session when the team ends.",
+        "Create a Harmes team of independent member sessions sharing one goal (no preset division of labour). Only the creating session manages it; members cannot nest teams. Members inherit your agent/model unless overridden. Returns teamID/members; the final result is delivered to this session once settlement finishes.",
       input: object({
         objective: S.nonEmptyString(),
         acceptance: array(S.nonEmptyString()),
@@ -550,7 +679,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "result",
       description:
-        "Get the full result of one of your teams: status and reward, goal, every task with summary/evidence/verifier, members and token usage, budget cost, collaboration statistics and recent events. Works while running (current snapshot) and after the team ends (final result).",
+        "Get a team's structured result/current snapshot: status/reward, separated outcome (delivery/collaboration/budget), tasks with evidence/verifiers/closures, independent acceptance, members/usage/cost, contextCost audit, collaboration stats and recent events.",
       input: object({ teamID: S.nonEmptyString() }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -560,9 +689,35 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
       },
     },
     {
+      name: "record_acceptance",
+      description:
+        "Manager-only: record an explicit independent acceptance result (passed/failed/insufficient) with concrete evidence. Persisted on team state and surfaced by team_result/panel; never changes reward, never record an unverified result.",
+      input: object({
+        teamID: S.nonEmptyString(),
+        status: S.literal("passed", "failed", "insufficient"),
+        summary: S.nonEmptyString(),
+        evidence: optional(S.string()),
+        task: optional(S.nonEmptyString()),
+      }),
+      output: S.any(),
+      permission: "harmes_team_manage",
+      async run(input, sessionID) {
+        const { record } = await runtime.recordAcceptance(input.teamID, sessionID, {
+          status: input.status,
+          summary: input.summary,
+          evidence: input.evidence,
+          taskID: input.task,
+        })
+        return {
+          output: { record },
+          content: `Recorded independent acceptance [${record.status}] for team ${input.teamID}: ${record.summary}`,
+        }
+      },
+    },
+    {
       name: "lock_file",
       description:
-        "Reserve a file or directory path before editing it, so two members do not overwrite each other's changes. A path locked by another active member is rejected with file_locked; re-locking a path you already own refreshes its note/task. Locks are released automatically when the owning task is completed/released, when the task is handed off (transferred to the new owner), or when you go offline. Pass task to bind the lock to a task you own.",
+        "Reserve a file/directory before editing so teammates do not collide. A path locked by another active member is rejected (file_locked); re-locking refreshes note/task. Releases on task complete/release/handoff or offline; bind task=<owned task>.",
       input: object({
         path: S.nonEmptyString(),
         task: optional(S.nonEmptyString()),

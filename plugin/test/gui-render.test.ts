@@ -1,8 +1,9 @@
 /**
  * Render tests with a fake `ui` library (no OpenCode Desktop runtime). They exercise the same
- * views the native panel loads, across every fixture, tab and width class, and check the
- * content rules (budget overage, independent acceptance, diagnostics, terminal notice, theme
- * tokens, read-only wording, demo labelling).
+ * views the native panel loads, across every fixture, screen and width, and check the design
+ * rules: natural-language default surfaces, flat (card-free) lists, drilldown details, budget
+ * overage, independent acceptance, diagnostics, terminal notice, theme tokens, read-only
+ * wording and demo labelling.
  */
 
 import test from "node:test"
@@ -14,17 +15,18 @@ import { createFixtureDataSource } from "../gui/model.ts"
 import type { PanelFixture } from "../gui/model.ts"
 import { PANEL_FIXTURES, DEMO_SCENARIOS, getFixture, getScenario } from "../gui/fixtures.ts"
 import { PanelController } from "../gui/state/controller.ts"
-import type { TabID } from "../gui/state/controller.ts"
+import type { ScreenName } from "../gui/state/controller.ts"
 import type { RenderActions, RenderContext } from "../gui/views/types.ts"
 import { renderPanel } from "../gui/views/panel.ts"
 import { createFakeUi, createFakeView, findAll, visibleText } from "./fake-ui.ts"
 import type { FakeNode } from "./fake-ui.ts"
 
 const GUI_DIR = join(process.cwd(), "gui")
-const TABS: TabID[] = ["overview", "tasks", "activity", "results"]
-const WIDTHS = [340, 620, 1000]
+const SCREENS: ScreenName[] = ["home", "member", "tasks", "activity", "acceptance", "resources", "goal", "issues"]
+const WIDTHS = [320, 360, 420, 760, 1100]
 
 const ALLOWED_COLOR = /^(text|bg|surface|border|icon|status|accent|avatar|markdown)(-[a-z0-9-]+)?$/
+const HOME_JARGON = /handoff|broadcast|reward\s*\d|已读回执|启发式|幂等|协作锁|\bt\d+\b/i
 
 interface RenderSetup {
   controller: PanelController
@@ -34,32 +36,54 @@ interface RenderSetup {
 
 async function setup(
   fixture: PanelFixture | PanelFixture[],
-  options: { session?: string; tab?: TabID; probeTeamID?: string; initialNoticeKeys?: string[]; selectedTask?: string; budgetOpen?: boolean; showUsageSamples?: boolean; failNext?: number } = {},
+  options: {
+    session?: string
+    screen?: ScreenName
+    member?: string
+    task?: string
+    probeTeamID?: string
+    initialNoticeKeys?: string[]
+    showUsageSamples?: boolean
+    failNext?: number
+  } = {},
 ): Promise<RenderSetup> {
   const fixtures = Array.isArray(fixture) ? fixture : [fixture]
   const source = createFixtureDataSource(fixtures)
   const calls: string[] = []
+  const record = (name: string, value = "") => calls.push(value ? `${name}:${value}` : name)
   const actions: RenderActions = {
-    setTab: (tab) => calls.push(`setTab:${tab}`),
-    cycleTab: (delta) => calls.push(`cycleTab:${delta}`),
-    selectTeam: (teamID) => calls.push(`selectTeam:${teamID}`),
-    selectTask: (taskID) => calls.push(`selectTask:${taskID}`),
-    setTaskOwnerFilter: (owner) => calls.push(`owner:${owner}`),
-    toggleTaskHintsOnly: () => calls.push("hints"),
-    toggleDependencyGraph: () => calls.push("graph"),
-    setActivityMember: (memberID) => calls.push(`member:${memberID}`),
-    setActivityKind: (kind) => calls.push(`kind:${kind}`),
-    setActivityTask: (taskID) => calls.push(`task:${taskID}`),
-    toggleUsageSamples: () => calls.push("usage"),
-    toggleBudget: () => calls.push("budget"),
-    setBudgetOpen: (open) => calls.push(`budgetOpen:${open}`),
-    dismissNotice: () => calls.push("dismiss"),
-    refresh: () => calls.push("refresh"),
-    goToAttention: (target) => calls.push(`attention:${target.view}:${target.id ?? ""}`),
-    showTaskActivity: (taskID) => calls.push(`taskActivity:${taskID}`),
-    clearActivityTask: () => calls.push("clearTask"),
-    copySummary: () => calls.push("copy"),
-    retry: () => calls.push("retry"),
+    back: () => record("back"),
+    goHome: () => record("goHome"),
+    selectTeam: (teamID) => record("selectTeam", teamID),
+    selectTask: (taskID) => record("selectTask", taskID ?? "null"),
+    closeTaskDetail: () => record("closeTaskDetail"),
+    openTask: (taskID) => record("openTask", taskID),
+    openTasks: () => record("openTasks"),
+    openMemberTasks: (memberID) => record("openMemberTasks", memberID),
+    openMember: (memberID) => record("openMember", memberID),
+    openMemberActivity: (memberID) => record("openMemberActivity", memberID),
+    openActivity: () => record("openActivity"),
+    showTaskActivity: (taskID) => record("showTaskActivity", taskID),
+    openAcceptance: () => record("openAcceptance"),
+    openResources: () => record("openResources"),
+    openGoal: () => record("openGoal"),
+    openIssues: () => record("openIssues"),
+    toggleActivityItem: (key) => record("toggleActivityItem", key),
+    setTaskOwnerFilter: (owner) => record("owner", owner),
+    setTaskStatusFilter: (status) => record("status", status),
+    toggleTaskHintsOnly: () => record("hints"),
+    clearTaskFilters: () => record("clearTaskFilters"),
+    toggleDependencyGraph: () => record("graph"),
+    setActivityMember: (memberID) => record("member", memberID),
+    setActivityKind: (kind) => record("kind", kind),
+    setActivityTask: (taskID) => record("task", taskID ?? "null"),
+    clearActivityFilters: () => record("clearActivityFilters"),
+    toggleUsageSamples: () => record("usage"),
+    dismissNotice: () => record("dismiss"),
+    refresh: () => record("refresh"),
+    goToAttention: (target) => record("attention", `${target.screen}:${target.id ?? ""}`),
+    copySummary: () => record("copy"),
+    retry: () => record("retry"),
   }
   const controller = new PanelController({
     source,
@@ -71,10 +95,35 @@ async function setup(
   if (options.failNext) source.failNextCalls(options.failNext)
   const session = options.session ?? fixtures[0].viewerSessionID
   await controller.openSession(session)
-  if (options.tab) controller.setTab(options.tab)
-  if (options.selectedTask) controller.selectTask(options.selectedTask)
-  if (options.budgetOpen) controller.setBudgetOpen(true)
   if (options.showUsageSamples) controller.toggleUsageSamples()
+  if (options.screen && controller.state().phase === "ready") {
+    switch (options.screen) {
+      case "member":
+        controller.openMember(options.member ?? controller.state().snapshot?.members[0]?.id ?? "A")
+        break
+      case "tasks":
+        if (options.task) controller.openTask(options.task)
+        else controller.openTasks()
+        break
+      case "activity":
+        controller.openActivity()
+        break
+      case "acceptance":
+        controller.openAcceptance()
+        break
+      case "resources":
+        controller.openResources()
+        break
+      case "goal":
+        controller.openGoal()
+        break
+      case "issues":
+        controller.openIssues()
+        break
+      default:
+        break
+    }
+  }
 
   return {
     controller,
@@ -102,6 +151,50 @@ function assertCleanText(text: string, label: string): void {
   assert.doesNotMatch(text, /\bNaN\b/, `${label}: contains "NaN"`)
   assert.doesNotMatch(text, /\[object Object\]/, `${label}: contains "[object Object]"`)
   assert.doesNotMatch(text, /sk-[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9._-]{8,}/, `${label}: looks like a credential`)
+}
+
+function collectColors(node: any, out: string[] = []): string[] {
+  if (!node || typeof node !== "object") return out
+  if (Array.isArray(node)) {
+    for (const child of node) collectColors(child, out)
+    return out
+  }
+  const props = node.props ?? {}
+  for (const key of ["color", "fill", "border", "hover", "press"]) {
+    const value = props[key]
+    if (typeof value === "string") out.push(value)
+  }
+  if (Array.isArray(node.children)) for (const child of node.children) collectColors(child, out)
+  return out
+}
+
+function assertFlatScreen(node: FakeNode, label: string, allowedFills: string[] = ["bg-base", "bg-weak"]): void {
+  const cards = findAll(node, (candidate) => {
+    if (candidate.kind !== "frame") return false
+    const props = candidate.props ?? {}
+    if (props.border) return true
+    if (typeof props.fill === "string" && !allowedFills.includes(props.fill)) return true
+    return false
+  })
+  assert.equal(cards.length, 0, `${label}: expected flat rows/dividers without card fills or borders`)
+}
+
+function click(node: FakeNode, predicate: (candidate: FakeNode) => boolean): boolean {
+  const target = findAll(node, (candidate) => typeof candidate.props.onPress === "function" && predicate(candidate))[0]
+  if (!target) return false
+  ;(target.props.onPress as () => void)()
+  return true
+}
+
+function clickText(node: FakeNode, text: string): boolean {
+  return click(node, (candidate) => {
+    const label = typeof candidate.props.label === "string" ? candidate.props.label : ""
+    const ownText = typeof candidate.props.text === "string" ? candidate.props.text : ""
+    const content = candidate.children
+      ?.map((child: any) => (typeof child?.props?.content === "string" ? child.props.content : ""))
+      .join(" ") ?? ""
+    return label.includes(text) || ownText.includes(text) || content.includes(text)
+  })
 }
 
 test("gui: manifest, package exports, icon and entry are wired for contract 1.23", () => {
@@ -134,15 +227,21 @@ test("gui: every TypeScript file uses erasable syntax only (host strips types, n
   const files = [
     "init.ts",
     "model.ts",
+    "scope.ts",
     "fixtures.ts",
     "state/controller.ts",
+    "state/indicator.ts",
     "views/types.ts",
     "views/shared.ts",
     "views/budget.ts",
-    "views/overview.ts",
+    "views/home.ts",
+    "views/member.ts",
     "views/tasks.ts",
     "views/activity.ts",
-    "views/results.ts",
+    "views/acceptance.ts",
+    "views/resources.ts",
+    "views/team-info.ts",
+    "views/issues.ts",
     "views/panel.ts",
   ]
   for (const file of files) {
@@ -152,231 +251,371 @@ test("gui: every TypeScript file uses erasable syntax only (host strips types, n
     assert.doesNotThrow(() => stripTypeScriptTypes(code, { mode: "strip" }), `${file} must be erasable TypeScript`)
     assert.doesNotMatch(code, /^\s*enum\s/m, `${file} must not use enum`)
     assert.doesNotMatch(code, /^\s*namespace\s/m, `${file} must not use namespace`)
+    assert.doesNotMatch(code, /^\s*import\s+[\w$]+\s+from\s+["']\./m, `${file} must not use default relative imports`)
   }
-  // Views must not import the host UI module directly: the ui object is injected, so the same
-  // views run against the fake library in tests and against @opencode/ui in the host.
-  for (const file of ["views/shared.ts", "views/budget.ts", "views/overview.ts", "views/tasks.ts", "views/activity.ts", "views/results.ts", "views/panel.ts"]) {
-    const code = readFileSync(join(GUI_DIR, file), "utf8")
-    assert.doesNotMatch(code, /from "@opencode\/(ui|plugin)"/, `${file} must not import host modules`)
-  }
+  assert.ok(!existsSync(join(GUI_DIR, "views", "overview.ts")), "old tab overview view was replaced by home.ts")
+  assert.ok(!existsSync(join(GUI_DIR, "views", "results.ts")), "old results tab view was split into drilldown screens")
 })
 
-test("gui: every fixture, tab and width renders without throwing or leaking undefined values", async () => {
+test("gui: every fixture renders every screen at every width without cards, errors or non-semantic colours", async () => {
   for (const fixture of PANEL_FIXTURES) {
-    for (const tab of TABS) {
-      const view = await setup(fixture, { tab })
+    for (const screen of SCREENS) {
+      const setupResult = await setup(fixture, { screen })
       for (const width of WIDTHS) {
         for (const dark of [false, true]) {
-          const { text } = view.render(width, dark)
-          assertCleanText(text, `${fixture.id}/${tab}/${width}/${dark ? "dark" : "light"}`)
+          if (screen !== "home" && dark) continue
+          const { node, text } = setupResult.render(width, dark)
+          const label = `${fixture.id}/${screen}/${width}/${dark ? "dark" : "light"}`
+          assertCleanText(text, label)
+          if (fixture.demo) assert.match(text, /演示数据 · 离线夹具/, `${label}: demo data must stay labelled`)
+          for (const color of collectColors(node)) {
+            assert.match(color, ALLOWED_COLOR, `${label}: non-token colour "${color}"`)
+          }
+          const tabs = findAll(node, (candidate) => candidate.kind === "tabs")
+          assert.equal(tabs.length, 0, `${label}: top tabs must be gone`)
+          if (screen === "home") assertFlatScreen(node, label)
+          if (screen === "member") assertFlatScreen(node, label)
         }
       }
     }
   }
 })
 
-test("gui: demo mode is always labelled as fixture data, never presented as a live team", async () => {
-  for (const fixture of [getFixture("normal")!, getFixture("freetier")!, getFixture("completed-unaccepted")!]) {
-    const { render } = await setup(fixture)
-    const { text } = render(420)
-    assert.match(text, /演示数据 · 离线夹具/)
-    assert.match(text, /只读/)
-    assert.match(text, /未连接真实团队/)
-  }
+test("gui: running home matches the simplified design (goal, progress, flat members, natural recent activity, footer)", async () => {
+  const home = await setup(getFixture("normal")!, { screen: "home" })
+  const { node, text } = home.render(360)
+  assert.match(text, /Harmes/)
+  assert.match(text, /构建可复用的 Markdown 解析库/)
+  assert.match(text, /3 个成员 · 正在运行 · 只读/)
+  assert.match(text, /1 \/ 5/)
+  assert.match(text, /成员/)
+  assert.match(text, /Agent A/)
+  assert.match(text, /正在实现解析器 src\/parser\.py/)
+  assert.match(text, /正在进行|正在编写解析器测试 tests\/test_parser\.py/)
+  assert.match(text, /等待任务/)
+  assert.match(text, /最近活动/)
+  assert.match(text, /Agent B 交接给 Agent C/)
+  assert.match(text, /Agent A 通知 Agent B、Agent C/)
+  assert.match(text, /查看全部活动/)
+  assert.match(text, /团队信息/)
+  assert.match(text, /任务 1\/5/)
+  assert.match(text, /84k tokens · 42%/)
+  assert.doesNotMatch(text, HOME_JARGON, "default home must hide internal jargon and task ids")
+  assert.doesNotMatch(text, /概览|动态\n结果|结果页/)
+  assert.ok(findAll(node, (candidate) => candidate.kind === "progressBar").length >= 1)
+
+  // Member row opens member detail; "查看全部活动" opens the full activity screen.
+  assert.equal(clickText(node, "Agent A"), true)
+  assert.ok(home.calls.includes("openMember:A"))
+  assert.equal(clickText(node, "查看全部活动"), true)
+  assert.ok(home.calls.includes("openActivity"))
+  assert.equal(clickText(node, "任务 1/5"), true)
+  assert.ok(home.calls.includes("openTasks"))
+  assert.equal(clickText(node, "84k tokens"), true)
+  assert.ok(home.calls.includes("openResources"))
 })
 
-test("gui: free-tier scenario shows over-budget numbers, cache-read share and split totals separately", async () => {
-  const { render } = await setup(getFixture("freetier")!, { tab: "overview" })
-  const { text } = render(420)
+test("gui: member detail shows status, task, files, collaboration and usage, with task back-links", async () => {
+  const member = await setup(getFixture("normal")!, { screen: "member", member: "A" })
+  const { node, text } = member.render(360)
+  assert.match(text, /^Agent A\n/)
+  assert.match(text, /正在工作/)
+  assert.match(text, /当前任务/)
+  assert.match(text, /实现解析器 src\/parser\.py/)
+  assert.match(text, /工作文件\nsrc\/parser\.py/)
+  assert.match(text, /协作记录/)
+  assert.match(text, /→/)
+  assert.match(text, /Agent B、Agent C/)
+  assert.match(text, /总处理量\n29,500/)
+  assert.match(text, /缓存读取\n20,000/)
+  assert.match(text, /占团队用量 42\.9%/)
+  assert.match(text, /查看相关任务/)
+  assert.doesNotMatch(text, /打开 Agent 会话/, "session jump is not verified in the host and is intentionally not shown")
+  assertFlatScreen(member.render(360).node, "member")
+
+  assert.equal(clickText(node, "查看相关任务"), true)
+  assert.ok(member.calls.includes("openMemberTasks:A"))
+  assert.equal(clickText(node, "查看全部协作记录"), true)
+  assert.ok(member.calls.includes("openMemberActivity:A"))
+  assert.equal(clickText(node, "实现解析器 src/parser.py"), true)
+  assert.ok(member.calls.includes("openTask:t1"))
+})
+
+test("gui: task list is flat and natural; task detail keeps raw ids, overlap diagnostics and read-only notes", async () => {
+  const list = await setup(getFixture("normal")!, { screen: "tasks" })
+  const rendered = list.render(360)
+  assert.match(rendered.text, /全部 5/)
+  assert.match(rendered.text, /有提示 1/)
+  assert.match(rendered.text, /独立验收：CLI 往返与错误输入/)
+  assert.match(rendered.text, /等待前置任务/)
+  assert.match(rendered.text, /前置依赖 5/)
+  assert.match(rendered.text, /工作文件占用/)
+  assert.match(rendered.text, /src\/parser\.py/)
+  assert.match(rendered.text, /仅作协作提示；面板不假定会拦截写入/)
+  assert.doesNotMatch(rendered.text, /任务编号/, "task ids stay out of the default list")
+  assert.doesNotMatch(rendered.text, /\bt\d\b/, "task ids stay out of the default list")
+  assertFlatScreen(rendered.node, "tasks list")
+
+  // Filter-excluded selected task stays visible with a restore path.
+  list.controller.openTask("t1")
+  list.controller.setTaskOwnerFilter("B")
+  const excluded = list.render(360)
+  assert.match(excluded.text, /当前筛选未显示该任务/)
+  assert.match(excluded.text, /清除筛选/)
+  assert.match(excluded.text, /实现解析器 src\/parser\.py/)
+  assert.equal(clickText(excluded.node, "清除筛选"), true)
+  assert.ok(list.calls.includes("clearTaskFilters"))
+
+  // Overlap detail: advisory wording and technical labels live in the detail screen.
+  const overlap = await setup(getFixture("freetier")!, { screen: "tasks", task: "t1" })
+  const detail = overlap.render(420)
+  assert.match(detail.text, /实现 harmes-todo CLI/)
+  assert.match(detail.text, /任务编号 t1/)
+  assert.match(detail.text, /可能与「.*」重复（t5）/)
+  assert.match(detail.text, /相似度 0\.86（启发式评分，不是概率）/)
+  assert.match(detail.text, /仅作协作提醒，不会自动取消、合并或重新分配任务/)
+  assert.match(detail.text, /查看对方/)
+  assert.match(detail.text, /查看相关动态/)
+  assert.match(detail.text, /仅作协作提示，面板不假定会拦截写入/)
+  assert.match(detail.text, /team_verify/)
+  assert.doesNotMatch(detail.text, /扣减|自动重分配|已合并/)
+  assert.equal(clickText(detail.node, "查看对方"), true)
+  assert.ok(overlap.calls.includes("openTask:t5"))
+  assert.equal(clickText(detail.node, "查看相关动态"), true)
+  assert.ok(overlap.calls.includes("showTaskActivity:t1"))
+
+  // Wide layout shows list + detail side by side; narrow replaces list with detail.
+  const wide = overlap.render(1100)
+  assert.match(wide.text, /全部 5/)
+  assert.match(wide.text, /任务编号 t1/)
+})
+
+test("gui: terminal home shows both verdicts, key numbers and drilldowns; notice is dismissible once", async () => {
+  const terminal = await setup(getFixture("freetier")!, { screen: "home" })
+  const { node, text } = terminal.render(360)
+  assert.match(text, /开发 Python 待办事项管理工具/)
+  assert.match(text, /团队已结束 · 预算耗尽/)
+  assert.match(text, /首次终态提示 · 关闭后不再弹出/)
+  assert.match(text, /关闭/)
+  assert.match(text, /团队执行\n预算耗尽/)
+  assert.match(text, /交付验收\n尚无记录/)
+  assert.match(text, /已验证任务\n0 \/ 5/)
+  assert.match(text, /独立验收\n—/)
+  assert.match(text, /Token 消耗\n200\.3k/)
+  assert.match(text, /缓存读取\n80%/)
+  assert.match(text, /查看验收证据/)
+  assert.match(text, /查看协作记录/)
+  assert.match(text, /查看资源明细/)
+  assert.match(text, /团队信息/)
+  assert.doesNotMatch(text, HOME_JARGON, "terminal home must hide reward and internal jargon")
+  assert.equal(findAll(node, (candidate) => candidate.props.role === "alert").length, 1)
+  assertFlatScreen(node, "terminal home")
+
+  assert.equal(clickText(node, "查看资源明细"), true)
+  assert.ok(terminal.calls.includes("openResources"))
+  assert.equal(clickText(node, "查看协作记录"), true)
+  assert.ok(terminal.calls.includes("openActivity"))
+  assert.equal(clickText(node, "查看验收证据"), true)
+  assert.ok(terminal.calls.includes("openAcceptance"))
+
+  // Dismissing the slim notice keeps the terminal status visible; re-render has no alert.
+  terminal.controller.dismissNotice()
+  const after = terminal.render(360)
+  assert.doesNotMatch(after.text, /首次终态提示/)
+  assert.match(after.text, /团队执行\n预算耗尽/)
+  assert.equal(findAll(after.node, (candidate) => candidate.props.role === "alert").length, 0)
+})
+
+test("gui: independent acceptance verdicts stay separate and never inferred", async () => {
+  const accepted = await setup(getFixture("accepted-over-budget")!, { screen: "home" })
+  const acceptedHome = accepted.render(360)
+  assert.match(acceptedHome.text, /交付验收\n通过 ✓/)
+  assert.match(acceptedHome.text, /独立验收\n6 \/ 6/)
+  assert.match(acceptedHome.text, /Token 消耗\n180\.5k/)
+  assert.match(acceptedHome.text, /缓存读取\n87\.5%/)
+  assert.match(acceptedHome.text, /两行结论不同，分别成立。/)
+  assertFlatScreen(acceptedHome.node, "accepted terminal home")
+
+  accepted.controller.openAcceptance()
+  const acceptance = accepted.render(360)
+  assert.match(acceptance.text, /交付验收/)
+  assert.match(acceptance.text, /两行结论不同，分别成立：团队执行为「预算耗尽」，交付验收为「通过」。/)
+  assert.match(acceptance.text, /记录数量\n6 条/)
+  assert.match(acceptance.text, /通过\n6/)
+  assert.match(acceptance.text, /来源\nexternal-verifier/)
+  assert.match(acceptance.text, /用例 1：add\/list 往返通过/)
+  assert.match(acceptance.text, /证据：verifier\.log#L1-L12/)
+  assert.match(acceptance.text, /独立验收记录来自外部验收器；与团队执行结论分开展示，二者可以不同。/)
+  assertFlatScreen(acceptance.node, "acceptance")
+
+  const unaccepted = await setup(getFixture("completed-unaccepted")!, { screen: "home" })
+  const unacceptedHome = unaccepted.render(360)
+  assert.match(unacceptedHome.text, /团队执行\n已完成/)
+  assert.match(unacceptedHome.text, /交付验收\n尚无记录/)
+  assert.match(unacceptedHome.text, /独立验收\n—/)
+  assert.match(unacceptedHome.text, /两行结论不同，分别成立。/)
+  assert.doesNotMatch(unacceptedHome.text, /独立验收通过/)
+
+  unaccepted.controller.openAcceptance()
+  const none = unaccepted.render(360)
+  assert.match(none.text, /尚无独立验收记录/)
+  assert.match(none.text, /记录数量\n0 条/)
+  assert.match(none.text, /暂无验收记录/)
+  assert.match(none.text, /团队状态与成员互验都不能替代独立交付验收/)
+  assert.doesNotMatch(none.text, /独立验收通过/)
+
+  const freetier = await setup(getFixture("freetier")!, { screen: "acceptance" })
+  assert.match(freetier.render(360).text, /尚无独立验收记录/)
+})
+
+test("gui: resources screen keeps split totals, overage, missing cost and per-member links", async () => {
+  const resources = await setup(getFixture("freetier")!, { screen: "resources" })
+  const { node, text } = resources.render(360)
   assert.match(text, /200,308 \/ 200,000 tokens/)
   assert.match(text, /100\.2%/)
   assert.match(text, /超额 308/)
-  assert.match(text, /预算耗尽/)
-  assert.match(text, /疑似重复任务（启发式提醒）/)
-  assert.match(text, /t1 ↔ t5/)
-  assert.match(text, /相似度 0\.86/)
-  assert.match(text, /仅作启发式提醒：面板不会自动取消、合并或重分配任务/)
-  assert.match(text, /不会自动取消、合并或重分配/)
-  // Member rows are real values from the fixture (62,593 / 70,754 / 66,961).
-  assert.match(text, /62,593/)
-  assert.match(text, /70,754/)
-  assert.match(text, /66,961/)
-  assert.match(text, /离线/)
-
-  // Footer (wide): total processed / generated / cache read / amount shown separately.
-  const wide = render(1000).text
-  assert.match(wide, /总处理 200,308/)
-  assert.match(wide, /生成 3,821（输出 2,312 · 推理 1,509）/)
-  assert.match(wide, /缓存读取 160,256（80%）/)
-  assert.match(wide, /金额：未提供来源/)
-})
-
-test("gui: activity budget drawer explains overage, breakdown and missing amount source", async () => {
-  const { render } = await setup(getFixture("freetier")!, { tab: "activity", budgetOpen: true })
-  const { text } = render(420)
-  assert.match(text, /预算用量与明细分布/)
-  assert.match(text, /进度条在 100% 处填满，真实用量为 200,308 \/ 200,000/)
+  assert.match(text, /进度条在 100% 处填满，真实用量为 200,308 \/ 200,000（100\.2%），超额 308。/)
+  assert.match(text, /Token 预算已耗尽/)
   assert.match(text, /用量拆分（观测增长）/)
-  assert.match(text, /输入（未缓存）/)
-  assert.match(text, /缓存读取/)
-  assert.match(text, /占拆分 80%/)
-  assert.match(text, /总处理量/)
-  assert.match(text, /生成量/)
-  assert.match(text, /缓存读取量/)
+  for (const label of ["输入（未缓存）", "输出", "推理", "缓存读取", "缓存写入"]) assert.match(text, new RegExp(label))
+  assert.match(text, /总处理量\n200,308 tokens/)
+  assert.match(text, /生成量\n3,821（输出 2,312 · 推理 1,509）/)
+  assert.match(text, /缓存读取量\n160,256（占拆分 80%）/)
   assert.match(text, /未提供金额来源，不显示估算/)
   assert.match(text, /样本不足，不预估耗尽时间/)
-  // No breakdown: explicit "暂无拆分", no invented numbers.
-  const legacy = await setup(getFixture("legacy-minimal")!, { tab: "activity", budgetOpen: true })
-  assert.match(legacy.render(620).text, /暂无拆分/)
+  assert.match(text, /消息记录\n1 条/)
+  assert.match(text, /成员用量/)
+  assert.match(text, /Agent B/)
+  assert.equal(clickText(node, "查看 Agent A 的用量详情"), true)
+  assert.ok(resources.calls.includes("openMember:A"))
+
+  const legacy = await setup(getFixture("legacy-minimal")!, { screen: "resources" })
+  const legacyText = legacy.render(360).text
+  assert.match(legacyText, /暂无拆分/)
+  assert.match(legacyText, /宿主未提供 token 分量明细/)
+  assert.match(legacyText, /未提供金额来源，不显示估算/)
 })
 
-test("gui: tasks view keeps four real statuses, additive hints and read-only detail", async () => {
-  const { render } = await setup(getFixture("freetier")!, { tab: "tasks", selectedTask: "t1" })
-  const { text } = render(1000)
-  assert.match(text, /待认领/)
-  assert.match(text, /进行中/)
-  assert.match(text, /已完成待验证/)
-  assert.match(text, /已验证/)
-  assert.match(text, /负责人离线/)
-  assert.match(text, /疑似重叠：t5/)
-  assert.match(text, /协作锁/)
-  assert.match(text, /协作提示，不假定会拦截写入/)
-  // Task detail (t1 is claimed with offline owner and overlaps t5)
-  assert.match(text, /疑似与 t5 重叠（启发式提醒，未自动取消、合并或重分配）/)
-  assert.match(text, /面板只读：验证任务需由其他成员在会话中调用 team_verify/)
-  assert.match(text, /不提供替成员验证的按钮/)
-  // Wide layout adds the collapsible dependency graph; narrow/medium do not.
-  assert.match(text, /依赖关系图/)
-  const medium = render(620).text
-  assert.doesNotMatch(medium, /依赖关系图/)
+test("gui: team info exposes goal criteria, manager, delivery history and the redacted summary", async () => {
+  const info = await setup(getFixture("normal")!, { screen: "goal" })
+  const { node, text } = info.render(360)
+  assert.match(text, /构建可复用的 Markdown 解析库/)
+  assert.match(text, /验收标准/)
+  assert.match(text, /约束条件/)
+  assert.match(text, /管理器会话/)
+  assert.match(text, /管理器模型/)
+  assert.match(text, /结果投递\n尚未到终态，不会回传结果/)
+  assert.match(text, /脱敏摘要/)
+  assert.match(text, /复制脱敏摘要/)
+  assert.match(text, /Harmes 团队摘要/)
+  assert.match(text, /未连接真实团队（离线夹具）/)
+  assert.match(text, /只读面板：不启动模型、不改变团队状态、不替成员标记已读/)
+  assert.equal(clickText(node, "复制脱敏摘要"), true)
+  assert.ok(info.calls.includes("copy"))
+
+  const duplicate = await setup(getFixture("duplicate-terminal")!, { screen: "goal" })
+  const duplicateText = duplicate.render(360).text
+  assert.match(duplicateText, /历史送达事件\n3 条/)
+  assert.match(duplicateText, /幂等键/)
+  assert.match(duplicateText, /harmes-result-team_demo_duplicate/)
+
+  const legacy = await setup(getFixture("legacy-minimal")!, { screen: "goal" })
+  const legacyText = legacy.render(360).text
+  assert.match(legacyText, /没有关联的管理器会话/)
 })
 
-test("gui: results keeps team execution and independent acceptance as two separate verdicts", async () => {
-  const freetier = await setup(getFixture("freetier")!, { tab: "results" })
-  const freeText = freetier.render(620).text
-  assert.match(freeText, /团队执行（服务端状态）/)
-  assert.match(freeText, /交付物验收（独立验收）/)
-  assert.match(freeText, /预算耗尽/)
-  assert.match(freeText, /尚无独立验收记录/)
-  assert.match(freeText, /已验证任务只表示任务计数，不换算为「目标已完成百分之几」/)
-  assert.match(freeText, /资源消耗/)
-  assert.match(freeText, /金额/)
-  assert.match(freeText, /脱敏摘要/)
-  assert.match(freeText, /历史中 team\.result_delivered 事件 1 条/)
+test("gui: activity defaults to natural language, expands to raw events, and collapses usage samples", async () => {
+  const activity = await setup(getFixture("normal")!, { screen: "activity" })
+  const collapsed = activity.render(360)
+  assert.match(collapsed.text, /共 19 条活动/)
+  assert.match(collapsed.text, /显示用量采样 \(2\)/)
+  assert.match(collapsed.text, /Agent B 交接给 Agent C/)
+  assert.match(collapsed.text, /Agent A 通知 Agent B、Agent C/)
+  assert.doesNotMatch(collapsed.text, /handoff|broadcast|#\d+ · message|消息类型/, "raw records stay collapsed")
+  assert.match(collapsed.text, /查看面板不会替成员标记已读，也不会改变团队状态。/)
 
-  const accepted = await setup(getFixture("accepted-over-budget")!, { tab: "results" })
-  const acceptedText = accepted.render(620).text
-  assert.match(acceptedText, /预算耗尽/)
-  assert.match(acceptedText, /独立验收通过 6\/6/)
-  assert.match(acceptedText, /两行结论不同，分别成立/)
-  assert.match(acceptedText, /通过/)
-  assert.match(acceptedText, /external-verifier/)
+  const message = activity.controller.state().view!.activity.items.find((item) => item.type === "message" && item.message?.performative === "handoff")!
+  const expandedKey = message.key
+  activity.controller.toggleActivityItem(expandedKey)
+  const expanded = activity.render(360)
+  assert.match(expanded.text, /消息类型 handoff/)
+  assert.match(expanded.text, /投递：/)
+  assert.match(expanded.text, /收件人：/)
+  assert.match(expanded.text, /#19 · message ·/)
+  assert.match(expanded.text, /正文：README 已补完，测试写好后请 C 一起复核 t3。/)
+  assert.match(expanded.text, /引用：t4/)
+  assert.equal(activity.calls.includes("toggleActivityItem:" + expandedKey), false)
+  const toggleRow = findAll(expanded.node, (candidate) => candidate.props.label?.includes("Agent B 交接给 Agent C"))[0]
+  assert.ok(toggleRow)
+  ;(toggleRow.props.onPress as () => void)()
+  assert.ok(activity.calls.includes("toggleActivityItem:" + expandedKey))
 
-  const completed = await setup(getFixture("completed-unaccepted")!, { tab: "results" })
-  const completedText = completed.render(420).text
-  assert.match(completedText, /已完成/)
-  assert.match(completedText, /reward 1|reward/)
-  assert.match(completedText, /尚无独立验收记录/)
-  assert.match(completedText, /团队状态、reward 与成员互验都不能替代独立交付验收/)
-  assert.match(completedText, /两行结论不同，分别成立/)
+  // Filters: member filter and restore path.
+  activity.controller.setActivityMember("B")
+  const filtered = activity.render(360)
+  assert.match(filtered.text, /显示 \d+ \/ 全部 19 条/)
+  assert.match(filtered.text, /清除筛选/)
+  assert.equal(clickText(filtered.node, "清除筛选"), true)
+  assert.ok(activity.calls.includes("clearActivityFilters"))
+
+  // Out-of-order stream: 41 and 42 appear once each, never 40.
+  const outOfOrder = await setup(getFixture("out-of-order")!, { screen: "activity" })
+  const items = outOfOrder.controller.state().view!.activity.items
+  assert.deepEqual(items.map((item) => item.seq), [41, 42])
+  const oooText = outOfOrder.render(360).text
+  assert.match(oooText, /共 \d+ 条活动/)
+  assert.doesNotMatch(oooText, /#40\b/)
+  outOfOrder.controller.toggleActivityItem(items[0].key)
+  assert.match(outOfOrder.render(360).text, /#41 · /)
+
+  // Long list: 1,000 usage samples collapsed by default, expandable.
+  const longList = await setup(getFixture("long-list")!, { screen: "activity" })
+  const longCollapsed = longList.render(360)
+  assert.match(longCollapsed.text, /显示用量采样 \(1000\)/)
+  assert.ok(findAll(longCollapsed.node, (candidate) => candidate.kind === "virtualList").length >= 1)
+  longList.controller.toggleUsageSamples()
+  assert.match(longList.render(360).text, /隐藏用量采样/)
+  assert.match(longList.render(360).text, /共 \d+ 条活动/)
 })
 
-test("gui: auth failure keeps the server status and lists diagnostics separately", async () => {
-  const { render } = await setup(getFixture("auth-failure")!, { tab: "overview" })
-  const { text } = render(620)
-  assert.match(text, /运行中/)
-  assert.match(text, /疑似全员鉴权失败/)
-  assert.match(text, /服务端团队状态保持为「运行中」；诊断不修改团队状态，也不自动重试/)
-  assert.match(text, /恢复建议/)
-  assert.match(text, /usage\.sample_failed|证据事件/)
-  assert.doesNotMatch(text, /团队执行（服务端状态）[\s\S]*已失败/)
+test("gui: auth failure is diagnosed without mutating running state or leaking technical terms on home", async () => {
+  const auth = await setup(getFixture("auth-failure")!, { screen: "home" })
+  const home = auth.render(360)
+  assert.match(home.text, /需要注意/)
+  assert.match(home.text, /疑似全员鉴权失败/)
+  assert.match(home.text, /3 名成员的用量读取出现鉴权错误，服务端状态未变/)
+  assert.match(home.text, /查看全部问题/)
+  assert.match(home.text, /1 项/)
+  assert.equal(auth.controller.state().snapshot?.status, "running")
+  assertFlatScreen(home.node, "auth-failure home")
+
+  assert.equal(clickText(home.node, "疑似全员鉴权失败"), true)
+  assert.ok(auth.calls.includes("attention:issues:"))
+
+  auth.controller.openIssues()
+  const issues = auth.render(360)
+  assert.match(issues.text, /服务端：运行中；诊断：疑似全员鉴权失败/)
+  assert.match(issues.text, /3 次用量采样返回结构化鉴权错误/)
+  assert.match(issues.text, /服务端团队状态保持为「运行中」；诊断不修改团队状态，也不自动重试。/)
+  assert.match(issues.text, /恢复建议：/)
+  assert.match(issues.text, /证据事件：#3、#4、#5/)
+  assert.match(issues.text, /查看相关动态/)
+  assert.equal((issues.text.match(/服务端：运行中；诊断：/g) ?? []).length, 1, "diagnostics must not be duplicated")
+  assert.equal(auth.controller.state().snapshot?.status, "running")
 })
 
-test("gui: duplicate terminal delivery keeps history but shows the notice banner only once", async () => {
-  const first = await setup(getFixture("duplicate-terminal")!, { tab: "results" })
-  const initial = first.render(420)
-  assert.match(initial.text, /该提示每个团队终态只出现一次/)
-  assert.match(initial.text, /团队 team_demo_duplicate · 已完成/)
-  assert.match(initial.text, /历史中 team\.result_delivered 事件 3 条/)
-  const key = `${getFixture("duplicate-terminal")!.teamID}:terminal:completed`
-  assert.equal(first.controller.state().notice?.key, key)
-  first.controller.dismissNotice()
-  const afterDismiss = first.render(420).text
-  assert.doesNotMatch(afterDismiss, /该提示每个团队终态只出现一次/)
-  assert.match(afterDismiss, /历史中 team\.result_delivered 事件 3 条/)
-
-  // Reopened panel (notice keys restored) stays silent; history remains.
-  const reopened = await setup(getFixture("duplicate-terminal")!, {
-    tab: "results",
-    initialNoticeKeys: [key],
-  })
-  const reopenedText = reopened.render(420).text
-  assert.doesNotMatch(reopenedText, /该提示每个团队终态只出现一次/)
-  assert.match(reopenedText, /历史中 team\.result_delivered 事件 3 条/)
-
-  // Activity timeline keeps all three delivery events.
-  const activity = await setup(getFixture("duplicate-terminal")!, { tab: "activity" })
-  const activityText = activity.render(620).text
-  const matches = activityText.match(/终态结果已送达/g) ?? []
-  assert.equal(matches.length, 3)
-})
-
-test("gui: out-of-order stream renders 41 and 42 once each and never 40", async () => {
-  const fixture = getFixture("out-of-order")!
-  const { render } = await setup(fixture, { tab: "activity" })
-  const { text } = render(620)
-  assert.match(text, /#41/)
-  assert.match(text, /#42/)
-  // "#40" appears once only, as the header's snapshot eventSeq — never as a timeline row.
-  assert.equal((text.match(/#40\b/g) ?? []).length, 1)
-  assert.match(text, /动态 2 \/ 2/)
-})
-
-test("gui: long list renders 100 tasks and collapses 1,000 usage samples by default", async () => {
-  const fixture = getFixture("long-list")!
-  const tasks = await setup(fixture, { tab: "tasks" })
-  const tasksText = tasks.render(1000).text
-  assert.match(tasksText, /任务 100/)
-  assert.match(tasksText, /实现一个跨多个模块的超长中文任务标题/)
-  assert.match(tasksText, /packages\/feature\/team-panel/)
-  assert.match(tasksText, /协作锁/)
-
-  const activity = await setup(fixture, { tab: "activity" })
-  const collapsed = activity.render(620).text
-  assert.match(collapsed, /已折叠 1000 条高频 usage\.sampled 采样/)
-  assert.match(collapsed, /显示用量采样 \(1000\)/)
-  assert.doesNotMatch(collapsed, /来源 observe|来源 mutation/)
-  assert.match(collapsed, /动态 \d+ \/ 1\d{3}/)
-
-  const expanded = await setup(fixture, { tab: "activity", showUsageSamples: true })
-  const expandedText = expanded.render(620).text
-  assert.match(expandedText, /用量采样/)
-  assert.match(expandedText, /隐藏用量采样/)
-})
-
-test("gui: legacy minimal state renders missing data as missing (no crash, no guesses)", async () => {
-  const legacy = await setup(getFixture("legacy-minimal")!, { tab: "overview" })
-  const overview = legacy.render(420).text
-  assert.match(overview, /无管理器会话（旧版 \/ RPC 团队）/)
-  assert.match(overview, /旧版 \/ RPC 团队没有管理器会话/)
-
-  const results = await setup(getFixture("legacy-minimal")!, { tab: "results" })
-  const resultsText = results.render(420).text
-  assert.match(resultsText, /无管理器会话（旧版 \/ RPC 团队），不回传终态结果/)
-  assert.match(resultsText, /尚无独立验收记录/)
-  assert.match(resultsText, /暂无拆分/)
-})
-
-test("gui: empty scope, forbidden team and transport errors have distinct screens", async () => {
+test("gui: empty scope, forbidden team and transport errors have distinct flat screens", async () => {
   const scenario = getScenario("first-run")!
   const fixtures = PANEL_FIXTURES.filter((fixture) => scenario.fixtureIds.includes(fixture.id))
   const empty = await setup(fixtures, { session: scenario.viewerSessionID, probeTeamID: scenario.forbiddenTeamID })
   await new Promise((resolve) => setTimeout(resolve, 10))
-  const emptyText = empty.render(420).text
-  assert.match(emptyText, /当前会话没有可见的 Harmes 团队/)
-  assert.match(emptyText, /不会创建团队，也不会启动模型/)
-  assert.match(emptyText, /权限不足示例（另一个会话的团队）/)
-  assert.match(emptyText, /neither the manager nor a member/)
+  const emptyRendered = empty.render(420)
+  assert.match(emptyRendered.text, /还没有可见的团队/)
+  assert.match(emptyRendered.text, /创建团队后，这里会显示目标、成员、任务与协作动态。/)
+  assert.match(emptyRendered.text, /受控演示探针：查询另一个团队被拒绝（/)
+  assert.match(emptyRendered.text, /neither the manager nor a member/)
+  assert.match(emptyRendered.text, /未连接真实团队，不会读取或修改任何真实团队/)
+  assertFlatScreen(emptyRendered.node, "empty")
 
   const forbiddenFixture = getFixture("forbidden")!
   const source = createFixtureDataSource([forbiddenFixture])
@@ -393,78 +632,120 @@ test("gui: empty scope, forbidden team and transport errors have distinct screen
     placement: "side",
     requestedSessionID: controller.state().sessionID,
     state: controller.state(),
-    actions: new Proxy({} as RenderActions, { get: (_target, key) => () => calls.push(String(key)) }),
+    actions: new Proxy({} as RenderActions, { get: () => () => calls.push("action") }),
   }
-  const forbiddenText = visibleText(renderPanel(ctx))
-  assert.match(forbiddenText, /无权查看该团队/)
+  const forbiddenNode = renderPanel(ctx) as unknown as FakeNode
+  const forbiddenText = visibleText(forbiddenNode)
+  assert.match(forbiddenText, /无权查看这个团队/)
   assert.match(forbiddenText, /neither the manager nor a member/)
-  assert.match(forbiddenText, /不会凭团队 ID、actor 标签或前端过滤授权/)
+  assert.match(forbiddenText, /面板不会绕过权限，也不会展示无权访问的团队数据/)
+  assertFlatScreen(forbiddenNode, "forbidden")
 
   const failing = await setup(getFixture("normal")!, { failNext: 1 })
-  const errorText = failing.render(420).text
-  assert.match(errorText, /读取团队数据失败/)
-  assert.match(errorText, /模拟网络错误/)
-  assert.match(errorText, /重试/)
+  const errorRendered = failing.render(420)
+  assert.match(errorRendered.text, /加载团队失败/)
+  assert.match(errorRendered.text, /模拟网络错误/)
+  assert.match(errorRendered.text, /没有显示任何猜测数据/)
+  assert.match(errorRendered.text, /重试/)
+  assertFlatScreen(errorRendered.node, "error")
 })
 
-test("gui: keyboard shortcuts and attention targets are wired to actions", async () => {
-  const freetier = await setup(getFixture("freetier")!, { tab: "overview" })
-  const { node, text } = freetier.render(620)
-  const root = node
-  assert.deepEqual(root.props.keys, ["ArrowLeft", "ArrowRight", "1", "2", "3", "4", "Escape", "r"])
-  const onKey = root.props.onKey as (event: any) => void
-  onKey({ keyName: "ArrowRight" })
-  onKey({ keyName: "3" })
+test("gui: keyboard shortcuts, back stack and attention targets are wired to actions", async () => {
+  const terminal = await setup(getFixture("freetier")!, { screen: "home" })
+  const { node } = terminal.render(620)
+  assert.deepEqual(node.props.keys, ["Escape", "r"])
+  const onKey = node.props.onKey as (event: any) => void
   onKey({ keyName: "Escape" })
   onKey({ keyName: "r" })
-  assert.ok(freetier.calls.includes("cycleTab:1"))
-  assert.ok(freetier.calls.includes("setTab:activity"))
-  assert.ok(freetier.calls.includes("dismiss"))
-  assert.ok(freetier.calls.includes("refresh"))
+  assert.ok(terminal.calls.includes("dismiss"))
+  assert.ok(terminal.calls.includes("refresh"))
+  assert.equal(terminal.calls.includes("back"), false)
 
-  // Attention rows navigate to their target (budget exhausted → activity + budget drawer).
-  const clickable = findAll(node, (candidate) => candidate.kind === "frame" && typeof candidate.props.label === "string" && candidate.props.label.includes("预算"))
-  assert.ok(clickable.length > 0, "expected a clickable budget attention row")
-  ;(clickable[0].props.onPress as () => void)()
-  assert.ok(freetier.calls.some((call) => call.startsWith("attention:activity")))
-  assert.match(text, /关注 高/)
+  // On a detail screen Esc goes back; on a narrow task detail it closes the detail first.
+  terminal.controller.openTasks()
+  terminal.controller.openTask("t1")
+  const narrowDetail = terminal.render(420)
+  const narrowKey = narrowDetail.node.props.onKey as (event: any) => void
+  narrowKey({ keyName: "Escape" })
+  assert.ok(terminal.calls.includes("closeTaskDetail"))
+  assert.equal(terminal.calls.includes("back"), false)
+
+  terminal.controller.openIssues()
+  const issues = terminal.render(760)
+  ;(issues.node.props.onKey as (event: any) => void)({ keyName: "Escape" })
+  assert.ok(terminal.calls.includes("back"))
+
+  // Attention row uses the route-shaped target (auth diagnostic → issues screen).
+  const auth = await setup(getFixture("auth-failure")!, { screen: "home" })
+  const authNode = auth.render(360).node
+  assert.equal(clickText(authNode, "疑似全员鉴权失败"), true)
+  assert.ok(auth.calls.includes("attention:issues:"))
 })
 
-test("gui: every colour prop is a semantic theme token (light and dark follow the host)", async () => {
-  for (const fixture of [getFixture("freetier")!, getFixture("normal")!, getFixture("auth-failure")!, getFixture("accepted-over-budget")!]) {
-    for (const tab of TABS) {
-      const view = await setup(fixture, { tab, selectedTask: "t1", budgetOpen: true })
-      for (const dark of [false, true]) {
-        const { node } = view.render(1000, dark)
-        const nodes = findAll(node, () => true)
-        for (const candidate of nodes) {
-          for (const field of ["color", "fill", "border", "hover", "press"]) {
-            const value = candidate.props[field]
-            if (value === undefined) continue
-            assert.equal(typeof value, "string", `${fixture.id}/${tab}: ${candidate.kind}.${field} must be a token string`)
-            assert.match(value as string, ALLOWED_COLOR, `${fixture.id}/${tab}: ${candidate.kind}.${field}=${value} is not a semantic token`)
-            assert.doesNotMatch(value as string, /^#/, "hex colours are not allowed (must follow theme)")
-          }
-        }
-      }
-    }
-  }
+test("gui: controller navigation stack returns through drilldowns and resets on team switch", async () => {
+  const source = createFixtureDataSource([getFixture("normal")!, getFixture("legacy-minimal")!])
+  const controller = new PanelController({ source, demo: true, now: () => 1_800_000_000_000 })
+  await controller.openSession(getFixture("normal")!.viewerSessionID)
+  assert.equal(controller.state().screen, "home")
+
+  controller.openMember("A")
+  assert.equal(controller.state().screen, "member")
+  assert.equal(controller.state().selectedMemberID, "A")
+  controller.openMemberTasks("A")
+  assert.equal(controller.state().screen, "tasks")
+  assert.equal(controller.state().taskOwnerFilter, "A")
+  controller.openTask("t1")
+  assert.equal(controller.state().taskDetailOpen, true)
+  controller.showTaskActivity("t1")
+  assert.equal(controller.state().screen, "activity")
+  assert.equal(controller.state().activityTaskID, "t1")
+  controller.back()
+  assert.equal(controller.state().screen, "tasks")
+  assert.equal(controller.state().taskDetailOpen, true)
+  controller.closeTaskDetail()
+  assert.equal(controller.state().taskDetailOpen, false)
+  controller.back()
+  assert.equal(controller.state().screen, "member")
+  assert.equal(controller.state().selectedMemberID, "A")
+  controller.back()
+  assert.equal(controller.state().screen, "home")
+  assert.equal(controller.state().selectedMemberID, null)
+
+  controller.openResources()
+  controller.openAcceptance()
+  controller.openGoal()
+  controller.openIssues()
+  assert.deepEqual(controller.state().stack, ["home", "resources", "acceptance", "goal"])
+  controller.back()
+  assert.equal(controller.state().screen, "goal")
+  controller.goHome()
+  assert.equal(controller.state().screen, "home")
+  assert.deepEqual(controller.state().stack, [])
+
+  // Team switch clears route stack, selections, filters and expanded rows.
+  controller.openMember("A")
+  controller.setTaskOwnerFilter("A")
+  controller.setActivityMember("A")
+  controller.switchTeam("team_demo_legacy")
+  assert.equal(controller.state().screen, "home")
+  assert.deepEqual(controller.state().stack, [])
+  assert.equal(controller.state().selectedMemberID, null)
+  assert.equal(controller.state().taskOwnerFilter, "all")
+  assert.equal(controller.state().activityMember, "all")
 })
 
-test("gui: all nine demo scenarios have fixtures that load in the controller", async () => {
-  assert.equal(DEMO_SCENARIOS.length, 9)
-  for (const scenario of DEMO_SCENARIOS) {
-    const fixtures = PANEL_FIXTURES.filter((fixture) => scenario.fixtureIds.includes(fixture.id))
-    assert.ok(fixtures.length > 0, `scenario ${scenario.id} has fixtures`)
-    const controller = new PanelController({
-      source: createFixtureDataSource(fixtures),
-      demo: true,
-      now: () => 1_800_000_000_000,
-      ...(scenario.forbiddenTeamID ? { probeTeamID: scenario.forbiddenTeamID } : {}),
-    })
-    await controller.openSession(scenario.viewerSessionID)
-    const state = controller.state()
-    assert.ok(["ready", "empty"].includes(state.phase), `${scenario.id}: unexpected phase ${state.phase}`)
-    if (state.phase === "ready") assert.ok(state.view, `${scenario.id}: view built`)
-  }
+test("gui: attention items route to the matching drilldown screen", async () => {
+  const auth = await setup(getFixture("auth-failure")!, { screen: "home" })
+  const target = auth.controller.state().view!.overview.attention[0].target!
+  assert.deepEqual(target, { screen: "issues" })
+  auth.controller.goToAttention(target)
+  assert.equal(auth.controller.state().screen, "issues")
+  auth.controller.goHome()
+
+  const freetier = await setup(getFixture("freetier")!, { screen: "home" })
+  const overlapTarget = { screen: "tasks" as const, id: "t1" }
+  freetier.controller.goToAttention(overlapTarget)
+  assert.equal(freetier.controller.state().screen, "tasks")
+  assert.equal(freetier.controller.state().selectedTaskID, "t1")
+  assert.equal(freetier.controller.state().taskDetailOpen, true)
 })

@@ -1,25 +1,37 @@
-import type { TabID, PanelUiState } from "../state/controller.ts"
-import type { ActivityKind } from "../model.ts"
+import type { TaskStatusFilter, PanelUiState } from "../state/controller.ts"
+import type { ActivityKind, AttentionItem } from "../model.ts"
 
 export interface RenderActions {
-  setTab(tab: TabID): void
-  cycleTab(delta: number): void
+  back(): void
+  goHome(): void
   selectTeam(teamID: string): void
   selectTask(taskID: string | null): void
+  closeTaskDetail(): void
+  openTask(taskID: string): void
+  openTasks(): void
+  openMemberTasks(memberID: string): void
+  openMember(memberID: string): void
+  openMemberActivity(memberID: string): void
+  openActivity(): void
+  showTaskActivity(taskID: string): void
+  openAcceptance(): void
+  openResources(): void
+  openGoal(): void
+  openIssues(): void
+  toggleActivityItem(key: string): void
   setTaskOwnerFilter(owner: string): void
+  setTaskStatusFilter(status: TaskStatusFilter): void
   toggleTaskHintsOnly(): void
+  clearTaskFilters(): void
   toggleDependencyGraph(): void
   setActivityMember(memberID: string): void
   setActivityKind(kind: ActivityKind | "all"): void
   setActivityTask(taskID: string | null): void
+  clearActivityFilters(): void
   toggleUsageSamples(): void
-  toggleBudget(): void
-  setBudgetOpen(open: boolean): void
   dismissNotice(): void
   refresh(): void
-  goToAttention(target: { view: TabID; id?: string }): void
-  showTaskActivity(taskID: string): void
-  clearActivityTask(): void
+  goToAttention(target: NonNullable<AttentionItem["target"]>): void
   copySummary(): void
   retry(): void
 }

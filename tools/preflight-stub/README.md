@@ -60,7 +60,7 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - 成员建任务→认领→完成→交叉验证 → 团队 `completed` / `reward=1`，`manager` 记录保留。
   - **结果回传**：manager 会话收到 `kind:"result"` 的 synthetic（`status=completed`、`reward=1`、正文含证据）；`team_result` 返回完整结构化记录且结果只投递一次。
   - 终态团队释放 manager 名额：再建第二团队并 `team_cancel` → `cancelled` 且回传 `cancelled` 结果；写 `managed-state.json`、`managed-summary.json`。
-- 23 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
+- 27 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
 
 **persist.mjs（7 项，宿主在同一数据目录重启后）**
 
