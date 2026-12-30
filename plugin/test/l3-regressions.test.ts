@@ -359,9 +359,8 @@ test("L3 P1: experimental.step hook stops a finalizing member before the next mo
     await memberTool("create_task", "A", { title: "work" })
     await memberTool("claim", "A", { task: "t1" })
     await memberTool("complete", "A", { task: "t1", summary: "done", evidence: "e" })
-    host.pushEvent("session.execution.started", { sessionID: A })
     host.pushEvent("session.execution.started", { sessionID: B })
-    await waitFor(async () => (await state()).members.every((m: any) => m.status === "working"), "members working")
+    await waitFor(async () => (await state()).members.find((m: any) => m.id === "B").status === "working", "verifier working")
 
     // Running teams must never be interrupted by the pre-step hook.
     await host.fireSessionHook("experimental.step", { sessionID: B, first: false, messages: [] })

@@ -62,6 +62,15 @@ export interface HarmesPluginContext {
     get(input: { sessionID: string }): Promise<unknown>
     synthetic(input: Record<string, unknown>): Promise<unknown>
     interrupt(input: { sessionID: string; resume?: boolean }): Promise<unknown>
+    /**
+     * OpenCode 2.7 experimental.step hook runs before each model step / provider request. Optional
+     * so hosts without hook support fall back to event-driven finalization interrupts.
+     */
+    hook?(
+      name: string,
+      callback: (event: any) => Promise<void> | void,
+      options?: { providerID?: string },
+    ): Promise<{ dispose?: () => Promise<void> | void }> | { dispose?: () => Promise<void> | void }
   }
   permission?: {
     assert(input: Record<string, unknown>): Promise<void>
@@ -450,6 +459,25 @@ export async function installHarmes(
     // watchdog restoration must never prevent the plugin from loading
   }
 
+  // Stop finalizing members before the runner starts their next model request. OpenCode exposes
+  // experimental.step before each provider request; if missing, event-driven settlement remains.
+  let stepHookRegistration: { dispose?: () => Promise<void> | void } | undefined
+  if (ctx.session && typeof ctx.session.hook === "function") {
+    try {
+      stepHookRegistration = await ctx.session.hook("experimental.step", async (event: any) => {
+        const sessionID = event?.sessionID
+        if (typeof sessionID !== "string") return
+        try {
+          await runtime.interruptMemberBeforeStep(sessionID)
+        } catch {
+          // best effort: fall back to session.step.ended/execution.* settlement handling
+        }
+      })
+    } catch {
+      stepHookRegistration = undefined
+    }
+  }
+
   // Keep member status truthful from real session lifecycle events (best effort: the host may not
   // expose an event stream, in which case status stays driven by task actions alone).
   const monitorAbort = new AbortController()
@@ -674,6 +702,11 @@ export async function installHarmes(
     toolNames,
     async dispose() {
       monitorAbort.abort()
+      try {
+        await stepHookRegistration?.dispose?.()
+      } catch {
+        // hook registration may already be disposed by host unload
+      }
       runtime.dispose()
       sinks.length = 0
       await registration?.dispose?.()

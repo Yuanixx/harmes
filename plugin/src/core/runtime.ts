@@ -1241,6 +1241,18 @@ export class HarmesRuntime {
         await this.updateBudgetPressure(state, ev)
       }
       this.flushPendingToolAudit(state)
+      // Terminal states are frozen with no host execution left to protect or wait for.
+      if (state.status !== "running" && state.status !== "paused" && state.status !== "finalizing") {
+        for (const member of state.members) {
+          if (member.hostExecution?.active || member.hostExecution?.stepBoundary) {
+            member.hostExecution = {
+              active: false,
+              lastEvent: member.hostExecution.lastEvent,
+              updatedAt: member.hostExecution.updatedAt,
+            }
+          }
+        }
+      }
       state.updatedAt = this.host.now()
       await this.store.save(state)
       for (const event of outbox) this.host.emit?.(event)
@@ -1754,19 +1766,26 @@ export class HarmesRuntime {
       await this.tx(state.id, async (current, ev) => {
         if (current.status === "finalizing") {
           const settling = current.members.find((m) => m.id === member.id)
-          if (settling) this.recordFinalizingExecutionEvent(current, ev, settling, type)
+          if (settling) {
+            this.updateHostExecution(settling, type, this.host.now())
+            this.recordFinalizingExecutionEvent(current, ev, settling, type)
+          }
           return
         }
         if (current.status !== "running" && current.status !== "paused") return
         const target = current.members.find((m) => m.id === member.id)
-        if (!target || target.status === "offline") return
+        if (!target) return
         if (type === "session.deleted") {
+          this.updateHostExecution(target, type, this.host.now())
+          if (target.status === "offline") return
           const held = this.currentTaskOf(current, target.id)
           if (held) await this.reopenClaimedTask(current, ev, target.id, held, "session_deleted")
           this.setMemberStatus(current, target.id, "offline", ev, { reason: "session deleted" })
           await this.maybeFailAllUnavailable(current, ev)
           return
         }
+        if (target.status === "offline") return
+        this.updateHostExecution(target, type, this.host.now())
         if (current.status !== "running") return
         if (type === "session.execution.started") {
           if (target.status === "unavailable") {
@@ -1834,6 +1853,28 @@ export class HarmesRuntime {
         }
       })
       return
+    }
+  }
+
+  /** Records host execution independently from task ownership / collaboration availability. */
+  private updateHostExecution(member: TeamMember, type: string, now: number): void {
+    if (type === "session.execution.started" || type === "session.step.started") {
+      member.hostExecution = { active: true, lastEvent: type, updatedAt: now }
+      return
+    }
+    if (type === "session.step.ended" || type === "session.step.failed") {
+      const active = member.hostExecution?.active ?? false
+      member.hostExecution = { active, lastEvent: type, updatedAt: now, stepBoundary: true }
+      return
+    }
+    if (
+      type === "session.execution.succeeded" ||
+      type === "session.execution.failed" ||
+      type === "session.execution.interrupted" ||
+      type === "session.deleted" ||
+      type === "harmes.interrupted"
+    ) {
+      member.hostExecution = { active: false, lastEvent: type, updatedAt: now }
     }
   }
 
@@ -2786,21 +2827,25 @@ export class HarmesRuntime {
 
   /** Re-arms watchdogs/settlement for teams already in storage (e.g. after a host/plugin restart). */
   async restoreWatchdogs(): Promise<void> {
-    for (const state of await this.store.list()) {
-      if (state.status === "running") {
-        this.scheduleWatchdogForState(state)
-        this.armEmptyTaskTimer(state)
-      } else if (state.status === "finalizing") {
-        let fresh = state
-        // Any persisted "active execution" belonged to the previous host process. After a host
-        // restart that execution cannot still be running, so do not wait forever for an event
-        // that will never arrive; retry interrupts on the restored sessions instead.
-        if (
+    for (let state of await this.store.list()) {
+      // Any persisted "active execution" belonged to the previous host process. After a host
+      // restart that execution cannot still be running, so do not wait forever for an event that
+      // will never arrive; clear stale host-execution flags and retry interrupts instead.
+      if (state.status === "running" || state.status === "paused" || state.status === "finalizing") {
+        const staleHost = state.members.some((m) => m.hostExecution?.active || m.hostExecution?.stepBoundary)
+        const staleSettlement =
+          state.status === "finalizing" &&
           state.settlement &&
           state.settlement.interruptState !== "done" &&
-          (state.settlement.executionActiveMembers?.length ?? 0) > 0
-        ) {
+          ((state.settlement.executionActiveMembers?.length ?? 0) > 0 ||
+            (state.settlement.executionStepBoundaryMembers?.length ?? 0) > 0)
+        if (staleHost || staleSettlement) {
           await this.tx(state.id, async (current) => {
+            for (const member of current.members) {
+              if (member.hostExecution?.active || member.hostExecution?.stepBoundary) {
+                member.hostExecution = { active: false, lastEvent: "host.restart", updatedAt: this.host.now() }
+              }
+            }
             if (current.status !== "finalizing") return
             const settle = this.ensureSettlement(current)
             if (settle.interruptState !== "done") {
@@ -2808,10 +2853,15 @@ export class HarmesRuntime {
               settle.executionStepBoundaryMembers = []
             }
           })
-          fresh = (await this.store.load(state.id)) ?? state
+          state = (await this.store.load(state.id)) ?? state
         }
-        this.armFinalization(fresh)
-        this.startInterruptPhase(fresh.id)
+      }
+      if (state.status === "running") {
+        this.scheduleWatchdogForState(state)
+        this.armEmptyTaskTimer(state)
+      } else if (state.status === "finalizing") {
+        this.armFinalization(state)
+        this.startInterruptPhase(state.id)
       }
     }
   }
@@ -3366,6 +3416,7 @@ export class HarmesRuntime {
       const formerOwner = task.status === "claimed" ? task.owner : undefined
       task.status = "cancelled"
       task.closure = { by: memberID, at: now, reason, evidence, supersededBy: target.id }
+      if (formerOwner) delete task.owner
       task.updatedAt = now
       if (formerOwner) {
         this.releaseTaskLocks(state, ev, formerOwner, task.id, "task_merged")
@@ -3431,6 +3482,7 @@ export class HarmesRuntime {
       const formerOwner = task.status === "claimed" ? task.owner : undefined
       task.status = "cancelled"
       task.closure = { by: memberID, at: now, reason, evidence }
+      if (formerOwner) delete task.owner
       task.updatedAt = now
       if (formerOwner) {
         this.releaseTaskLocks(state, ev, formerOwner, task.id, "task_cancelled")
@@ -3527,7 +3579,12 @@ export class HarmesRuntime {
     state.reason = `${baseReason}; settling final budget`
     delete state.reward
     const executing = state.members
-      .filter((m) => m.status === "working" && m.status !== "offline" && m.status !== "unavailable")
+      .filter(
+        (m) =>
+          m.status !== "offline" &&
+          m.status !== "unavailable" &&
+          (m.status === "working" || m.hostExecution?.active === true),
+      )
       .map((m) => m.id)
     const settlement: TeamSettlement = {
       startedAt: now,
@@ -3644,7 +3701,9 @@ export class HarmesRuntime {
         interruptedMembers: [],
         interruptFailures: [],
         interruptState: "pending",
-        executionActiveMembers: state.members.filter((m) => m.status === "working").map((m) => m.id),
+        executionActiveMembers: state.members
+          .filter((m) => m.status !== "offline" && m.status !== "unavailable" && (m.status === "working" || m.hostExecution?.active === true))
+          .map((m) => m.id),
         executionStepBoundaryMembers: [],
         executionEventsSeen: 0,
         hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
@@ -3675,6 +3734,90 @@ export class HarmesRuntime {
         },
       )
     })
+  }
+
+  /**
+   * OpenCode's experimental.step hook runs synchronously in the runner before each model step
+   * builds/sends its provider request. When a finalizing member is about to start another step,
+   * stop it here so no extra model request is issued after the previous step's tool outcomes
+   * became durable. The interrupt result is persisted like the async interrupt phase.
+   */
+  async interruptMemberBeforeStep(sessionID: string): Promise<boolean> {
+    const teams = await this.store.list()
+    const team = teams.find(
+      (candidate) =>
+        candidate.status === "finalizing" &&
+        candidate.members.some(
+          (member) =>
+            member.sessionID === sessionID && member.status !== "offline" && member.status !== "unavailable",
+        ),
+    )
+    if (!team) return false
+    const member = team.members.find((candidate) => candidate.sessionID === sessionID)!
+    const deadlineAt = team.settlement?.deadlineAt ?? this.host.now() + this.options.finalizationTimeoutMs
+    const remaining = deadlineAt - this.host.now()
+    if (remaining <= 0) return false
+    const timeout = Math.max(1, Math.min(this.options.finalizationInterruptTimeoutMs, remaining))
+    try {
+      await this.withTimeout(this.host.interrupt(member.sessionID), timeout, `interrupt ${member.id} before step`)
+    } catch {
+      return false
+    }
+    await this.tx(team.id, async (state, ev) => {
+      if (state.status !== "finalizing") return
+      const current = this.ensureSettlement(state)
+      const target = state.members.find((candidate) => candidate.id === member.id)
+      if (!target) return
+      const now = this.host.now()
+      if (!current.interruptedMembers!.includes(target.id)) {
+        current.interruptedMembers!.push(target.id)
+        if (target.hostExecution?.active || target.hostExecution?.stepBoundary) {
+          this.updateHostExecution(target, "harmes.interrupted", now)
+        }
+        ev("member.interrupted", {
+          memberID: target.id,
+          data: { sessionID: target.sessionID, why: "step_boundary", afterCommit: true },
+        })
+      }
+      const active = new Set(current.executionActiveMembers ?? [])
+      active.delete(target.id)
+      current.executionActiveMembers = [...active]
+      const boundary = new Set(current.executionStepBoundaryMembers ?? [])
+      boundary.delete(target.id)
+      current.executionStepBoundaryMembers = [...boundary]
+      if (current.interruptState !== "done") {
+        const resolved = new Set<string>([
+          ...(current.interruptedMembers ?? []),
+          ...(current.interruptFailures ?? []).map((failure) => failure.memberID),
+        ])
+        const pending = state.members.filter(
+          (candidate) =>
+            candidate.status !== "offline" &&
+            candidate.status !== "unavailable" &&
+            !resolved.has(candidate.id),
+        )
+        const actionable = pending.filter(
+          (candidate) => !active.has(candidate.id) || boundary.has(candidate.id),
+        )
+        const waiting = pending.filter(
+          (candidate) => active.has(candidate.id) && !boundary.has(candidate.id),
+        )
+        const done = actionable.length === 0 && waiting.length === 0
+        current.interruptState = done ? "done" : "pending"
+        if (done) {
+          current.interruptDoneAt = now
+          current.executionStopped =
+            current.interruptFailures!.length > 0 ? null : active.size === 0 ? true : false
+          current.lastActivityAt = now
+          current.stableReads = 0
+          current.lastObservedTokens = state.budget.tokensObserved
+        } else {
+          delete current.interruptDoneAt
+          current.executionStopped = current.interruptFailures!.length > 0 ? null : false
+        }
+      }
+    })
+    return true
   }
 
   /** Starts the async interrupt phase once per runtime instance; never awaited by business tx. */
@@ -3765,6 +3908,9 @@ export class HarmesRuntime {
         const member = state.members.find((m) => m.id === result.memberID)
         if (result.ok) {
           if (!current.interruptedMembers!.includes(result.memberID)) current.interruptedMembers!.push(result.memberID)
+          if (member?.hostExecution?.active || member?.hostExecution?.stepBoundary) {
+            this.updateHostExecution(member, "harmes.interrupted", now)
+          }
           ev("member.interrupted", {
             memberID: result.memberID,
             data: { sessionID: member?.sessionID, why: "finalizing", afterCommit: true },

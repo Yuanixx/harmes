@@ -244,6 +244,19 @@ export interface MemberUsage {
   costObserved?: number
 }
 
+/**
+ * Host-observed execution state, kept independent from task ownership (`TeamTask.owner`) and
+ * collaboration availability (`TeamMember.status`). Releasing/merging a task must not erase the
+ * fact that the same session is still executing the tool call that released it.
+ */
+export interface MemberHostExecution {
+  active: boolean
+  lastEvent: string
+  updatedAt: number
+  /** True after the current step reached session.step.ended/failed (tool outcomes durable). */
+  stepBoundary?: boolean
+}
+
 export interface TeamMember {
   id: string
   name: string
@@ -251,6 +264,8 @@ export interface TeamMember {
   role: string
   status: MemberStatus
   joinedAt: number
+  /** Host session execution state; absent in legacy/fake states without lifecycle events. */
+  hostExecution?: MemberHostExecution
   /** Present when the host reports session usage (OpenCode does). Absent in legacy states. */
   usage?: MemberUsage
   /** Present after the first event-driven idle wakeup (v0.4). */
