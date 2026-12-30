@@ -1,7 +1,7 @@
 // Orchestrates the real-host, NO-MODEL preflight:
 //   1. isolated config/data/state/cache dirs + local OpenAI-compatible stub (no real model)
 //   2. real `opencode serve` with the local Harmes plugin
-//   3. verify.mjs  — plugin active, 14 team_* tools exposed, closure flow, lifecycle, rejections
+//   3. verify.mjs  — plugin active, 27 team_* tools exposed, closure flow, lifecycle, rejections
 //   4. stop + restart the host on the same data dir
 //   5. persist.mjs — team state and synthetic deliveries survived the restart
 //   6. teardown

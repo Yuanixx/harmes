@@ -81,6 +81,18 @@ async function waitFor(fn, label, timeoutMs = 30000) {
   throw new Error(`timeout waiting for ${label}; last=${JSON.stringify(last)?.slice(0, 200)}`)
 }
 
+/**
+ * Earlier finalizing is asynchronous (post-commit interrupts + stable-read hold), so a final
+ * tool part completing does not mean the team has reached its terminal state yet. Poll the real
+ * team state with a bounded timeout instead of reading once immediately after team_verify.
+ */
+async function waitTerminal(teamID, label, timeoutMs = 20000) {
+  return waitFor(async () => {
+    const state = await rpc("get", { teamID })
+    return ["completed", "budget_exhausted", "failed", "cancelled"].includes(state.status) ? state : undefined
+  }, label, timeoutMs)
+}
+
 async function sessionMessages(sessionID) {
   const msgs = await call("GET", `/api/session/${sessionID}/message`)
   const list = Array.isArray(msgs) ? msgs : (msgs.data ?? msgs.messages ?? [])
@@ -131,7 +143,11 @@ async function promptTool(sessionID, toolName, args, options = {}) {
     }
     if (found) {
       const content = (found.state?.content ?? []).map((entry) => entry.text ?? "").join("\n")
-      return { status: found.state?.status ?? "unknown", text: content, part: found }
+      const failure = found.state?.error
+      const error = failure
+        ? `${failure.type ?? failure.name ?? "error"}: ${String(failure.message ?? "").slice(0, 120)}`
+        : ""
+      return { status: found.state?.status ?? "unknown", text: content, error, part: found }
     }
     if (options.optional) return { status: "missing", text: "", part: null }
     await sleep(200)
@@ -312,8 +328,13 @@ check("tool team_claim executed by C for t2", claimed2.status === "completed", c
 const completed2 = await promptTool(cSession("C"), "team_complete", { task: "t2", summary: "t2 review passed", evidence: "checked answer.txt against acceptance" })
 const verified2 = await promptTool(cSession("B"), "team_verify", { task: "t2", evidence: "B confirmed C's review" })
 check("t2 completed by C and verified by B", completed2.status === "completed" && verified2.status === "completed", `${completed2.text.slice(0, 60)} | ${verified2.text.slice(0, 60)}`)
+check(
+  "final team_verify tool part is completed (not aborted/interrupted)",
+  verified2.status === "completed",
+  `status=${verified2.status}${verified2.error ? ` error=${verified2.error}` : ""}`,
+)
 
-const closureFinal = await rpc("get", { teamID: closureID })
+const closureFinal = await waitTerminal(closureID, "closure finalizing settlement")
 const eventTypes = closureFinal.events.map((event) => event.type)
 check("team reached completed with reward=1", closureFinal.status === "completed" && closureFinal.reward === 1, `status=${closureFinal.status} reward=${closureFinal.reward}`)
 check("both tasks verified, non-author verifiers", closureFinal.tasks.length === 2 && closureFinal.tasks.every((task) => task.status === "verified" && task.verifiedBy && task.verifiedBy !== task.owner), JSON.stringify(closureFinal.tasks.map((task) => [task.id, task.owner, task.verifiedBy])))
@@ -354,10 +375,10 @@ check(
 )
 
 // 5) post-completion mutation must be rejected and not change team state.
-// The rejected call still runs a session turn, so session-activity events (member.busy /
-// member.idle / usage.sampled) may be appended and the member's real token usage is still
-// accounted for. "No state change" therefore means: same status/reward/tasks/messages,
-// same message spend, no new task.created, and tokensObserved only grows monotonically.
+// The rejected call is a deliberate probe that still runs a session turn. The frozen settlement
+// snapshot (budget.tokensObserved / outcome / usageIntegrity.settlementSnapshot) must NOT move;
+// any usage the probe adds belongs to usageIntegrity.lifetimeUsage (late tokens) and is a test
+// artifact, not autonomous wrap-up consumption.
 const taskCreatedBeforeReject = closureFinal.events.filter((event) => event.type === "task.created").length
 const teamSnapshot = (state) =>
   JSON.stringify({
@@ -372,15 +393,33 @@ const teamSnapshot = (state) =>
   })
 const snapshotBeforeReject = teamSnapshot(closureFinal)
 const tokensBeforeReject = closureFinal.budget.tokensObserved
+const outcomeBeforeReject = JSON.stringify(closureFinal.outcome ?? null)
+const settlementSnapshotBeforeReject = JSON.stringify(closureFinal.usageIntegrity?.settlementSnapshot ?? null)
 const rejected = await promptTool(cSession("A"), "team_create_task", { title: "late task after completion" })
 const closureAfterReject = await rpc("get", { teamID: closureID })
 check("post-completion tool call rejected with team_not_running", rejected.text.includes("team_not_running"), rejected.text.slice(0, 140))
 check(
   "rejected call did not change team state",
   teamSnapshot(closureAfterReject) === snapshotBeforeReject &&
-    closureAfterReject.events.filter((event) => event.type === "task.created").length === taskCreatedBeforeReject &&
-    closureAfterReject.budget.tokensObserved >= tokensBeforeReject,
-  `tasks=${closureAfterReject.tasks.length} task.created=${closureAfterReject.events.filter((event) => event.type === "task.created").length} tokensObserved=${tokensBeforeReject}->${closureAfterReject.budget.tokensObserved}`,
+    closureAfterReject.events.filter((event) => event.type === "task.created").length === taskCreatedBeforeReject,
+  `tasks=${closureAfterReject.tasks.length} task.created=${closureAfterReject.events.filter((event) => event.type === "task.created").length}`,
+)
+check(
+  "frozen settlement snapshot and outcome stay immutable after deliberate post-completion probe",
+  closureAfterReject.budget.tokensObserved === tokensBeforeReject &&
+    JSON.stringify(closureAfterReject.outcome ?? null) === outcomeBeforeReject &&
+    JSON.stringify(closureAfterReject.usageIntegrity?.settlementSnapshot ?? null) === settlementSnapshotBeforeReject,
+  `tokensObserved=${tokensBeforeReject}->${closureAfterReject.budget.tokensObserved} lifetime=${closureAfterReject.usageIntegrity?.lifetimeUsage?.tokens ?? "n/a"}`,
+)
+const probeLifetimeTokens = closureAfterReject.usageIntegrity?.lifetimeUsage?.tokens ?? tokensBeforeReject
+check(
+  "any deliberate post-completion probe usage is kept only in lifetimeUsage, separate from the snapshot",
+  probeLifetimeTokens === tokensBeforeReject ||
+    (!!closureAfterReject.usageIntegrity &&
+      closureAfterReject.usageIntegrity.lifetimeUsage.lateTokens ===
+        probeLifetimeTokens - closureAfterReject.usageIntegrity.settlementSnapshot.tokens &&
+      closureAfterReject.usageIntegrity.integrity.lateUsageDetected === true),
+  `snapshot=${tokensBeforeReject} lifetime=${probeLifetimeTokens} late=${closureAfterReject.usageIntegrity?.lifetimeUsage?.lateTokens ?? "n/a"} experimentValid=${closureAfterReject.usageIntegrity?.integrity?.experimentValid ?? "n/a"}`,
 )
 
 const deliveries = {}
@@ -607,7 +646,12 @@ check(
   [mTask, mClaim, mComplete, mVerify].every((result) => result.status === "completed") && mVerify.text.includes("t1 verified"),
   `${mComplete.text.slice(0, 60)} | ${mVerify.text.slice(0, 60)}`,
 )
-const managedFinal = await rpc("get", { teamID: managedID })
+check(
+  "managed final team_verify tool part is completed (not aborted/interrupted)",
+  mVerify.status === "completed",
+  `status=${mVerify.status}${mVerify.error ? ` error=${mVerify.error}` : ""}`,
+)
+const managedFinal = await waitTerminal(managedID, "managed finalizing settlement")
 check(
   "managed team reaches completed with reward=1 and records the manager",
   managedFinal.status === "completed" && managedFinal.reward === 1 && managedFinal.manager?.sessionID === managerID,

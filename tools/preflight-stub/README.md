@@ -32,9 +32,9 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 | `verify.mjs` | Skills 发现 + 闭环 + 生命周期 + 管理入口 + 文件锁 + 工具暴露检查，写状态/摘要/投递/重启前快照 |
 | `persist.mjs` | 宿主重启后的持久化检查：团队状态（含 managed）与 synthetic 投递（含 manager 的 `kind:"result"`）是否原样恢复 |
 
-## 检查项（63 + 7）
+## 检查项
 
-**verify.mjs（63 项）**
+**verify.mjs**
 
 - 宿主加载 `harmes.team` 插件且状态 `active`。
 - **Skills 发现（ADR-0011）**：`GET /api/skill` 同时列出 `harmes` 与 `team-collaboration`；全局（`<configDir>/skills/harmes/SKILL.md`）与项目（`<workdir>/.opencode/skills/team-collaboration/SKILL.md`）两条发现路径均生效，写 `skills-discovery.json`。
@@ -43,9 +43,9 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - B 通过真实 `team_claim` 认领 t1；`team_message {to:"Ada"}` 按姓名解析为 A（`to:["A"]`）；A 的会话消息中出现 `kind:"message"` 的 synthetic 投递；工具返回 `Sent m1 to A.`。
   - **已读/未读（ADR-0009）**：A 普通 `team_observe` 显示 `Unread for you: 1 (m1)` 但不落回执；`team_observe {markRead:true}` 返回 `Marked read: 1 (m1)` 并在 `m1.reads` 记录 A、追加一条 `message.read` 事件（`memberID:"A"`、`messageID:"m1"`、`data.via:"observe"`）；重复 `markRead` 幂等（`Marked read: 0`，回执/事件各仍 1 条）且 `messagesSpent` 仍为 1；完成态事件序列含 `message.read`。
   - B `team_complete` t1 → A `team_verify`（非作者）；C 认领 t2（依赖 t1 已完成）→ 完成 → B 验证。
-  - 团队 `completed` / `reward=1`；两任务均 `verified` 且验证者非作者；事件含 `task.created/claimed/completed/verified` 与 `team.completed`。
+  - 最终 `team_verify` 的真实宿主工具 part 必须为 `completed`（不能是 `aborted`）；验证后等待异步 `finalizing` 进入终态（有界轮询），不得立即读取一次；团队 `completed` / `reward=1`；两任务均 `verified` 且验证者非作者；事件含 `task.created/claimed/completed/verified` 与 `team.completed`。
   - **成员生命周期事件（ADR-0010）**：每个成员均有 `member.busy` 与 `member.idle`；完成者（B/C）有 `member.idle(task_completed, status=available)`；完成后全员 `idle` 且每人有 `member.idle(team_completed, status=idle)`。
-  - 完成后再调 `team_create_task` 被拒（`team_not_running`）；团队结构/消息/`messagesSpent` 不变、无新 `task.created`、`tokensObserved` 只增不减（被拒调用本身仍是一次真实会话轮次，产生 260 tokens 记账）。
+  - 完成后再调 `team_create_task` 被拒（`team_not_running`）；团队结构/消息/`messagesSpent` 不变、无新 `task.created`。冻结结算快照（`budget.tokensObserved`、`outcome`、`usageIntegrity.settlementSnapshot`）保持不变；该主动探针若带来额外会话用量，只进入 `usageIntegrity.lifetimeUsage`（late tokens），属于测试探针而非自主收尾开销。
 - **生命周期团队**（A/B，预算 50000 / 20 条消息，**创建时带初始任务 t1**）：
   - 初始任务：`task.created` 事件（`taskID:"t1"`、`memberID:"A"`）存在；初始任务通知只到其他成员（B 的 synthetic `kind:"notice"` 带 `taskID:"t1"`，创建者 A 无）。
   - `pause` → `paused` + `team.paused`，并为每个活跃成员发 `member.interrupted(why=paused)`（2 条，成员不置 offline）；暂停期间 `tell` 被拒且不落消息。
@@ -62,7 +62,7 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
   - 终态团队释放 manager 名额：再建第二团队并 `team_cancel` → `cancelled` 且回传 `cancelled` 结果；写 `managed-state.json`、`managed-summary.json`。
 - 27 个 `team_*` 工具全部暴露给模型（从 stub 收到的请求 `tools` 列表取证，`missing=- extra=-`）。
 
-**persist.mjs（7 项，宿主在同一数据目录重启后）**
+**persist.mjs（宿主在同一数据目录重启后）**
 
 - 闭环团队状态与重启前逐字节一致（status/reward/tasks/messages/budget/events）。
 - 生命周期团队状态与重启前逐字节一致。
@@ -82,8 +82,9 @@ cd E:/hermes && node tools/preflight-stub/run.mjs
 
 - 真实宿主的 `GET /api/session/:id/inbox` 不返回 synthetic 投递（恒为空数组）；投递证据取自
   `GET /api/session/:id/message` 中 `type:"synthetic"` 且带 `metadata.harmes` 的消息。
-- `GET /api/plugin` 只列出插件条目（`harmes.team`），不列工具；23 个 `team_*` 工具是否暴露给模型，
+- `GET /api/plugin` 只列出插件条目（`harmes.team`），不列工具；27 个 `team_*` 工具是否暴露给模型，
   由 stub 记录的 OpenAI 请求 `tools` 名称取证。
+- 最终验证会产生异步 `finalizing`（中断等待执行结束 + 稳定用量 hold），预检必须等待终态；不能把工具 part 已返回当作团队已 `completed`。
 - Skills 发现证据取自真实宿主 `GET /api/skill`（返回 `location/data[{id,name,description,path,content}]`）；
   它证明 Skill 文件可被发现，不证明成员模型实际读入并遵循。
 - 通知合并/限流默认开启（30ms / 500ms / 20 每分钟），个别通知检查前会等待目标成员收到对应 `notice`。
