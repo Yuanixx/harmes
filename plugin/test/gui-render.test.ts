@@ -69,7 +69,10 @@ async function setup(
     openAnalysis: () => record("openAnalysis"),
     openGoal: () => record("openGoal"),
     openIssues: () => record("openIssues"),
-    toggleActivityItem: (key) => record("toggleActivityItem", key),
+    toggleActivityItem: (key) => {
+      record("toggleActivityItem", key)
+      controller.toggleActivityItem(key)
+    },
     setTaskOwnerFilter: (owner) => record("owner", owner),
     setTaskStatusFilter: (status) => record("status", status),
     toggleTaskHintsOnly: () => record("hints"),
@@ -215,6 +218,19 @@ function clickText(node: FakeNode, text: string): boolean {
       .join(" ") ?? ""
     return label.includes(text) || ownText.includes(text) || content.includes(text)
   })
+}
+
+/** Check the visible row and its single keyboard target, independently of its accessible name. */
+function actionRow(node: FakeNode, content: string): FakeNode {
+  const rows = findAll(node, (item) => typeof item.props.onPress === "function" && visibleText(item).includes(content))
+  assert.equal(rows.length, 1, `expected one press target for ${content}`)
+  const [row] = rows
+  assert.equal(row.props.w, "full", content)
+  assert.equal(row.props.role, "button", content)
+  assert.equal(row.props.focusable, true, content)
+  assert.ok(row.props.label, content)
+  assert.equal(findAll(row.children, (item) => typeof item.props.onPress === "function").length, 0, content)
+  return row
 }
 
 test("gui: manifest, package exports, icon and entry are wired for contract 1.23", () => {
@@ -544,7 +560,7 @@ test("gui: merged-progress terminal home: metrics, conclusion, truncated objecti
   assert.match(home.text, /用量明细\n缓存读取占 78\.5%/)
 
   // Objective is truncated behind the toggle button; the full text is hidden until expanded.
-  assert.match(home.text, /双人协作解一道封闭排程题\n目标/)
+  assert.match(home.text, /双人协作解一道封闭排程题\n展开/)
   assert.doesNotMatch(home.text, /五场报告各一次，占满第 1 至 5 场/)
   assert.equal(merged.controller.state().objectiveExpanded, false)
 
@@ -558,7 +574,7 @@ test("gui: merged-progress terminal home: metrics, conclusion, truncated objecti
   assert.equal(clickText(expanded.node, "收起完整目标"), true)
   assert.equal(merged.controller.state().objectiveExpanded, false)
   const collapsed = merged.render(360)
-  assert.match(collapsed.text, /双人协作解一道封闭排程题\n目标/)
+  assert.match(collapsed.text, /双人协作解一道封闭排程题\n展开/)
   assert.doesNotMatch(collapsed.text, /五场报告各一次，占满第 1 至 5 场/)
 
   assert.equal(clickText(merged.render(360).node, "复制摘要"), true)
@@ -853,7 +869,10 @@ test("gui: activity defaults to natural language, expands to raw events, and col
 
   const message = activity.controller.state().view!.activity.items.find((item) => item.type === "message" && item.message?.performative === "handoff")!
   const expandedKey = message.key
-  activity.controller.toggleActivityItem(expandedKey)
+  const closedRow = actionRow(collapsed.node, "Agent B 交接给 Agent C")
+  assert.match(visibleText(closedRow), /展开/)
+  closedRow.props.onPress()
+  assert.deepEqual(activity.calls, [`toggleActivityItem:${expandedKey}`])
   const expanded = activity.render(360)
   assert.match(expanded.text, /消息类型 handoff/)
   assert.match(expanded.text, /投递：/)
@@ -866,12 +885,11 @@ test("gui: activity defaults to natural language, expands to raw events, and col
   assert.match(expanded.text, /引用：t4/)
   assert.doesNotMatch(expanded.text, /查看任务 t3/)
   assert.equal(clickText(expanded.node, "查看任务 t4"), true)
-  assert.deepEqual(activity.calls, ["openTask:t4"])
-  assert.equal(activity.calls.includes("toggleActivityItem:" + expandedKey), false)
-  const toggleRow = findAll(expanded.node, (candidate) => candidate.props.label?.includes("Agent B 交接给 Agent C"))[0]
-  assert.ok(toggleRow)
-  ;(toggleRow.props.onPress as () => void)()
-  assert.ok(activity.calls.includes("toggleActivityItem:" + expandedKey))
+  assert.deepEqual(activity.calls, [`toggleActivityItem:${expandedKey}`, "openTask:t4"])
+  const toggleRow = actionRow(expanded.node, "Agent B 交接给 Agent C")
+  assert.match(visibleText(toggleRow), /收起/)
+  toggleRow.props.onPress()
+  assert.doesNotMatch(activity.render(360).text, /消息类型 handoff/)
 
   // Filters: member filter and restore path.
   activity.controller.setActivityMember("B")

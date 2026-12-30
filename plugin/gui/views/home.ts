@@ -61,14 +61,14 @@ function objectiveHeader(ctx: RenderContext, overview: OverviewView, meta: strin
     label: expanded ? "收起完整目标" : "展开完整目标",
     onPress: () => actions.toggleObjective(),
     py: 1, px: 0, showChevron: false,
-    children: [title, metaText(ui, expanded ? "收起" : "目标", { noWrap: true }), chevron(ui, 12)],
+    children: [title, metaText(ui, expanded ? "收起" : "展开", { color: "accent", weight: "medium", noWrap: true })],
   }) : title
   // Announce the status line once, without repeating the execution verdict in a banner.
   const notice = state.notice
   const status = metaText(ui, meta, { color: "text-weak", wrap: true, grow: 1 })
   const summary = notice ? ui.frame(
     { w: "full", direction: "row", gap: 4, align: "center", role: "alert", label: notice.label },
-    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
+    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "outline", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
   ) : status
   return ui.col({ w: "full", gap: 3, py: 4 }, [
     heading, summary,
@@ -133,7 +133,7 @@ function teamSwitcher(ctx: RenderContext, overview: OverviewView): UiNode | null
     value: overview.teamID,
     options: state.scopeTeams.map((team) => ({
       value: team.teamID,
-      label: `${truncate(team.teamID, narrow ? 14 : 22)} · ${statusView(team.status).label}`,
+      label: `${truncate(team.objective, narrow ? 10 : 18) || "未填写团队目标"} · ${team.teamID.slice(-6)} · ${statusView(team.status).label}`,
     })),
     onChange: view.Handler((ev) => actions.selectTeam(ev.value ?? overview.teamID)),
   })

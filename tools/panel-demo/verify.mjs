@@ -187,7 +187,7 @@ async function main() {
     await waitText("正在运行 · 只读")
     {
       const text = await panelText()
-      assert(text.includes("构建可复用的 Markdown") && text.includes("目标"), "long objective collapses to a short title with an expand affordance")
+      assert(text.includes("构建可复用的 Markdown") && text.includes("展开"), "long objective collapses to a short title with an expand affordance")
       assert(await clickText("展开完整目标"), "expand full objective")
       await waitText("构建可复用的 Markdown 解析库")
       assert((await panelText()).includes("收起"), "expanded objective offers collapse")

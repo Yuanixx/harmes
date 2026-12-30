@@ -6142,7 +6142,7 @@ function bodyText(ui           , text        , props              = {})         
 function sectionLabel(ui           , text        , right                )         {
   return ui.row(
     { w: "full", align: "center", justify: "between", gap: 8 },
-    [ui.text(text, { size: 12, weight: "medium", color: "text-weaker" }), right ?? null],
+    [ui.text(text, { size: 12, weight: "medium", color: "text-weak" }), right ?? null],
   )
 }
 
@@ -6150,8 +6150,12 @@ function divider(ui           , props               = {})         {
   return ui.divider({ w: "full", ...props })
 }
 
-function chevron(ui           , size = 14)         {
-  return ui.icon("chevron-right", { size, color: "text-weaker" })
+function chevron(ui           , size = 16)         {
+  const edge = size + 6
+  return ui.row(
+    { w: edge, h: edge, shrink: false, align: "center", justify: "center", radius: 6, border: "border-strong", borderWidth: 1, fill: "bg-weak" },
+    [ui.icon("chevron-right", { size, color: "accent" })],
+  )
 }
 
 function statusDot(ui           , tone      , filled = true)         {
@@ -6489,14 +6493,14 @@ function objectiveHeader(ctx               , overview              , meta       
     label: expanded ? "收起完整目标" : "展开完整目标",
     onPress: () => actions.toggleObjective(),
     py: 1, px: 0, showChevron: false,
-    children: [title, metaText(ui, expanded ? "收起" : "目标", { noWrap: true }), chevron(ui, 12)],
+    children: [title, metaText(ui, expanded ? "收起" : "展开", { color: "accent", weight: "medium", noWrap: true })],
   }) : title
   // Announce the status line once, without repeating the execution verdict in a banner.
   const notice = state.notice
   const status = metaText(ui, meta, { color: "text-weak", wrap: true, grow: 1 })
   const summary = notice ? ui.frame(
     { w: "full", direction: "row", gap: 4, align: "center", role: "alert", label: notice.label },
-    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "ghost", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
+    [status, ui.button({ text: "关闭", label: "关闭结束提示", variant: "outline", size: "small", onPress: view.Handler(() => actions.dismissNotice()) })],
   ) : status
   return ui.col({ w: "full", gap: 3, py: 4 }, [
     heading, summary,
@@ -6561,7 +6565,7 @@ function teamSwitcher(ctx               , overview              )               
     value: overview.teamID,
     options: state.scopeTeams.map((team) => ({
       value: team.teamID,
-      label: `${truncate(team.teamID, narrow ? 14 : 22)} · ${statusView(team.status).label}`,
+      label: `${truncate(team.objective, narrow ? 10 : 18) || "未填写团队目标"} · ${team.teamID.slice(-6)} · ${statusView(team.status).label}`,
     })),
     onChange: view.Handler((ev) => actions.selectTeam(ev.value ?? overview.teamID)),
   })
@@ -7386,6 +7390,20 @@ function buildDetailNodes(ctx               , snapshot               , card     
 
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "完成与验证"))
+  const memberLink = (role        , id         ) => {
+    if (!id) return
+    const member = snapshot.members.find((candidate) => candidate.id === id)
+    if (!member) return
+    const label = `${role}：${member.name}`
+    return navRow(ctx, {
+      label,
+      onPress: () => actions.openMember(id),
+      py: 4,
+      children: [ui.text(label, { size: 12, color: "text-base", wrap: true, grow: 1, minW: 0 })],
+    })
+  }
+  const ownerLink = memberLink("负责人", card.owner)
+  if (ownerLink) nodes.push(ownerLink)
   if (card.status === "done" || card.status === "verified") {
     nodes.push(
       keyValue(ui, "完成摘要", card.summary?.trim() || "未提供完成摘要", {
@@ -7401,7 +7419,10 @@ function buildDetailNodes(ctx               , snapshot               , card     
       }),
     )
     if (card.status === "verified") {
-      nodes.push(keyValue(ui, "验证人", card.verifiedBy || "未记录", { color: card.verifiedBy ? "text-base" : "status-warning", labelW: 76 }))
+      nodes.push(
+        memberLink("验证人", card.verifiedBy) ??
+          keyValue(ui, "验证人", card.verifiedBy || "未记录", { color: card.verifiedBy ? "text-base" : "status-warning", labelW: 76 }),
+      )
       nodes.push(
         keyValue(ui, "验证证据", card.verifyEvidence?.trim() || "未提供验证证据", {
           mono: true,
@@ -7596,6 +7617,7 @@ function renderExpanded(ctx               , snapshot               , item       
 function renderActivityRow(ctx               , snapshot               , item              )         {
   const { ui, view, actions, state } = ctx
   const expanded = state.expandedActivityKey === item.key
+  const toggle = expanded ? "收起" : "展开"
   const plain = activityPlainText(item, snapshot)
   const header = ui.frame(
     {
@@ -7609,7 +7631,7 @@ function renderActivityRow(ctx               , snapshot               , item    
       hover: "surface-hover",
       focusable: true,
       role: "button",
-      label: `${formatRelativeTime(item.at, state.clock)} ${plain}`,
+      label: `${formatRelativeTime(item.at, state.clock)} ${plain}，${toggle}`,
       onPress: view.Handler(() => actions.toggleActivityItem(item.key)),
       ...(expanded ? { selected: true } : {}),
     },
@@ -7624,6 +7646,7 @@ function renderActivityRow(ctx               , snapshot               , item    
         minW: 44,
         textAlign: "end",
       }),
+      ui.text(toggle, { size: 12, weight: "medium", color: "accent", noWrap: true, shrink: false }),
     ],
   )
   if (!expanded) return header
@@ -7727,7 +7750,7 @@ __define("views/acceptance", () => {
 /** Acceptance screen: independent delivery verdict and every external acceptance record. */
 
 const { formatClock } = __require("model")
-const { badge, divider, emptyLine, keyValue, metaText, sectionLabel, toneColor } = __require("views/shared")
+const { badge, divider, emptyLine, keyValue, metaText, navRow, sectionLabel, toneColor } = __require("views/shared")
 function renderAcceptance(ctx               , result            )           {
   const { ui } = ctx
   const deliverables = result.deliverables
@@ -7816,6 +7839,17 @@ function renderAcceptance(ctx               , result            )           {
           ],
         ),
       )
+      const task = record.taskID && ctx.state.snapshot?.tasks.find((item) => item.id === record.taskID)
+      if (task) {
+        const label = `查看任务：${task.title || task.id}`
+        nodes.push(
+          navRow(ctx, {
+            label,
+            onPress: () => ctx.actions.openTask(task.id),
+            children: [ui.text(label, { size: 12, color: "text-base", grow: 1, wrap: true })],
+          }),
+        )
+      }
     })
   }
   nodes.push(metaText(ui, deliverables.note, { wrap: true }))

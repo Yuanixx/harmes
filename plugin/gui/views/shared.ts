@@ -90,7 +90,7 @@ export function bodyText(ui: UiLibrary, text: string, props: UiTextProps = {}): 
 export function sectionLabel(ui: UiLibrary, text: string, right?: UiNode | null): UiNode {
   return ui.row(
     { w: "full", align: "center", justify: "between", gap: 8 },
-    [ui.text(text, { size: 12, weight: "medium", color: "text-weaker" }), right ?? null],
+    [ui.text(text, { size: 12, weight: "medium", color: "text-weak" }), right ?? null],
   )
 }
 
@@ -98,8 +98,12 @@ export function divider(ui: UiLibrary, props: UiFrameProps = {}): UiNode {
   return ui.divider({ w: "full", ...props })
 }
 
-export function chevron(ui: UiLibrary, size = 14): UiNode {
-  return ui.icon("chevron-right", { size, color: "text-weaker" })
+export function chevron(ui: UiLibrary, size = 16): UiNode {
+  const edge = size + 6
+  return ui.row(
+    { w: edge, h: edge, shrink: false, align: "center", justify: "center", radius: 6, border: "border-strong", borderWidth: 1, fill: "bg-weak" },
+    [ui.icon("chevron-right", { size, color: "accent" })],
+  )
 }
 
 export function statusDot(ui: UiLibrary, tone: Tone, filled = true): UiNode {

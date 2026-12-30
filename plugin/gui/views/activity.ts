@@ -76,6 +76,7 @@ function renderExpanded(ctx: RenderContext, snapshot: PanelSnapshot, item: Activ
 function renderActivityRow(ctx: RenderContext, snapshot: PanelSnapshot, item: ActivityItem): UiNode {
   const { ui, view, actions, state } = ctx
   const expanded = state.expandedActivityKey === item.key
+  const toggle = expanded ? "收起" : "展开"
   const plain = activityPlainText(item, snapshot)
   const header = ui.frame(
     {
@@ -89,7 +90,7 @@ function renderActivityRow(ctx: RenderContext, snapshot: PanelSnapshot, item: Ac
       hover: "surface-hover",
       focusable: true,
       role: "button",
-      label: `${formatRelativeTime(item.at, state.clock)} ${plain}`,
+      label: `${formatRelativeTime(item.at, state.clock)} ${plain}，${toggle}`,
       onPress: view.Handler(() => actions.toggleActivityItem(item.key)),
       ...(expanded ? { selected: true } : {}),
     },
@@ -104,6 +105,7 @@ function renderActivityRow(ctx: RenderContext, snapshot: PanelSnapshot, item: Ac
         minW: 44,
         textAlign: "end",
       }),
+      ui.text(toggle, { size: 12, weight: "medium", color: "accent", noWrap: true, shrink: false }),
     ],
   )
   if (!expanded) return header

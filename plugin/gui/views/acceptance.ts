@@ -2,7 +2,7 @@
 
 import { formatClock, type ResultView } from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, divider, emptyLine, keyValue, metaText, sectionLabel, toneColor } from "./shared.ts"
+import { badge, divider, emptyLine, keyValue, metaText, navRow, sectionLabel, toneColor } from "./shared.ts"
 
 export function renderAcceptance(ctx: RenderContext, result: ResultView): UiNode[] {
   const { ui } = ctx
@@ -92,6 +92,17 @@ export function renderAcceptance(ctx: RenderContext, result: ResultView): UiNode
           ],
         ),
       )
+      const task = record.taskID && ctx.state.snapshot?.tasks.find((item) => item.id === record.taskID)
+      if (task) {
+        const label = `查看任务：${task.title || task.id}`
+        nodes.push(
+          navRow(ctx, {
+            label,
+            onPress: () => ctx.actions.openTask(task.id),
+            children: [ui.text(label, { size: 12, color: "text-base", grow: 1, wrap: true })],
+          }),
+        )
+      }
     })
   }
   nodes.push(metaText(ui, deliverables.note, { wrap: true }))

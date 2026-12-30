@@ -379,6 +379,20 @@ function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: Tas
 
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "完成与验证"))
+  const memberLink = (role: string, id?: string) => {
+    if (!id) return
+    const member = snapshot.members.find((candidate) => candidate.id === id)
+    if (!member) return
+    const label = `${role}：${member.name}`
+    return navRow(ctx, {
+      label,
+      onPress: () => actions.openMember(id),
+      py: 4,
+      children: [ui.text(label, { size: 12, color: "text-base", wrap: true, grow: 1, minW: 0 })],
+    })
+  }
+  const ownerLink = memberLink("负责人", card.owner)
+  if (ownerLink) nodes.push(ownerLink)
   if (card.status === "done" || card.status === "verified") {
     nodes.push(
       keyValue(ui, "完成摘要", card.summary?.trim() || "未提供完成摘要", {
@@ -394,7 +408,10 @@ function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: Tas
       }),
     )
     if (card.status === "verified") {
-      nodes.push(keyValue(ui, "验证人", card.verifiedBy || "未记录", { color: card.verifiedBy ? "text-base" : "status-warning", labelW: 76 }))
+      nodes.push(
+        memberLink("验证人", card.verifiedBy) ??
+          keyValue(ui, "验证人", card.verifiedBy || "未记录", { color: card.verifiedBy ? "text-base" : "status-warning", labelW: 76 }),
+      )
       nodes.push(
         keyValue(ui, "验证证据", card.verifyEvidence?.trim() || "未提供验证证据", {
           mono: true,
