@@ -742,6 +742,55 @@ export function budgetPhase(state: TeamState): BudgetPhase {
   return pressure
 }
 
+export interface BudgetReserveGate {
+  mode: "open" | "closing_only"
+  closingOnly: boolean
+  reason?: "budget_critical" | "budget_tight" | "verification_reserve"
+  estimatedTurnTokens: number
+  pendingVerificationTasks: string[]
+  verificationReserve: number
+  remainingTokens: number
+}
+
+/**
+ * Soft, advisory closing-only gate derived from observed usage and recent usage samples.
+ * It never mutates the ledger, reservation fields, rewards or terminal snapshots. It only tells
+ * the runtime to stop opening new work so the remaining budget can cover pending verifications.
+ */
+export function budgetReserveGate(state: TeamState): BudgetReserveGate {
+  const remainingTokens = Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved)
+  const reservation = budgetReservation(state)
+  const estimatedTurnTokens =
+    reservation.method === "recent-usage-deltas" ? reservation.estimatedTurnTokens : 0
+  const available = state.members.filter((m) => m.status !== "offline" && m.status !== "unavailable")
+  const pendingVerificationTasks =
+    state.members.length < 2
+      ? []
+      : state.tasks
+          .filter((task) => task.status === "done")
+          .filter((task) => available.some((m) => m.id !== task.owner))
+          .map((task) => task.id)
+  const verificationReserve = pendingVerificationTasks.length * estimatedTurnTokens
+  let reason: BudgetReserveGate["reason"]
+  if (state.status === "running" || state.status === "paused") {
+    if (budgetPressure(state) === "critical") reason = "budget_critical"
+    else if (budgetPhase(state) === "tight") reason = "budget_tight"
+    else if (estimatedTurnTokens > 0 && pendingVerificationTasks.length > 0 && remainingTokens < verificationReserve) {
+      reason = "verification_reserve"
+    }
+  }
+  const closingOnly = reason !== undefined
+  return {
+    mode: closingOnly ? "closing_only" : "open",
+    closingOnly,
+    ...(reason ? { reason } : {}),
+    estimatedTurnTokens,
+    pendingVerificationTasks,
+    verificationReserve,
+    remainingTokens,
+  }
+}
+
 function thisIsTerminalStatus(status: TeamState["status"]): boolean {
   return status === "completed" || status === "cancelled" || status === "budget_exhausted" || status === "failed"
 }
@@ -902,6 +951,7 @@ export interface TeamView {
     pressure: BudgetPressure
     phase: BudgetPhase
     wrapUp: boolean
+    closingOnly: boolean
     reservation: BudgetReservation
     safeRemainingTokens: number
     messageUnits: number
@@ -1152,7 +1202,7 @@ export class HarmesRuntime {
     {
       teamID: string
       memberID: string
-      items: Array<{ text: string; taskID?: string; dedupeKey?: string }>
+      items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>
       timer?: ReturnType<typeof setTimeout>
     }
   >()
@@ -2301,6 +2351,7 @@ export class HarmesRuntime {
     const pressure = budgetPressure(state)
     const phase = budgetPhase(state)
     const reservation = budgetReservation(state, this.host.now())
+    const closingOnly = budgetReserveGate(state).closingOnly
     const returned = options.returnedMessages ?? []
     // Cursor mode: only messages newer than `afterSeq` (capped), so agents do not re-read what they already saw.
     // Default mode: recent history (last 12) PLUS every message actually returned this call (up to
@@ -2378,6 +2429,7 @@ export class HarmesRuntime {
         pressure,
         phase,
         wrapUp: pressure !== "normal" || phase === "settling",
+        closingOnly,
         reservation,
         safeRemainingTokens: reservation.safeRemainingTokens,
         messageUnits: state.budget.messageUnits ?? state.budget.tokensSpent ?? 0,
@@ -2821,6 +2873,7 @@ export class HarmesRuntime {
           `Prioritize closing: verify completed tasks, merge or cancel duplicate tasks, and avoid new work or long broadcasts.${reserveNote}`
     await this.notice(state, ev, `[Harmes · team ${state.id} · budget ${pressure}]\n${guidance}`, {
       dedupeKey: `budget:${pressure}`,
+      wake: false,
     })
   }
 
@@ -3064,10 +3117,13 @@ export class HarmesRuntime {
       this.requireActiveMember(state, memberID)
       const title = input.title.trim()
       if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
-      if (budgetPressure(state) === "critical") {
+      const critical = budgetPressure(state) === "critical"
+      if (critical || budgetReserveGate(state).closingOnly) {
         throw new TeamError(
           "budget_wrap_up",
-          `team budget is nearly exhausted (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`,
+          critical
+            ? `team budget is nearly exhausted (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`
+            : `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, safe remaining ~${budgetReservation(state, this.host.now()).safeRemainingTokens}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`,
         )
       }
       const deps = [...new Set(input.deps ?? [])]
@@ -3160,6 +3216,13 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
+      if (budgetReserveGate(state).closingOnly && state.tasks.some((t) => t.status === "done")) {
+        const waiting = state.tasks.find((t) => t.status === "done")!
+        throw new TeamError(
+          "budget_wrap_up",
+          `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); ${waiting.id} is done and waiting for verification — call team_verify ${waiting.id} instead of claiming new work`,
+        )
+      }
       if (state.budget.tokenBudget > 0 && state.budget.tokensObserved >= state.budget.tokenBudget) {
         throw new TeamError(
           "budget_wrap_up",
@@ -3287,8 +3350,44 @@ export class HarmesRuntime {
       ev("task.completed", { memberID, taskID: task.id, data: { evidence: task.evidence ?? "" } })
       this.releaseTaskLocks(state, ev, memberID, task.id, "task_completed")
       this.setMemberStatus(state, memberID, "available", ev, { reason: "task_completed", taskID: task.id })
+      await this.remindVerifierForDoneTask(state, ev, task, memberID)
       return { state, task }
     })
+  }
+
+  /**
+   * Sends one compact verification reminder to available non-author members after a task is
+   * completed. Working members get it queued without an extra turn (resume:false); idle members
+   * may be woken once. The persisted task signature prevents duplicate reminders.
+   */
+  private async remindVerifierForDoneTask(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    task: TeamTask,
+    authorID: string,
+  ): Promise<void> {
+    if (state.status !== "running") return
+    const candidates = state.members.filter(
+      (m) => m.id !== authorID && m.id !== task.owner && m.status !== "offline" && m.status !== "unavailable",
+    )
+    if (candidates.length === 0) return
+    const signature = `verify:${task.id}:${task.updatedAt}`
+    if (task.verifyReminder?.signature === signature) return
+    task.verifyReminder = { signature, at: this.host.now(), memberIDs: candidates.map((m) => m.id) }
+    ev("task.verify_reminder", { memberID: authorID, taskID: task.id, data: { members: candidates.map((m) => m.id), signature } })
+    const text =
+      `[Harmes · team ${state.id} · verify ${task.id}]\n` +
+      `${task.id} "${task.title}" is done and waiting for verification. ` +
+      `Call team_verify ${task.id} with concrete evidence; do not start new tasks.`
+    for (const recipient of candidates) {
+      await this.noticeTo(
+        state,
+        ev,
+        recipient,
+        { text, taskID: task.id, dedupeKey: `verify-reminder:${task.id}` },
+        { immediate: true },
+      )
+    }
   }
 
   async verify(
@@ -4314,10 +4413,14 @@ export class HarmesRuntime {
       this.requireActiveMember(state, memberID)
       const tokenCritical =
         state.budget.tokenBudget > 0 && state.budget.tokensObserved / state.budget.tokenBudget >= BUDGET_CRITICAL_RATIO
-      if (tokenCritical || state.budget.messagesSpent >= state.budget.maxMessages) {
+      const messagesFull = state.budget.messagesSpent >= state.budget.maxMessages
+      const closingOnly = budgetReserveGate(state).closingOnly
+      if (tokenCritical || messagesFull || closingOnly) {
         throw new TeamError(
           "budget_wrap_up",
-          `team resource budget is at its limit (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks and member messages are blocked — finish and verify existing tasks directly`,
+          tokenCritical || messagesFull
+            ? `team resource budget is at its limit (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks and member messages are blocked — finish and verify existing tasks directly`
+            : `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); member messages are blocked — finish and verify existing tasks directly`,
         )
       }
       return this.sendLocked(state, ev, memberID, input)
@@ -4511,7 +4614,7 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     member: TeamMember,
-    items: Array<{ text: string; taskID?: string; dedupeKey?: string }>,
+    items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>,
     reason: string,
   ): Promise<void> {
     if (items.length === 0) return
@@ -4521,6 +4624,7 @@ export class HarmesRuntime {
     const taskIDs = [...new Set(items.map((item) => item.taskID).filter((value): value is string => typeof value === "string"))]
     const singleTask = items.length === 1 ? items[0].taskID : taskIDs.length === 1 ? taskIDs[0] : undefined
     const text = items.length === 1 ? items[0].text : items.map((item) => item.text).join("\n\n")
+    const shouldWake = items.some((item) => item.wake !== false)
     try {
       await this.host.deliver({
         sessionID: member.sessionID,
@@ -4536,7 +4640,8 @@ export class HarmesRuntime {
         },
         delivery: "queue",
         // A busy member is already executing: queue without interrupting its current turn.
-        ...(member.status === "working" ? { resume: false } : {}),
+        // Advisory notices (e.g. budget pressure) also stay in the inbox without waking an idle member.
+        ...(member.status === "working" || !shouldWake ? { resume: false } : {}),
       })
       const times = (this.noticeTimes.get(key) ?? []).filter((at) => now - at < 60_000)
       times.push(now)
@@ -4554,7 +4659,12 @@ export class HarmesRuntime {
   }
 
   private scheduleNoticeFlush(
-    entry: { teamID: string; memberID: string; items: Array<{ text: string; taskID?: string; dedupeKey?: string }>; timer?: ReturnType<typeof setTimeout> },
+    entry: {
+      teamID: string
+      memberID: string
+      items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>
+      timer?: ReturnType<typeof setTimeout>
+    },
     now: number,
     times: number[],
   ): void {
@@ -4585,7 +4695,7 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     member: TeamMember,
-    item: { text: string; taskID?: string; dedupeKey?: string },
+    item: { text: string; taskID?: string; dedupeKey?: string; wake?: boolean },
     options: { immediate?: boolean } = {},
   ): Promise<void> {
     if (state.status !== "running") return
@@ -4611,7 +4721,13 @@ export class HarmesRuntime {
         })
       }
       if (noticeCoalesceMs > 0 || limitReason !== undefined || existing) {
-        const entry = existing ?? { teamID: state.id, memberID: member.id, items: [] as Array<{ text: string; taskID?: string; dedupeKey?: string }> }
+        const entry =
+          existing ??
+          {
+            teamID: state.id,
+            memberID: member.id,
+            items: [] as Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>,
+          }
         const sameKey = item.dedupeKey ? entry.items.findIndex((pending) => pending.dedupeKey === item.dedupeKey) : -1
         if (sameKey >= 0) {
           entry.items[sameKey] = item
@@ -4692,7 +4808,7 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     text: string,
-    options: { excludeMemberID?: string; taskID?: string; dedupeKey?: string; immediate?: boolean } = {},
+    options: { excludeMemberID?: string; taskID?: string; dedupeKey?: string; immediate?: boolean; wake?: boolean } = {},
   ): Promise<void> {
     if (state.status !== "running") return
     for (const member of state.members) {
@@ -4706,6 +4822,7 @@ export class HarmesRuntime {
           text,
           ...(options.taskID ? { taskID: options.taskID } : {}),
           ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+          ...(options.wake === false ? { wake: false } : {}),
         },
         { immediate: options.immediate },
       )

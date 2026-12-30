@@ -306,6 +306,8 @@ export interface TeamTask {
   verifyEvidence?: string
   /** Present when a task is cancelled or merged into another task (status = "cancelled"). */
   closure?: TaskClosure
+  /** Last verifier reminder delivered for this completion, so it is never sent twice. */
+  verifyReminder?: { signature: string; at: number; memberIDs: string[] }
   createdAt: number
   updatedAt: number
 }

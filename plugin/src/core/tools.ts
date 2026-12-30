@@ -88,7 +88,7 @@ export function renderView(view: TeamView, teamID: string): string {
       ? ` · phase ${view.budget.phase} · safe-remaining ~${view.budget.safeRemainingTokens} (reserve ${reserve.totalReserve}; advisory)`
       : ` · phase ${view.budget.phase}`
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure} · message-size ${view.budget.messageUnits} (audit only)`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure}${view.budget.closingOnly ? " · closing_only" : ""} · message-size ${view.budget.messageUnits} (audit only)`,
   )
   if (view.budget.pressure === "critical") {
     lines.push(
