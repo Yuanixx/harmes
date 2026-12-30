@@ -3081,19 +3081,19 @@ __define("fixtures", () => {
  * identifiers, message contents or credentials. Fixture data is always flagged `demo: true`.
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+             
+                        
+             
+                
+               
+            
+              
+               
+                
+            
+              
+                 
+                   
 
 const T0 = 1_798_559_470_000
 const MANAGER = "ses_demo_manager"
@@ -4128,18 +4128,18 @@ const PANEL_FIXTURES                 = [
   buildMergedProgress(),
 ]
 
-
-
-
-
-
-
-
-
-
-
-
-
+                               
+            
+              
+                     
+                      
+                                                                      
+                         
+                                                                                 
+                          
+                                                                      
+                        
+ 
 
 const DEMO_SCENARIOS                 = [
   {
