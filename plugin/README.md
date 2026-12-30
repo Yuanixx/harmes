@@ -12,7 +12,7 @@ Harmes 团队运行时的 **TypeScript 实现**：一个不修改 OpenCode 核�
 
 ```bash
 cd E:/hermes/plugin
-node --test test/*.test.ts      # 142 个用例（含 P0/P0.1/P0.2 回归；假宿主，不调用模型）
+node --test test/*.test.ts      # 153 个用例（含 P0/P0.1/P0.2/Core Reliability 回归；假宿主，不调用模型）
 ```
 
 ## 真实宿主运行记录（OpenCode v2.7.0 `serve`，2026-12-29）
@@ -53,7 +53,7 @@ SSE /api/event  ←  rpc.harmes.team.event（每个状态变更一条，带单�
 
 | 工具 | 作用 | 关键约束 |
 |---|---|---|
-| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息、自己的未读（`unread`）与成员未读数、消息 `readBy`、文件锁；可传 `afterSeq` 只取更新的消息（最多 50 条）；传 `markRead:true` 为自己的未读消息写读取回执（不扣消息预算；cancelled / budget_exhausted 冻结态不写） | 任何状态都能读；回执见 ADR-0009 |
+| `team_observe` | 读共享状态：目标 vN、验收标准、成员与当前任务、任务表、预算、最近 12 条消息、自己的未读（`unread`）与成员未读数、消息 `readBy`/`observedBy`、文件锁；`afterSeq` 取更新的消息（最多 50 条）；`markRead:true` **同一次返回内容包含这些消息正文**并仅对本次返回的消息写读取回执（不扣消息预算；终止冻结态不写）；`includeEvidence:true` 或 `taskIDs:[...]` 按需重新获取已验证任务摘要/证据 | 任何状态都能读；投递 delivered/观察 observed/读取回执 read 分开；回执见 ADR-0009 |
 | `team_goal` | 重新读共享目标与验收标准 | 目标只能由用户经 RPC `setGoal` 修改 |
 | `team_create_task` | 自主新建任务，可带依赖 | 依赖必须已存在；不要求自己认领 |
 | `team_claim` | 认领开放任务 | 任务须 open、依赖须 done/verified；一人同时只持一个任务 |
@@ -102,7 +102,7 @@ HTTP 路径按已核实规则：`POST /api/rpc/harmes.team/<method>`，body `{ i
 | `create` | `{ objective, acceptance[], constraints?[], members[{id?,name,agent?,model?,role?}], tasks?[{id?,title,deps?,createdBy?}], tokenBudget?, maxMessages? }` | `{ teamID, status, members[{id,name,sessionID}], budget }`（未传预算时用 `ctx.options.defaultTokenBudget/defaultMaxMessages`） |
 | `get` | `{ teamID }` | 完整 `TeamState`（含 messages、events、tasks、budget、reward） |
 | `list` | `{}` | `{ teams[{teamID,objective,status,members,tasks,createdAt}] }` |
-| `observe` | `{ teamID, memberID, afterSeq?, markRead? }` | 与 `team_observe` 相同的视图 |
+| `observe` | `{ teamID, memberID, afterSeq?, markRead?, includeEvidence?, taskIDs? }` | 与 `team_observe` 相同的视图 |
 | `cancel` | `{ teamID, reason?, actor? }` | `{ teamID, status:"cancelled", reward:0 }`（幂等；逐个 `session.interrupt`；事件含 `actor`） |
 | `setGoal` | `{ teamID, objective?, acceptance?[], constraints?[], actor? }` | `{ teamID, goal }`（version+1，并通知全体成员；`paused` 下也可改） |
 | `tell` | `{ teamID, to: memberID \| "ALL", text, actor? }` | 用户以 `from:"user"` 身份给成员/全队发消息（消息事件含 `actor`） |
@@ -144,16 +144,14 @@ Please double-check Chinese search before verifying t1.
     累计值回退（如会话重置/删除重建）不产生负 token、不冲销已观测消耗，保持高水位并记一次 `usage.rollback`；之后只有超过旧高水位才继续计增量。
     读失败不清零、不重置账本，记 `lastError` 与一次 `usage.sample_failed`，恢复时记 `usage.sample_recovered`。
   - **message units**（`budget.messageUnits`）：每条消息按 `ceil(text.length / 4)` 的**审计用字符估算**，**不是真实 token**，不参与熔断。
-  - **消息条数**（`budget.messagesSpent / maxMessages`）：每条消息计 1 条，超额时该消息**不入账**并熔断。
+  - **消息条数**（`budget.messagesSpent / maxMessages`）：每条消息计 1 条；达到上限后新消息被 `budget_wrap_up` 拒绝且不入账，不会导致终态失败；最终结算采用**包含上限**语义（恰好等于上限合规，超过才超限）。
 - 结算时机：`team_observe`、任何变更类工具/RPC（`guardBudget` 先同步）、`resume`、以及宿主 `session.usage.updated` 事件（`noteUsage` 即时结算）。
   所有结算都在 `runtime.tx` 的 per-team 互斥锁内（先重读 KV 再改再写），同一 delta 不会被计两次。
   推送事件里低于高水位的旧值（乱序/重复）按 **stale 静默忽略**，不伪造 `usage.rollback`；真正回退由下一次显式 `session.get` 采样确认。
-- 熔断：`status === "running"` 且 `tokensObserved >= tokenBudget`（或消息条数超限）→ `budget_exhausted`（`reward=0`），
-  只发生一次终态切换，`budget.exhausted` 事件带 `trigger`（`observed_tokens` / `message_count`）、`observed`、`budget`、`reason` 与成员账本快照；
-  全体 `interrupt` 并各记一条 `member.offline`（`data.reason`），之后变更被拒、`team_observe` 仍可读。
-- **P0.1 最终结算**：活跃任务全部 `verified` 后先进入持久化 `finalizing`（不发放 reward、不提前通知 manager）：冻结任务/消息/普通通知，取消延迟唤醒，调用 `session.interrupt` 停止成员回合，并忽略 finalizing 期间的 execution.failed/interrupted/deleted 会话事件，避免错误重开/恢复/唤醒。随后在 quiet window（默认 1000ms，上限 10s）内同步所有成员的累计用量；迟到、重复、乱序事件只按高水位计增量。quiet 且每个成员用量可确认 → `completed`/reward 1；结算超预算（含缓存）→ `budget_exhausted`/reward 0（`budget.exhausted.data.trigger="final_settlement"`）；结算超时或任何成员用量无法确认 → `failed`/reward 0（`outcome.budget.compliance="unknown"`）。`settlement` 持久化并在重启后由 `restoreWatchdogs` 恢复；最终结果与 `team.completed`/`team.result_delivered` 幂等，只发放一次。`TeamOutcome` 分离 `delivery`（显式独立验收，未记录为 unrecorded）/`collaboration`/`budget`（limit/observed/compliant/compliance/overrun/messages）/`reward`。终态账本冻结（包括 completed）；`finalizing` 不冻结以便结算迟到用量。run `team_i6v3or2j` 的 seq 34-42 时序已脱敏为离线回归（`test/p0-1.test.ts`）。
-- **P0.1 动态预留（估算性，不冒充硬限制）**：`budgetReservation` 基于最近最多 8 次正向 usage delta 均值、在线/执行中成员数和未验证任务估算 `inFlightReserve + wrapUpReserve`，输出 `safeRemainingTokens` 与 `phase`（`normal/warning/tight/critical/settling`）。阶段只作建议；强制规则仍是 token 百分比熔断/最终结算，以及 critical 时阻止新任务（`budget_wrap_up`）和成员消息。
-- **P0.2 上下文/成本审计**：`team_result.contextCost` 分开记录精确观测（累计 token 拆分含 cache、宿主 `Session.Info.cost` 若为数值、逐次 usage.sampled 样本、墙钟时间、插件自身发出的 brief/notice/message/tool 结果字符数及字符计数）、chars/4 估算（明确非 tokenizer/实际 prompt）和不可取得项（宿主系统提示、AGENTS.md、已加载 Skills、宿主序列化工具 schema、每次模型调用次数/上下文 token、真实分词计数、实际 currency cost 缺失、真实唤醒次数）。插件无法按 session 隐藏全局注册的工具；成员工具输出已精简（已 verified 任务不重复完整证据、默认不重复已读消息、`afterSeq` 增量游标、成员消息/证据压缩），完成时不再唤醒成员。
+- 熔断：`status === "running"` 且 `tokensObserved > tokenBudget` → `budget_exhausted`（`reward=0`）；恰好达到预算不熔断，但 critical 状态下新任务/新 claim/成员消息被 `budget_wrap_up` 拒绝，仍可完成/验证已有任务。只发生一次终态切换，`budget.exhausted` 事件带 `trigger`（`observed_tokens`）、`observed`、`budget`、`reason` 与成员账本快照；全体 `interrupt` 并各记一条 `member.offline`，之后变更被拒、`team_observe` 仍可读。
+- **P0.1 / Core Reliability 最终结算**：活跃任务全部 `verified` 后先持久化 `finalizing`（不发放 reward、不提前通知 manager）：冻结任务/消息/普通通知，取消延迟唤醒。**先提交事务，再在事务外并发调用成员 `interrupt`**（每成员独立超时且受统一绝对截止时间约束），验证事务不再被慢中断阻塞；finalizing 期间宿主 `session.execution.*` 只记录执行状态，不映射为失败/重开/恢复/唤醒。结算需要：中断阶段完成且无失败、观察到无活跃执行、所有成员累计用量可确认、至少两次连续稳定读数，并覆盖 unconfirmed hold（默认 `2 × quiet`；quiet 默认 1000ms，总上限 10s）。`settlement.assurance` 区分 `confirmed`（仅当宿主提供权威静默/最终用量确认能力，如可选 `host.confirmSettlement`）、`best_effort`（执行已观察停止 + 稳定读数，但宿主无最终确认信号）与 `unknown`；`requiredSettlementAssurance:"confirmed"` 可在严格实验中拒绝 best_effort 成功。结算超预算（含缓存）→ `budget_exhausted`/reward 0；超时或任何成员用量/中断无法确认 → `failed`/reward 0（`compliance="unknown"`）；否则 `completed`/reward 1。终态冻结 `settlementSnapshot`/`outcome`/`reward`，但之后到达的迟到用量仍写入 `usageIntegrity.lifetimeUsage` 并标记 `integrity.lateUsageDetected/budgetViolationDetected/experimentValid`（不静默丢弃、不改原始奖励）。取消/停滞/全员不可用/全部任务撤销等提前终止路径也先尽力同步最终用量并保留原始终止原因；全部任务撤销给有限重规划宽限（默认 30s，`emptyTasksGraceMs`），无有效交付则明确 `failed`/reward 0。`settlement` 持久化并在重启后由 `restoreWatchdogs` 恢复中断/结算；最终结果与事件幂等只发放一次。回归见 `test/p0-1.test.ts` 与 `test/reliability.test.ts`（含生产默认配置下 30/1580/2242/3107ms 真实间隔虚拟时钟回放）。
+- **P0.1 动态预留（估算性，不冒充硬限制）**：`budgetReservation` 基于最近最多 8 次正向 usage delta 均值、在线/执行中成员数和未验证任务估算 `inFlightReserve + wrapUpReserve`，输出 `safeRemainingTokens` 与 `phase`（`normal/warning/tight/critical/settling`）。阶段只作建议；强制规则仍是包含上限的预算边界/最终结算，以及 critical 时阻止新任务、claim（`budget_wrap_up`）和成员消息。
+- **P0.2 上下文/成本审计**：`team_result.contextCost` 分开记录精确观测（累计 token 拆分含 cache、宿主 `Session.Info.cost` 若为数值、逐次 usage.sampled 样本、墙钟时间、插件自身发出的 brief/notice/message/tool 结果字符数及字符计数）、chars/4 估算（明确非 tokenizer/实际 prompt）和不可取得项（宿主系统提示、AGENTS.md、已加载 Skills、宿主序列化工具 schema、每次模型调用次数/上下文 token、真实分词计数、实际 currency cost 缺失、真实唤醒次数）。`sources` 是重叠分类视图（每条 `additive:false`，顶层 `sourcesAdditive:false` + `sourcesNote`，不得直接求和）；只有 `estimated.pluginPayload` 是可加的已发出 payload 总量（`additive:true`）。插件无法按 session 隐藏全局注册的工具；成员工具输出已精简（已 verified 任务默认不重复完整证据但可用 `includeEvidence/taskIDs` 恢复、默认不重复已读消息、`afterSeq` 增量/历史游标、`markRead` 同次返回正文、成员消息/证据压缩），完成时不再唤醒成员。
 - **费用上限未启用**：只有宿主报告数值 `Session.Info.cost` 时在审计中记 `costObserved`（来源 `host_session_cost`，仅为宿主报告值；不保证计价可信，部分 provider 对未计价模型恒报 0，审计中带 `costNote` 说明）；不做货币预算上限，也不把 token 折算成金额。若未来有可靠计价，应新增独立 `costBudget`。
 - 旧状态兼容：无 `usage` 账本的旧 state 首次同步时把旧 `tokensObserved` 保留为 `legacyObserved`（不重算、不丢失旧证据），
   旧 `tokensSpent` 迁移为 `messageUnits` 并记 `state.migrated`；旧字段 `tokensSpent` 已标 `@deprecated`，读取时只读规范化。
@@ -165,13 +163,13 @@ Please double-check Chinese search before verifying t1.
   宿主 `session.execution.started` → working（`member.busy`），`succeeded/failed/interrupted` 且无在手任务 → available（`member.idle`），
   `session.deleted` → offline（`member.offline`；暂停期间也跟踪，终态冻结）。离线成员不能 `addTask/claim/release/handoff/complete/verify/send`，也不能接收 `handoff`（`member_offline`）；读取仍允许。
 - 初始任务：`createTeam` 传入的 `tasks` 会补发 `task.created`，并在简报之后按创建顺序向其他成员发与 `team_create_task` 相同的通知（跳过创建者、不计消息预算）。
-- 完成判定：任务数 > 0 且全部 `verified` → `finalizing`；等最终用量结算并确认预算合规后才 `completed`，`reward = 1`（全队共享的单一数值，无个人奖励字段），清理全部文件锁（`file.locks_cleared`）并向 manager 会话回传结果；结算超预算 → `budget_exhausted`/0，无法确认或超时 → `failed`/0。完成不再向成员发成功通知/唤醒（避免完成后继续推理和额外计费）。取消/运行期预算耗尽 → `reward = 0`，同样回传结果。
+- 完成判定：任务数 > 0 且全部 `verified` → `finalizing`；等最终用量结算并确认预算合规后才 `completed`，`reward = 1`（全队共享的单一数值，无个人奖励字段），清理全部文件锁（`file.locks_cleared`）并向 manager 会话回传结果；结算超预算 → `budget_exhausted`/0，无法确认或超时 → `failed`/0。完成不再向成员发成功通知/唤醒（避免完成后继续推理和额外计费）。取消/运行期超预算 → `reward = 0`，同样回传结果。全部任务被取消/合并后无活跃任务时给有限重规划宽限，到期仍无有效交付则 `failed`/0。
 - **团队管理入口（ADR-0011）**：`team_create` 由普通会话调用，调用会话成为 `manager`（`state.manager.sessionID`），成员继承发起会话 `agent`/`model`（`host.sessionInfo` 读取，真实宿主有 `agent` 无 `model`）；管理工具仅 manager 会话可用（`not_team_manager`）；`team_list` 只列自己的团队；成员会话不能建队（`member_cannot_create_team`）；每会话 active（running/paused）团队默认上限 1（`team_limit`）；预算硬上限默认 1,000,000 tokens / 1000 消息（`budget_limit`）；默认 3 名成员 `A/B/C`、默认 200,000 tokens / 200 消息；成员会话经 `host.spawnMember`（`ctx.session.create` 带 `title/metadata/agent/model/location`）创建。RPC `create` 保持管理面（无 manager、可显式指定成员与模型）。
 - **结果回传**：终态（`completed`/`budget_exhausted`/`cancelled`）经 `deliverResult` 向 manager 会话投递 `synthetic`（`delivery:"steer"`）`kind:"result"` 消息；每团队仅一次，成功写 `manager.resultDeliveredAt` 并记 `team.result_delivered`，失败写 `manager.resultDeliveryError` 并记 `team.result_delivery_failed`（状态不丢，可用 `team_result` 查看）；`team_result` 返回 `TeamResultView`。
 - **通知治理与空闲唤醒（ADR-0011）**：`RuntimeOptions{noticeCoalesceMs, noticeMinIntervalMs, maxNoticeDeliveriesPerMinute}`（真实宿主默认 30ms / 500ms / 20 每分钟，假宿主默认 0/0/0）；通知按成员合并、`dedupeKey` 替换待发项、相同正文去重、超限流记 `notice.rate_limited`；合并批记 `notice.coalesced`，`working` 成员 `resume:false`；`flushNotices` 可立即冲刷。成员 `session.execution.succeeded/failed/interrupted` 后无在手任务且有可认领开放任务或未读消息时，按签名（`open:...|unread:...`）去重唤醒一次（`member.idle_wake` 事件 + 通知）。
 - **协作文件锁（ADR-0011）**：`lock_file`/`unlock_file` 经 `tx` + `guardBudget` + `requireRunning` + `requireActiveMember`；路径规范化（`\`→`/`、去 `./`、合并 `//`、去尾 `/`、key 小写）；冲突 `file_locked`（含 owner 名/id/task）；非 owner `not_lock_owner`；任务完成/释放 `releaseTaskLocks`、交接 `transferTaskLocks`（`file.lock_transferred`）、成员离线 `releaseMemberLocks`、终态 `clearAllLocks`。
 - 并发：同一团队的所有变更走进程内 per-team 互斥锁，先重读 KV 再改再写；跨进程/多实例不保证互斥（见下）。
-- **仍是限制**：`tokens` 是 token 数量不是金额（无可靠费用时不折算）；含 cache.read；子会话（subagent）用量不计入成员根会话；`session.usage.updated` 是 ephemeral 事件，断线可能丢，故结算以显式 `session.get` 权威读数 + quiet window 兜底；宿主插件 API 不能删除成员会话已排队的 inbox 项，也无法在 finalizing 中保证阻断所有已排队回合（`settlement.hostLimitations` 明确记录）；quiet window 之后才由宿主补发的未来 usage 无法被冻结账本追溯，因此不把“关闭后仍有迟到事件”宣称为可证明的硬保证。
+- **仍是限制**：`tokens` 是 token 数量不是金额（无可靠费用时不折算）；含 cache.read；子会话（subagent）用量不计入成员根会话；`session.usage.updated` 是 ephemeral 事件，断线可能丢，故结算以显式 `session.get` 权威读数 + 多次稳定读取兜底；OpenCode 当前插件 API 不提供权威的“执行结束且最终用量已入账”信号，因此默认最高只能是 `best_effort`（严格实验可设 `requiredSettlementAssurance:"confirmed"`，在此之前会以 `failed`/reward 0 收尾）；宿主插件 API 不能删除成员会话已排队的 inbox 项，也无法在 finalizing 中保证阻断所有已排队回合（`settlement.hostLimitations` 明确记录）；结算窗口之后才由宿主补发的 usage 会写入 `usageIntegrity` 的 lifetimeUsage 并标记实验无效/预算违规，不会静默丢弃，但原始结算快照与奖励保持不变，不能被追溯改写。
 
 ## 状态存储（`ctx.storage` 两个键）
 
@@ -189,7 +187,7 @@ SSE 只负责增量通知（OpenCode 的 `/api/event` 是易失的，断线丢�
 src/core/schema.ts    最小 Standard Schema v1 + Standard JSON Schema V1 实现（tool / RPC 共用，零依赖）
 src/core/types.ts     TeamState 数据模型（纯 JSON）
 src/core/runtime.ts   运行时：建队/简报/观察/任务/消息/预算/取消/暂停恢复/目标/完成判定/管理入口/结果回传/通知治理/空闲唤醒/文件锁 + 每队互斥锁 + 会话事件同步
-src/core/tools.ts     23 个 team_* 工具定义与可读输出渲染（含 renderManagerStatus / renderResult）
+src/core/tools.ts     27 个 team_* 工具定义与可读输出渲染（含 renderManagerStatus / renderResult）
 src/core/rpc.ts       harmes.team RPC 定义（12 方法，含 panelScope/panelSnapshot/panelEvents）与输入 schema
 src/install.ts        插件装配：KV 存储适配、session 适配、工具/权限/RPC/事件/选项
 src/entry.ts          OpenCode 入口（Plugin.define；仅在上游仓库内可解析）
@@ -200,6 +198,9 @@ test/panel.test.ts    19 个面板模型/夹具用例（视图模型、预算超
 test/gui-controller.test.ts 12 个面板控制器用例（会话切换丢弃迟到响应、事件缓冲与缺序刷新、重连、团队切换与筛选、释放重载）
 test/gui-render.test.ts     17 个视图渲染用例（manifest/包导出/图标/入口、全部 gui TS 语法剥离、12 夹具 × 4 页签 × 3 宽度 × 深/浅渲染、9 演示场景、键盘与语义色 token）
 test/fake-ui.ts       假 `ui` 库与 `view`（记录描述树，供渲染测试）
+test/p0-1.test.ts     8 个 P0.1 结算/重启/事件隔离回归
+test/p0-2.test.ts     4 个 P0.2 上下文审计/预留/压缩回归
+test/reliability.test.ts 11 个 Core Reliability 回归（真实间隔虚拟时钟、迟到用量完整性、markRead 正文、证据恢复、慢中断解耦、边界、取消用量、全撤销、审计口径、严格可信度、中断失败）
 test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读取、回退、部分失败与恢复、延迟基线、已有会话基线、重启恢复、并发观察与熔断一次、变更触发熔断、估算与 tokenBudget 分离、旧状态兼容、session.usage.updated 事件、重复/乱序 stale 事件幂等、多成员并发事件、熔断冻结与 member.offline）
 ```
 

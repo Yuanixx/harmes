@@ -25,188 +25,188 @@ __define("model", () => {
 
 // ------------------------------------------------------------------ shared types
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                                                                                   
+                                                         
+                                                                                              
+
+                                 
+               
+                
+                   
+                   
+                    
+ 
+
+                            
+                   
+                      
+                       
+                  
+ 
+
+                             
+                         
+                             
+                        
+                            
+ 
+
+                              
+            
+              
+              
+                
+                      
+                           
+                  
+                
+                    
+ 
+
+                            
+            
+               
+                
+                
+                   
+                
+                  
+                   
+                     
+                         
+ 
+
+                                
+              
+               
+                 
+               
+                    
+ 
+
+                              
+           
+           
+               
+                   
+                                  
+                                    
+                                    
+ 
+
+                               
+            
+             
+            
+              
+              
+                      
+              
+                
+                   
+                  
+                                                                       
+ 
+
+                                        
+            
+            
+                
+                                              
+                 
+                   
+                 
+ 
+
+                               
+                   
+                
+                 
+                   
+                            
+                              
+ 
+
+                              
+                     
+                        
+                       
+                     
+                       
+                                        
+ 
+
+                                   
+                  
+              
+                
+                 
+                    
+                 
+                
+ 
+
+                                
+                
+                             
+                 
+                 
+                 
+                        
+                        
+                    
+                     
+                            
+                         
+                                                                 
+                                
+                                                
+                                                                                    
+                                                                                                   
+                                                                   
+                  
+                   
+                   
+ 
+
+                             
+                
+             
+            
+              
+                   
+                 
+                    
+                
+ 
+
+                                   
+                
+                   
+                             
+                 
+                 
+                            
+                   
+                   
+                   
+                  
+           
+                   
+                  
+                                                                                           
+                    
+                   
+   
+           
+                       
+                          
+                         
+                       
+                              
+   
+                                                           
+ 
 
 // ------------------------------------------------------------------ small helpers
 
@@ -302,7 +302,7 @@ function formatModel(model         )         {
 
 function normalizeBreakdown(raw         )                             {
   if (!isRecord(raw)) return undefined
-  const keys = ["input", "output", "reasoning", "cacheRead", "cacheWrite"]
+  const keys = ["input", "output", "reasoning", "cacheRead", "cacheWrite"]         
   if (!keys.some((key) => typeof raw[key] === "number" && Number.isFinite(raw[key]))) return undefined
   return {
     input: Math.max(0, toNum(raw.input)),
@@ -337,17 +337,17 @@ function statusView(status        )                                             
 // ------------------------------------------------------------------ session header entry indicator
 
 /** Native pill tones (contract 1.23 `UiPillProps.tone` / `ComposerPillView.tone`). */
-
+                                                                       
 
 /** Plain shape the `session.header` slot pill renders; synchronous and render-safe. */
-
-
-
-
-
-
-
-
+                                    
+               
+                                                                     
+                    
+              
+                      
+               
+ 
 
 const INDICATOR_ICON = "harmes:team"
 const INDICATOR_BUDGET_WARN_RATIO = 0.8
@@ -392,9 +392,9 @@ function buildIndicatorView(
   const percentLabel = formatPercent(ratio)
   const overBudget = tokenBudget > 0 && tokensObserved > tokenBudget
 
-  let label
-  let shortLabel
-  let tone
+  let label        
+  let shortLabel        
+  let tone                           
   if (statusCode === "budget_exhausted") {
     label = "预算耗尽"
     shortLabel = label
@@ -709,48 +709,48 @@ function normalizeEvent(raw         )                    {
 
 // ------------------------------------------------------------------ budget & usage
 
+                                
+                           
+               
+               
+               
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                             
+                     
+                        
+               
+                 
+                      
+                
+                                                   
+                  
+                
+                       
+                     
+                       
+                                                            
+              
+                      
+                          
+               
+                     
+                                 
+                
+   
+           
+                     
+                     
+                  
+                     
+                     
+                      
+                 
+                                                                      
+   
+                                                                                  
+           
+ 
 
 const BREAKDOWN_LABELS                                                      = [
   { key: "input", label: "输入（未缓存）" },
@@ -862,22 +862,22 @@ function buildBudget(snapshot               , events               = [])        
 
 // ------------------------------------------------------------------ members, tasks, locks
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                             
+            
+              
+              
+                
+                     
+                  
+                      
+                           
+                 
+                
+                        
+                            
+                  
+                           
+ 
 
 function buildMembers(snapshot               )               {
   const total = snapshot.members.reduce((sum, m) => sum + (m.usage?.tokensObserved ?? 0), 0)
@@ -903,24 +903,24 @@ function buildMembers(snapshot               )               {
   })
 }
 
+                                             
+                    
+                       
+                       
+                  
+                 
+                                                                                 
+                       
+                 
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                            
+                                                                                                                    
+                                                                                          
+                                                              
+                                                                         
+                         
+ 
 
 function buildTasks(snapshot               )            {
   const byID = new Map(snapshot.tasks.map((task) => [task.id, task]))
@@ -1000,16 +1000,16 @@ function isAuthErrorMessage(message        )          {
   return AUTH_ERROR_PATTERN.test(message)
 }
 
-
-
-
-
-
-
-
-
-
-
+                             
+                                                                                    
+                    
+               
+                
+                     
+                        
+                   
+                     
+ 
 
 function eventError(event            )         {
   return isRecord(event.data) ? toStr(event.data.error) : ""
@@ -1093,16 +1093,16 @@ function diagnose(snapshot               , events              )               {
 
 // ------------------------------------------------------------------ attention (top 3)
 
+                                                                                                                       
 
-
-
-
-
-
-
-
-
-
+                                
+            
+                    
+            
+               
+                
+                                                   
+ 
 
 const SEVERITY_RANK                           = { high: 0, medium: 1, low: 2, info: 3 }
 
@@ -1274,42 +1274,42 @@ function buildAttention(snapshot               , events               = [])     
 
 // ------------------------------------------------------------------ activity timeline
 
+                                                                                                            
 
+                                           
+                  
+                                       
+               
+ 
 
+                                      
+              
+              
+                      
+              
+                
+                   
+                                                                                                       
+                                           
+                                        
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                               
+             
+             
+            
+                    
+              
+               
+                
+            
+                    
+                   
+                 
+                    
+                               
+                 
+ 
 
 const KNOWN_EVENT_TYPES                      = new Set([
   "team.created",
@@ -1419,7 +1419,7 @@ function messageInfoFor(
   const failed           = [...new Set([...deliveryFailed, ...failedFromEvents])]
   const delivered           = (deliveryOk.length > 0 ? deliveryOk : to).filter((id) => !failed.includes(id))
   const total = Math.max(to.length, failed.length + delivered.length)
-  let delivery
+  let delivery                                 
   if (failed.length > 0 && delivered.length === 0) {
     delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）`, failed }
   } else if (failed.length > 0) {
@@ -1793,21 +1793,21 @@ function activityPlainText(item              , snapshot               )         
   }
 }
 
+                                 
+                   
+                 
+                             
+               
+                            
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                               
+                       
+                  
+                            
+                                              
+                                                             
+ 
 
 const KIND_LABELS                                                       = [
   { kind: "all", label: "全部" },
@@ -1849,55 +1849,55 @@ function buildActivity(snapshot               , events              , filter    
 
 // ------------------------------------------------------------------ results
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                             
+                  
+                  
+                       
+                    
+                     
+                   
+                   
+                       
+                         
+                      
+                                                                                                         
+               
+                                                                  
+                   
+                 
+                    
+                             
+                          
+     
+                       
+   
+                 
+                                                                   
+                 
+                                                                                     
+                  
+                  
+                        
+                 
+                
+   
+             
+                          
+                       
+                         
+                       
+                    
+                        
+                     
+                  
+                    
+                                
+                                      
+   
+                                                                                            
+                            
+                     
+ 
 
 function buildResultView(snapshot               , events               = [])             {
   const status = statusView(snapshot.status)
@@ -1913,7 +1913,7 @@ function buildResultView(snapshot               , events               = [])    
     }))
   const deliveredHistory = events.filter((event) => event.type === "team.result_delivered")
   const deliveryRaw = snapshot.resultDelivery
-  let delivery
+  let delivery                                         
   if (!snapshot.manager) {
     delivery = {
       state: "not_applicable",
@@ -1961,8 +1961,8 @@ function buildResultView(snapshot               , events               = [])    
   const failed = records.filter((r) => r.status === "failed").length
   const insufficient = records.filter((r) => r.status === "insufficient").length
   const total = records.length
-  let deliverableStatus
-  let deliverableLabel
+  let deliverableStatus                                      
+  let deliverableLabel        
   if (total === 0) {
     deliverableStatus = "none"
     deliverableLabel = "尚无独立验收记录"
@@ -2074,30 +2074,30 @@ function buildCopySummary(snapshot               , result            )         {
 
 // ------------------------------------------------------------------ overview + aggregate view
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                               
+                
+                   
+                      
+                       
+                
+                     
+                  
+                   
+                 
+                 
+                         
+                       
+                  
+                   
+                            
+                       
+                            
+                    
+                         
+                           
+                        
+                     
+ 
 
 function buildOverview(snapshot               , events               = [])               {
   const status = statusView(snapshot.status)
@@ -2128,12 +2128,12 @@ function buildOverview(snapshot               , events               = [])      
   }
 }
 
-
-
-
-
-
-
+                            
+                        
+                  
+                        
+                    
+ 
 
 function buildPanelView(
   snapshot               ,
@@ -2150,12 +2150,12 @@ function buildPanelView(
 
 // ------------------------------------------------------------------ event sync: dedupe, gaps, reconnect
 
-
-
-
-
-
-
+                                
+                        
+                    
+                     
+                       
+ 
 
 /**
  * Snapshot + incremental event reducer.
@@ -2165,7 +2165,7 @@ function buildPanelView(
  *    event type, or a reconnect marks `needsRefresh` so the adapter refreshes the snapshot once.
  */
 class EventStreamSync {
-           teamID
+           teamID        
   baseSeq = 0
   lastSeq = 0
   applied               = []
@@ -2182,7 +2182,7 @@ class EventStreamSync {
     this.knownTypes = knownTypes
   }
 
-          knownTypes
+          knownTypes                     
 
   static fromSnapshot(snapshot               , knownTypes                      = KNOWN_EVENT_TYPES)                  {
     const sync = new EventStreamSync(snapshot.teamID, knownTypes)
@@ -2197,7 +2197,7 @@ class EventStreamSync {
           drain()               {
     const drained               = []
     while (this.buffer.has(this.lastSeq + 1)) {
-      const next = this.buffer.get(this.lastSeq + 1)
+      const next = this.buffer.get(this.lastSeq + 1) 
       this.buffer.delete(this.lastSeq + 1)
       this.lastSeq += 1
       this.applied.push(next)
@@ -2326,14 +2326,14 @@ function dedupeEvents(
 
 // ------------------------------------------------------------------ terminal notice dedupe
 
-
-
-
-
-
-
-
-
+                                 
+             
+                
+                
+               
+            
+                 
+ 
 
 /**
  * One user-visible notice per team per terminal transition. The key is `teamID + terminal
@@ -2448,42 +2448,42 @@ class RequestGuard {
 
 // ------------------------------------------------------------------ data source (replaceable adapter)
 
+                                                                               
 
+                          
+                             
+                                                          
+                                                       
+                       
 
+                                    
+                   
+                           
+ 
 
+                                       
+                   
+                
+                    
+                  
+                         
+ 
 
+                                     
+                
+                  
+                      
+                    
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                                  
+                                     
+                     
+                    
+                                                
+                                                                    
+                                                                                                  
+ 
 
 function parseErrorPayload(raw         )                                           {
   if (!isRecord(raw) || raw.ok !== false) return null
@@ -2498,13 +2498,13 @@ function toLoadError(error                                   )                  
   return { status: "error", code: error.code, message: error.message }
 }
 
-
-
-
-
-
-
-
+                                  
+              
+                 
+                
+               
+                
+ 
 
 /**
  * Normalizes a host `Server.RpcAsync` response into the plugin RPC handler result.
@@ -2556,7 +2556,7 @@ function createRpcDataSource(
   const cacheKey = (teamID        ) => ScopedCache.key({ ...scope, sessionID: currentSession, teamID })
 
   const call = async (method        , input         , token        )                          => {
-    let raw
+    let raw         
     try {
       raw = await transport(method, input)
     } catch (error) {
@@ -2589,7 +2589,7 @@ function createRpcDataSource(
     async scope() {
       const token = guard.current()
       const result = await call("panelScope", { sessionID: currentSession }, token)
-      if (result.status !== "ok") return result
+      if (result.status !== "ok") return result                                
       const raw = result.data
       const teams = Array.isArray(raw.teams) ? raw.teams : []
       return { status: "ok", data: { sessionID: toStr(raw.sessionID, currentSession), teams } }
@@ -2597,7 +2597,7 @@ function createRpcDataSource(
     async snapshot(teamID        ) {
       const token = guard.current()
       const result = await call("panelSnapshot", { sessionID: currentSession, teamID }, token)
-      if (result.status !== "ok") return result
+      if (result.status !== "ok") return result                                   
       const raw = result.data
       const snapshot = normalizeSnapshot(raw.snapshot, teamID)
       const payload                       = {
@@ -2617,7 +2617,7 @@ function createRpcDataSource(
         { sessionID: currentSession, teamID, afterSeq: Math.max(0, Math.floor(afterSeq)), ...(limit !== undefined ? { limit } : {}) },
         token,
       )
-      if (result.status !== "ok") return result
+      if (result.status !== "ok") return result                                 
       const raw = result.data
       const minSeq = Math.max(0, Math.floor(afterSeq))
       const events = (Array.isArray(raw.events) ? raw.events : [])
@@ -2690,25 +2690,25 @@ function summarizeSnapshot(
 }
 
 /** Structural fixture consumed by the offline prototype and the fixture-backed data source. */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                               
+            
+              
+                     
+                                                                            
+            
+                         
+                 
+                    
+                    
+                                                                           
+                            
+                                                                                                     
+                         
+                                                                                           
+                    
+                                                                                       
+                                                                                          
+ 
 
 /**
  * Fixture-backed data source implementing the same interface as the RPC adapter, including
@@ -2863,16 +2863,16 @@ __define("scope", () => {
  * hiddenCount only counts rows hidden from view (threads.length - visibleThreads.length).
  */
 
-
-
-
-
-
-
-
-
-
-
+                                        
+                                                                           
+              
+                             
+               
+                                                                       
+                     
+                                                                             
+                     
+ 
 
 function filterKeepingSelected   (
   items     ,
@@ -3917,79 +3917,79 @@ __define("state/controller", () => {
 
 const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("model")
 /** Single-main-panel + drilldown screens; there are no top tabs in this design. */
+                                                                                                                  
+                                                                          
+                                                                                  
+                                                                               
 
+                               
+                   
+               
+              
+                                
+                       
+                                
+                        
+                      
+                             
+                
+                  
+                     
+                           
+                       
+                       
+                         
+                    
+                                                                                              
+                     
+                                                                                                 
+               
+                               
+                         
+                                 
+                         
+                        
+                                    
+                              
+                                    
+                        
+                                    
+                               
+                           
+                               
+                       
+                          
+                      
+                  
+ 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                                         
+                         
+                
+                    
+                       
+                                                                          
+                                           
+                                         
+                              
+                                                                                           
+                      
+                       
+                     
+ 
 
 class PanelController {
-          source
-          demo
-          now
-          onChange
-          notify
-          onNoticeKeys
-          probeTeamID
-          historyLimit
-          eventsPage
+          source                 
+          demo         
+          now              
+          onChange             
+          notify                                   
+          onNoticeKeys                           
+          probeTeamID         
+          historyLimit        
+          eventsPage        
 
-          notices
+          notices                       
 
           sessionID = ""
           phase        = "idle"
@@ -4000,15 +4000,15 @@ class PanelController {
           sync                         = null
           historyEvents               = []
           liveEvents               = []
-          connection
+          connection                 
           stale = false
           loading = false
           refreshing = false
           refreshQueued = false
-          forbiddenMessage
-          errorMessage
-          refreshError
-          probeForbidden
+          forbiddenMessage         
+          errorMessage         
+          refreshError         
+          probeForbidden         
           screen             = "home"
           stack               = []
           selectedTaskID                = null
@@ -4813,56 +4813,56 @@ class PanelController {
 return { PanelController }
 })
 __define("views/types", () => {
+                                                                            
+                                                              
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                                
+              
+                
+                                  
+                                         
+                         
+                                
+                   
+                                         
+                                    
+                                            
+                      
+                                        
+                        
+                       
+                  
+                    
+                                       
+                                         
+                                                     
+                             
+                          
+                               
+                                           
+                                                   
+                                              
+                              
+                            
+                       
+                 
+                                                                   
+                     
+               
+ 
 
 /** Everything a view needs to build a frame. Pure data + the injected host `ui` library. */
-
-
-
-
-
-
-
-
-
-
-
+                                
+               
+            
+               
+                
+                              
+                                                                                          
+                            
+                     
+                        
+ 
 
 function isNarrow(ctx               )          {
   return ctx.width < 480
@@ -4981,15 +4981,15 @@ function statusDot(ui           , tone      , filled = true)         {
 /** A flat, hoverable row with no card background or border. */
 function navRow(
   ctx               ,
-  options
-
-
-
-
-
-
-
-
+  options   
+                 
+                       
+                       
+                      
+                              
+               
+               
+                         
    ,
 )         {
   const { ui, view } = ctx
@@ -5110,15 +5110,15 @@ function budgetHeadline(ctx               )         {
   return `${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}`
 }
 
-function splitHeadline(totals
-
-
-
-
-
-
-
-
+function splitHeadline(totals   
+                   
+                   
+                
+                   
+                   
+                    
+               
+                                                                    
  )         {
   return `总处理 ${formatInt(totals.processed)} · 生成 ${formatInt(totals.generated)}（输出 ${formatInt(totals.output)} · 推理 ${formatInt(totals.reasoning)}）· 缓存读取 ${formatInt(totals.cacheRead)} · 输入 ${formatInt(totals.input)} · 缓存写入 ${formatInt(totals.cacheWrite)}`
 }
@@ -6603,8 +6603,8 @@ return { renderTeamInfo }
 __define("views/issues", () => {
 /** Issues screen: every attention item with full explanation, plus separate diagnostic findings. */
 
-
-
+                                               
+                                               
 const { divider, emptyLine, metaText, navRow, sectionLabel, severityLabel, toneColor } = __require("views/shared")
 function renderIssues(ctx               , overview              )           {
   const { ui, view, actions } = ctx

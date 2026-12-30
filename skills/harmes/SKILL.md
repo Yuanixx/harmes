@@ -48,8 +48,8 @@ description: Harmes 团队管理器协议（v0.4 插件版）。当用户要求�
    其他任务按验收标准逐条执行对应检查，并把命令与输出写进给用户的报告。检查完成后调用 `team_record_acceptance` 记录你的显式结论与证据（passed/failed/insufficient），使「团队闭环」与「独立验收」持久分开可查。
 5. **Report**：向用户分开报告：
    - **交付物验收**：验收标准逐条结果、独立验收证据（命令/输出/文件）、未通过项；
-   - **团队闭环**：团队最终 `status` 与 `reward`，并分开报告 `outcome.delivery` / `outcome.collaboration` / `outcome.budget`（预算 compliance 为 compliant/exceeded/unknown；结算超时或无法确认用量时不得当作合规）；活跃任务完成与交叉验证情况（冗余任务是否被带证据合并/撤销）、成员是否因执行失败不可用或团队因全员不可用/停滞而 `failed`；
-   - **成本与协作**：`team_result` 中的 `budget.tokensObserved / tokenBudget`、消息数、协作统计（handoff、已读回执、质疑/提议等），并注明 `tokensObserved` 是真实 session 用量增量（含 cache 读取），不是金额。`contextCost` 中精确 token/字符、chars/4 估算与宿主未暴露项（系统提示、AGENTS、Skills、每次模型调用次数、真实分词计数等）必须分开表述，不得把估算当事实或据此断言单一成本根因；实际费用仅在宿主报告了 `cost` 时引用，并注明它是宿主报告值（部分 provider 对未计价模型返回 0），不是独立核验的计价。
+   - **团队闭环**：团队最终 `status` 与 `reward`，并分开报告 `outcome.delivery` / `outcome.collaboration` / `outcome.budget`（预算 compliance 为 compliant/exceeded/unknown；结算超时或无法确认用量时不得当作合规）与 `outcome.settlement.assurance`（`confirmed/best_effort/unknown`，`executionStopped/usageConfirmed/usageStable`）；若结果含 `usageIntegrity`，需报告终态后是否检测到迟到用量（`lifetimeUsage.lateTokens`、`integrity.budgetViolationDetected/experimentValid`），且不得改写原始结算快照/奖励；活跃任务完成与交叉验证情况（冗余任务是否被带证据合并/撤销）、成员是否因执行失败不可用或团队因全员不可用/停滞/全任务撤销而 `failed`；
+   - **成本与协作**：`team_result` 中的 `budget.tokensObserved / tokenBudget`、消息数、协作统计（handoff、观察回执 `observedBy`、已读回执 `readBy`、质疑/提议等），并注明 `tokensObserved` 是真实 session 用量增量（含 cache 读取），不是金额。`contextCost` 中精确 token/字符、chars/4 估算与宿主未暴露项（系统提示、AGENTS、Skills、每次模型调用次数、真实分词计数等）必须分开表述，不得把估算当事实或据此断言单一成本根因；`sources` 是重叠分类且 `additive:false`，不得跨来源求和（只有 `estimated.pluginPayload` 可加）；实际费用仅在宿主报告了 `cost` 时引用，并注明它是宿主报告值（部分 provider 对未计价模型返回 0），不是独立核验的计价。
    若团队未 `completed` 但交付物通过验收，要明确说「交付物通过，团队闭环未完成（原因）」；反过来也一样。
 
 ## 规则与边界
@@ -57,8 +57,8 @@ description: Harmes 团队管理器协议（v0.4 插件版）。当用户要求�
 - 管理工具只对创建团队的会话开放；团队成员调用 `team_create` 会被 `member_cannot_create_team` 拒绝，调用其他管理工具会被 `not_team_manager` 拒绝。
 - 每次 `team_create` 都经过 `ctx.permission.assert({ action: "harmes_team_manage" })`；权限被拒绝时返回 `permission_denied`，不要绕过。
 - 预算上限（`maxTokenBudgetPerTeam` / `maxMaxMessagesPerTeam` / `maxActiveTeamsPerSession`）由插件配置决定，传入更大的值会得到 `budget_limit`，不得尝试绕过。
-- 只有终态（`completed` / `cancelled` / `budget_exhausted` / `failed`）才会向本会话投递最终结果，且每个团队只投递一次；所有活跃任务 verified 后先进入持久化 `finalizing`，冻结任务/消息/成员唤醒并等待用量结算，结算前不发放 reward/结果；投递失败会记录在 `team_status` / `team_result` 中，状态本身不会丢失，重启不会重复发放。
-- 预算达到 75% 时成员会收到 warning，95% 时 critical（token 临界时禁止新建任务和成员消息；`tight` 阶段与动态预留是估算性建议，不冒充硬限制）；停在 `running` 且无协作进展超过配置时限（默认 120s 提醒、600s 自动失败）时，运行时会提醒或把团队以 `failed` 收尾（`reason: no progress for ...`）。
+- 只有终态（`completed` / `cancelled` / `budget_exhausted` / `failed`）才会向本会话投递最终结果，且每个团队只投递一次；所有活跃任务 verified 后先进入持久化 `finalizing`，冻结任务/消息/成员唤醒，事务提交后再在事外并发中断成员并等待执行停止、稳定累计用量读数（生产默认 quiet 1000ms、unconfirmed hold 为 2×quiet、总上限 10s），结算前不发放 reward/结果；无法确认时是 `failed`/reward 0，`outcome.settlement.assurance` 明确为 `confirmed/best_effort/unknown`，严格实验可配置 `requiredSettlementAssurance:"confirmed"`。终态后迟到用量写入 `usageIntegrity` 且不改原始奖励；投递失败记录在 `team_status` / `team_result`，状态不丢，重启不重复发放。
+- 预算达到 75% 时 warning，95% 时 critical（token 临界或达到上限时禁止新建任务、claim 与成员消息，`budget_wrap_up`；`tight` 阶段与动态预留是估算性建议）；最终预算边界包含上限（恰好达到上限仍合规），超过上限才 `budget_exhausted`；全部任务被取消/合并后给有限重规划宽限（默认 30s），无有效交付则 `failed`；停在 `running` 且无协作进展超过配置时限（默认 120s 提醒、600s 自动失败）时提醒或 `failed`。
 - 成员执行失败会按错误分类：鉴权失败立即不可用，模型不可用连续 2 次、其他错误连续 3 次后不可用；失败/离线成员持有的任务会重新开放给队友接管，全员不可用时团队自动 `failed`（reward 0）。
 - 团队 `completed` 只表示所有**活跃**（非 cancelled/merged）任务被非作者验证且最终结算预算合规，不等于交付物满足用户的真实意图；若任务闭环完成但结算超预算，状态是 `budget_exhausted`、reward 0，此时 `outcome.collaboration.completed` 仍可为 true。独立验收不能省略，且应通过 `team_record_acceptance` 记录；它不会改变 reward/预算判定。
 

@@ -22,7 +22,7 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 
 ## 可用工具（命名空间 `team`）
 
-读取：`team_observe`（可带 `afterSeq` 只看更新的消息；带 `markRead:true` 记录已读回执）、`team_goal`。
+读取：`team_observe`（可带 `afterSeq` 只看更新的消息或回翻历史；带 `markRead:true` 时**同一次返回内容包含这些消息正文**并记录已读回执；需要时用 `includeEvidence:true` 或 `taskIDs:[...]` 取回已验证任务摘要/证据）、`team_goal`。
 协作意图：`team_set_intent`（`text` 必填，可带 `task`；把“我现在在做什么/接下来做什么”简短告知队友，计划变化时更新；claim 时运行时会自动设置默认意图）。
 任务：`team_create_task`、`team_claim`、`team_release`、`team_complete`、`team_verify`、`team_handoff`、`team_merge_task`、`team_cancel_task`。
 沟通：`team_message`、`team_broadcast`（`kind`: broadcast / finding / emergency）、`team_propose`、`team_challenge`、`team_request_help`、`team_offer_help`。
@@ -36,18 +36,18 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 - `team_verify` 不能验证自己负责的任务，且必须给出具体证据；`team_complete` 必须写摘要。
 - **不要为验证另建任务**：任务 `done` 后直接由另一名成员 `team_verify`。运行时会拒绝“等待验证时新建验证类任务”（`verification_task_not_needed`）以及验证任务链（`verification_chain_forbidden`）。
 - **重复任务不会自动消失**：重叠检测只是提醒。确认重复后，用 `team_merge_task { task, into, reason, evidence }` 把冗余任务并入覆盖它的活跃任务，或用 `team_cancel_task { task, reason, evidence }` 撤销；两者都必须有理由与证据。被合并/撤销的任务保留在历史中（`cancelled`，合并时记录 `supersededBy`），其 owner 与文件锁会被释放，依赖会改写到目标任务；仍有活跃依赖时不能直接撤销（`task_has_dependents`），应先改并或先解决依赖。
-- **完成条件只统计活跃任务，并先结算预算**：所有未取消/未归并的任务都被非作者验证后，团队进入 `finalizing`（冻结任务/消息/唤醒并停止成员回合），等最终用量结算完成后才判定 `completed`（reward 1）或 `budget_exhausted`（reward 0）。不要为了凑 verified 给重复任务补做工作；优先合并/撤销冗余任务后验证真正的交付任务。
+- **完成条件只统计活跃任务，并先结算预算**：所有未取消/未归并的任务都被非作者验证后，团队进入 `finalizing`（冻结任务/消息/唤醒，事务外中断成员并等待执行停止 + 稳定用量读数），结算完成后才判定 `completed`（reward 1）、`budget_exhausted`（reward 0）或 `failed`（无法确认用量/中断，reward 0）；`settlement.assurance` 区分 `confirmed/best_effort/unknown`。不要为了凑 verified 给重复任务补做工作；优先合并/撤销冗余任务后验证真正的交付任务。若所有任务都被取消/合并且没有有效交付，运行时给有限重规划宽限，到期仍无活跃任务会 `failed`；不要用全撤销“收尾”。
 - **共享意图**：用 `team_set_intent` 简短说明当前在做什么（可绑定 `task`），队友在 `team_observe` 的成员行与 `world.intents` 看到；claim 会自动给出默认意图，plan 改变或等待/接管时主动更新。
-- **预算收尾与结算**：预算达到 75% 时收到 warning，达到 95% 时收到 critical（token 或消息数任一）。`team_observe` 会显示 `pressure` 与建议性 `phase`（含 `tight`：按近期实测增量估算的预留已耗尽），动态预留只是估算不是硬限制；token 临界时 `team_create_task` 和成员消息都会被拒绝（`budget_wrap_up`），应立即完成/验证已有任务、合并或撤销冗余任务、停止闲聊。所有验证通过后进入 `finalizing`：不能建任务或发消息；等待最终用量结算，结算前不发奖励；最终预算合规才 `completed` + reward 1，超限则 `budget_exhausted` + reward 0。
+- **预算收尾与结算**：预算达到 75% 时收到 warning，达到 95% 时收到 critical（token 或消息数任一）。最终判定采用**包含上限**语义：恰好达到 token 或消息上限且已完成任务可合规；达到上限后新任务/claim/消息被 `budget_wrap_up` 拒绝但不会立即终态失败，应立即完成/验证已有任务、合并或撤销冗余任务、停止闲聊；超过上限才超限。`team_observe` 的 `phase`（含 `tight`）与动态预留只是估算不是硬限制。所有验证通过后进入 `finalizing`：不能建任务或发消息；等待最终用量稳定结算，结算前不发奖励；最终预算合规才 `completed` + reward 1，超限 `budget_exhausted` + reward 0，无法确认 `failed` + reward 0。
 - `finding` 类广播与 `team_challenge` 必须带证据（可复现的观察、命令输出、文件位置）。
-- 消息计入团队预算；超额时团队停止（`budget_exhausted`，团队收益为 0）。
+- 消息计入团队预算；达到消息上限后新消息被 `budget_wrap_up` 拒绝且不扣费，团队不会仅因恰好到上限而终止；超过预算上限在运行期会熔断或由最终结算判定 `budget_exhausted`（reward 0）。
 - 通信不会自动改任务状态；只有 `team_handoff`（需权限闸门）会把任务 owner 转给队友。
 - 成员执行失败（`session.execution.failed`）：运行时会分类错误。暂时失败会释放其已认领任务（回到 `open`）并让成员保持可用；持续失败（鉴权失败 1 次即持久，模型不可用 2 次，其余 3 次）会标记 `unavailable` 并释放任务与锁。队友会收到任务重新开放通知，可立即 `team_claim` 接管。成员会话被删除（`offline`）同样会重新开放其已持有任务。全员 `offline`/`unavailable` 时团队自动 `failed`（reward 0）。
 - 文件锁：同一路径（忽略大小写与斜杠差异）同一时间只能被一个成员锁定；被他人占用时返回 `file_locked` 并告知 owner。绑定任务（`task`）的锁在任务 `complete`/`release`/`cancel`/`merge` 时自动释放，`handoff` 时自动转给接手者；成员离线/不可用时其全部锁自动释放。
 
 ## Process
 
-1. **Observe**：先 `team_observe`：目标与验收标准（含版本号）、任务表与依赖（含 cancelled/merged 记录）、每个成员状态（`available/working/idle/offline/unavailable`）与 `intent`、预算压力/阶段（`normal/warning/tight/critical/settling`）与剩余 token、未读消息、当前文件锁。给队友发过消息后用 `afterSeq=<上次 messageSeq>` 只读增量（`view.cursor` 给出游标）；工具返回不会重复已读消息和已 verified 任务的完整证据，完整证据仍保存在状态与 `team_result`。收到 `idle wake` 说明你空闲期间有可认领任务或未读消息，先 `team_observe` 再决定。
+1. **Observe**：先 `team_observe`：目标与验收标准（含版本号）、任务表与依赖（含 cancelled/merged 记录）、每个成员状态（`available/working/idle/offline/unavailable`）与 `intent`、预算压力/阶段（`normal/warning/tight/critical/settling`）与剩余 token、未读消息、当前文件锁。给队友发过消息后用 `afterSeq=<上次 messageSeq>` 只读增量（`view.cursor` 给出游标）；`markRead:true` 会在同一次响应里返回正文，不会出现“已读却看不到内容”。上下文被压缩/重启后可用 `afterSeq:0` 回翻历史消息，用 `includeEvidence:true` 或 `taskIDs:[...]` 取回已验证任务的摘要与证据；默认 observe 仍保持精简，不重复已读消息和已 verified 任务的完整证据。消息的 `observedBy` 表示正文曾返回给该成员，`readBy` 才是显式读取回执。收到 `idle wake` 说明你空闲期间有可认领任务或未读消息，先 `team_observe` 再决定。
 2. **Orient**：判断瓶颈在哪里。问自己：哪些验收标准还没有任务覆盖？哪个任务在阻碍整体进度？有没有重复任务或多余的验证任务？有没有未经检验的假设？我现在做什么对最终结果最有价值？如果已经在 75%/95% 预算压力，先考虑如何收尾而不是开新战线。
 3. **Decide**（自主选择，不等指派）：
    - 准备新建任务前先看已有任务与成员意图：如果别人已在做或已有任务覆盖 → 不要重复建；确认重复就 `team_merge_task` 并入目标，或 `team_cancel_task` 撤销；
@@ -62,7 +62,7 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
    - 更擅长/更合适的人接手更有效 → `team_handoff` 并写清已完成、剩余与坑（绑定该任务的锁随之转移）；
    - 继续投入已无价值或任务已被覆盖 → `team_merge_task` / `team_cancel_task` / `team_release`，让活跃任务表反映真正需要交付的工作。
 4. **Act**：动作必须落到可验证的产出或带证据的消息。交付物要真的写进工作目录并通过验收标准。
-5. **Close**：确认所有**活跃**任务（未取消/未归并）都 `verified`；团队随后进入 `finalizing`，此时不要新建任务、发消息或尝试继续推理，等待运行时结算并给出最终状态（`completed` + reward 1 或 `budget_exhausted` + reward 0）。临近预算耗尽时优先完成/验证已有任务并合并/撤销冗余任务，critical 时不要建新任务或发成员消息。若收到 `paused`/`resumed`/`stalled` 通知：被暂停时等待，恢复或停滞提醒后 `team_observe` 重新对齐，必要时说明阻塞、收尾或接管。
+5. **Close**：确认所有**活跃**任务（未取消/未归并）都 `verified`；团队随后进入 `finalizing`，此时不要新建任务、发消息或尝试继续推理，等待运行时完成中断与用量稳定结算并给出最终状态（`completed` + reward 1、`budget_exhausted` + reward 0 或无法确认的 `failed` + reward 0）。临近预算耗尽时优先完成/验证已有任务并合并/撤销冗余任务，critical 或恰好达到上限时不要建新任务、新 claim 或发成员消息。若收到 `paused`/`resumed`/`stalled` 通知：被暂停时等待，恢复或停滞提醒后 `team_observe` 重新对齐，必要时说明阻塞、收尾或接管。
 
 ## 沟通规则
 
