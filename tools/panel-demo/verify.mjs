@@ -328,7 +328,8 @@ async function main() {
       for (const label of ["理解目标与环境检查", "文件阅读与代码探索", "代码实现", "测试与修复", "交叉验证"]) {
         assert(text.includes(label), `phase ${label} present`)
       }
-      assert(text.includes("创建团队 → 首次代码修改") && text.includes("任务完成 → 交叉验证"), "key timing/consumption metrics")
+      assert(text.includes("创建团队 → 首次代码修改") && text.includes("全队首次提交 → 随后首次验证（可能跨任务）"), "key timing/consumption metrics")
+      assert(!text.includes("按任务查看互验等待"), "no task waits without submission or verification events")
       assert(text.includes("预算耗尽前最后几步") && text.includes("这 5 步共消耗 197,600 tokens"), "last steps before budget exhaustion")
       assert(text.includes("重复操作记录") && text.includes("重复读取同一文件") && text.includes("重复获取团队状态") && text.includes("重复执行相同测试"), "repeated operation rows present")
       assert(text.includes("不可获得") && text.includes("采集建议："), "unavailable data is visibly labelled with collection advice")
@@ -342,13 +343,15 @@ async function main() {
       await waitText("团队执行")
       record("run analysis: totals/members/phases/metrics/operations/event coverage + visible unavailable labels; back returns home", true)
     }
-    await page("scenario=normal&screen=analysis&theme=dark&width=420&shot=0", 420, 760)
+    await page("scenario=normal&screen=analysis&theme=dark&width=360&shot=0", 360, 760)
     await waitText("执行阶段")
     {
       const text = await panelText()
       assert(text.includes("运行中") && text.includes("按成员汇总") && text.includes("执行阶段"), "running team also opens analysis")
       assert(text.includes("团队尚未触发预算耗尽，不适用。"), "no exhaustion event => explicitly not applicable")
       assert(text.includes("用量采样 2 次"), "coverage reports how many usage samples were available")
+      assert(/t0 · 确定输入格式与边界\s*Agent C → Agent A · 100ms/.test(text), "same-task verification names and elapsed time")
+      assert(/t4 · 补充 README 使用说明\s*Agent B 提交 · 未见验证/.test(text), "unverified submission has no invented duration")
       record("run analysis: running team entry works with explicit not-applicable exhaustion note", true)
     }
 

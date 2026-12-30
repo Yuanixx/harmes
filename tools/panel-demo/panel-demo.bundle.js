@@ -2472,6 +2472,16 @@ function buildPanelView(
 
 
 
+
+
+
+
+
+
+
+
+
+
 const RUN_PART_LABELS                                                      = [
   { key: "input", label: "输入（未缓存）" },
   { key: "output", label: "输出" },
@@ -2505,6 +2515,73 @@ function orderedTeamEvents(snapshot               , events              )       
   }
   list.sort((a, b) => a.seq - b.seq || toNum(a.at) - toNum(b.at))
   return list
+}
+
+function verificationDuration(start        , end        )                {
+  // normalizeEvent represents missing timestamps as 0.
+  return Number.isFinite(start) && Number.isFinite(end) && start > 0 && end >= start ? end - start : null
+}
+
+function collectTaskVerifications(snapshot               , ordered              )                        {
+  // Only titles come from the snapshot. Ownership and verification may have changed since a submission.
+  const titles = new Map(snapshot.tasks.map((task) => [task.id, task.title]))
+  const rows                        = []
+  const pending = new Map                                                  ()
+  const closed = new Set        ()
+  let previousSeq = 0
+  for (const event of ordered) {
+    if (event.seq !== previousSeq + 1) {
+      // Missing events may include a reopen and a different submission of the same task.
+      for (const { row } of pending.values()) row.status = "incomplete"
+      pending.clear()
+    }
+    previousSeq = event.seq
+    const taskID = toStr(event.taskID).trim() || null
+    const { type } = event
+    if (type === "task.reopened" || type === "task.cancelled" || type === "task.merged") {
+      if (!taskID) continue
+      const submission = pending.get(taskID)
+      if (submission) {
+        submission.row.status = type === "task.reopened" ? "reopened" : type === "task.merged" ? "merged" : "cancelled"
+        pending.delete(taskID)
+      }
+      if (type === "task.reopened") closed.delete(taskID)
+      else closed.add(taskID)
+      continue
+    }
+    if (type !== "task.completed" && type !== "task.verified") continue
+    if (taskID && closed.has(taskID)) continue
+    const memberID = toStr(event.memberID).trim() || null
+    const submission = taskID && pending.get(taskID)
+    if (type === "task.verified" && taskID) {
+      closed.add(taskID)
+      if (submission) {
+        const { row, at } = submission
+        pending.delete(taskID)
+        row.verifiedBy = memberID
+        if (memberID && memberID === row.completedBy) {
+          row.status = "incomplete"
+        } else {
+          row.status = "verified"
+          row.durationMs = verificationDuration(at, event.at)
+        }
+        continue
+      }
+    }
+    if (submission) continue // Repeated completion without a reopen is not a new attempt.
+    const completed = type === "task.completed"
+    const row                      = {
+      taskID,
+      title: taskID ? titles.get(taskID) || null : null,
+      completedBy: completed ? memberID : null,
+      verifiedBy: completed ? null : memberID,
+      status: completed && taskID ? "unverified" : "incomplete",
+      durationMs: null,
+    }
+    rows.push(row)
+    if (completed && taskID) pending.set(taskID, { row, at: event.at })
+  }
+  return rows
 }
 
 
@@ -2825,11 +2902,12 @@ function buildRunAnalysis(snapshot               , events               = [])   
     firstCompletion !== undefined
       ? ordered.find((event) => event.type === "task.verified" && event.seq > firstCompletion.seq)
       : undefined
+  const verificationLabel = "全队首次提交 → 随后首次验证（可能跨任务）"
   let completionToVerification
   if (!firstCompletion) {
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "unavailable",
       tokens: null,
       durationMs: null,
@@ -2840,7 +2918,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
   } else if (!firstVerificationAfter) {
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "unavailable",
       tokens: null,
       durationMs: null,
@@ -2850,20 +2928,20 @@ function buildRunAnalysis(snapshot               , events               = [])   
     }
   } else {
     const tokens = evidence.points.length > 0 ? sumPoints(evidence.points, firstCompletion.seq, firstVerificationAfter.seq) : null
-    const durationMs = Math.max(0, toNum(firstVerificationAfter.at) - toNum(firstCompletion.at))
+    const durationMs = verificationDuration(firstCompletion.at, firstVerificationAfter.at)
     const steps = ordered.filter((event) => event.seq > firstCompletion.seq && event.seq <= firstVerificationAfter.seq).length
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "estimated",
       tokens,
       durationMs,
       steps,
       value:
         (tokens !== null ? `消耗 ${formatInt(tokens)} tokens` : "消耗不可获得") +
-        ` · 用时 ${formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
+        ` · 用时 ${durationMs === null ? "不可获得" : formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
       note:
-        "以首次任务完成提交（task.completed）到其后首次任务验证通过（task.verified）之间的用量采样归属；无法区分单个任务的验证等待。" +
+        "统计全队首次提交（task.completed）后至首次验证通过（task.verified）的用量采样。两次事件可能属于不同任务，区间消耗不分摊到各任务。" +
         (tokens === 0 ? "区间内没有观测到正增量的用量采样，0 不代表实际零消耗。" : ""),
     }
   }
@@ -3056,6 +3134,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
     members,
     phases,
     metrics: { firstCodeModification, completionToVerification },
+    taskVerifications: collectTaskVerifications(snapshot, ordered),
     beforeExhaustion,
     operations,
     efficiency,
@@ -7794,7 +7873,7 @@ __define("views/analysis", () => {
  */
 
 const { formatClock, formatDuration, formatInt, formatPercent } = __require("model")
-const { badge, divider, emptyLine, metaText, sectionLabel } = __require("views/shared")
+const { badge, divider, emptyLine, metaText, sectionLabel, truncate } = __require("views/shared")
 function statusBadge(ui           , status                   )                {
   if (status === "unavailable") return badge(ui, "不可获得", "warning")
   if (status === "estimated") return badge(ui, "估算", "info")
@@ -7855,6 +7934,41 @@ function phaseRow(ctx               , phase                  , totalLabel       
       phase.note ? emptyLine(ui, phase.note) : null,
     ].filter((node)                 => node !== null),
   )
+}
+
+function taskVerificationRows(ui           , analysis                 )           {
+  const records = analysis.taskVerifications
+  if (!records.length) return []
+
+  const limit = 5
+  const names = new Map(analysis.members.map(({ id, name }) => [id, name]))
+  const member = (id               ) => id ? names.get(id) || id : "未知"
+  const states = { unverified: "未见验证", reopened: "已重开", cancelled: "已取消", merged: "已合并", incomplete: "记录不全" }
+  const nodes = [
+    divider(ui, { my: 4 }),
+    sectionLabel(ui, "按任务查看互验等待"),
+    metaText(ui, "提交者 → 验证者 · 同一任务从提交到验证的用时。等待可能重叠，不累加，也不按任务分摊用量。", { wrap: true }),
+  ]
+  for (const record of records.slice(-limit)) {
+    const { taskID, title, completedBy, verifiedBy, status, durationMs } = record
+    const task = taskID ?? "缺少任务编号"
+    let detail
+    if (status === "verified") {
+      const timing = durationMs === null ? "用时不可获得" : durationMs < 1000 ? `${durationMs}ms` : `${durationMs / 1000}s`
+      detail = `${member(completedBy)} → ${member(verifiedBy)} · ${timing}`
+    } else {
+      detail = [completedBy && `${member(completedBy)} 提交`, verifiedBy && `${member(verifiedBy)} 验证`, states[status]]
+        .filter(Boolean).join(" · ")
+    }
+    nodes.push(ui.col({ w: "full", gap: 2, py: 3 }, [
+      ui.text(title ? `${task} · ${truncate(title, 24)}` : task, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
+      ui.text(detail, { size: 13, tabular: true, color: "text-base", wrap: true }),
+    ]))
+  }
+  if (records.length > limit) {
+    nodes.push(metaText(ui, `共 ${formatInt(records.length)} 条，仅显示最近 ${limit} 条。可在「全部活动」按任务查看历史。`, { wrap: true }))
+  }
+  return nodes
 }
 
 function renderAnalysis(ctx               , analysis                 )           {
@@ -8013,6 +8127,8 @@ function renderAnalysis(ctx               , analysis                 )          
       ),
     )
   }
+
+  nodes.push(...taskVerificationRows(ui, analysis))
 
   // ---- before budget exhaustion
   const exhaustion = analysis.beforeExhaustion

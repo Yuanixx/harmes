@@ -17,7 +17,7 @@ import {
   type RunAnalysisView,
 } from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, divider, emptyLine, metaText, sectionLabel } from "./shared.ts"
+import { badge, divider, emptyLine, metaText, sectionLabel, truncate } from "./shared.ts"
 
 function statusBadge(ui: UiLibrary, status: RunAnalysisStatus): UiNode | null {
   if (status === "unavailable") return badge(ui, "不可获得", "warning")
@@ -79,6 +79,41 @@ function phaseRow(ctx: RenderContext, phase: RunAnalysisPhase, totalLabel: strin
       phase.note ? emptyLine(ui, phase.note) : null,
     ].filter((node): node is UiNode => node !== null),
   )
+}
+
+function taskVerificationRows(ui: UiLibrary, analysis: RunAnalysisView): UiNode[] {
+  const records = analysis.taskVerifications
+  if (!records.length) return []
+
+  const limit = 5
+  const names = new Map(analysis.members.map(({ id, name }) => [id, name]))
+  const member = (id: string | null) => id ? names.get(id) || id : "未知"
+  const states = { unverified: "未见验证", reopened: "已重开", cancelled: "已取消", merged: "已合并", incomplete: "记录不全" }
+  const nodes = [
+    divider(ui, { my: 4 }),
+    sectionLabel(ui, "按任务查看互验等待"),
+    metaText(ui, "提交者 → 验证者 · 同一任务从提交到验证的用时。等待可能重叠，不累加，也不按任务分摊用量。", { wrap: true }),
+  ]
+  for (const record of records.slice(-limit)) {
+    const { taskID, title, completedBy, verifiedBy, status, durationMs } = record
+    const task = taskID ?? "缺少任务编号"
+    let detail: string
+    if (status === "verified") {
+      const timing = durationMs === null ? "用时不可获得" : durationMs < 1000 ? `${durationMs}ms` : `${durationMs / 1000}s`
+      detail = `${member(completedBy)} → ${member(verifiedBy)} · ${timing}`
+    } else {
+      detail = [completedBy && `${member(completedBy)} 提交`, verifiedBy && `${member(verifiedBy)} 验证`, states[status]]
+        .filter(Boolean).join(" · ")
+    }
+    nodes.push(ui.col({ w: "full", gap: 2, py: 3 }, [
+      ui.text(title ? `${task} · ${truncate(title, 24)}` : task, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
+      ui.text(detail, { size: 13, tabular: true, color: "text-base", wrap: true }),
+    ]))
+  }
+  if (records.length > limit) {
+    nodes.push(metaText(ui, `共 ${formatInt(records.length)} 条，仅显示最近 ${limit} 条。可在「全部活动」按任务查看历史。`, { wrap: true }))
+  }
+  return nodes
 }
 
 export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): UiNode[] {
@@ -237,6 +272,8 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
       ),
     )
   }
+
+  nodes.push(...taskVerificationRows(ui, analysis))
 
   // ---- before budget exhaustion
   const exhaustion = analysis.beforeExhaustion

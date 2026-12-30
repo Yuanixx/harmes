@@ -697,7 +697,8 @@ test("gui: analysis screen shows totals, members, phases, metrics, event coverag
     assert.match(text, new RegExp(label))
   }
   assert.match(text, /创建团队 → 首次代码修改\n估算\n消耗 0 tokens · 用时 9s · 10 个事件/)
-  assert.match(text, /任务完成 → 交叉验证\n不可获得\n事件中没有任务完成提交/)
+  assert.match(text, /全队首次提交 → 随后首次验证（可能跨任务）\n不可获得\n事件中没有任务完成提交/)
+  assert.doesNotMatch(text, /按任务查看互验等待/)
   assert.doesNotMatch(text, /不可获得\n不可获得/)
   assert.match(text, /预算耗尽前最后几步/)
   assert.match(text, /预算耗尽于/)
@@ -737,8 +738,47 @@ test("gui: analysis screen shows totals, members, phases, metrics, event coverag
   const running = await setup(getFixture("normal")!, { screen: "analysis" })
   const runningText = running.render(360).text
   assert.match(runningText, /事件 21 条 · 用量采样 2 次 · 运行中/)
+  assert.match(runningText, /按任务查看互验等待\n提交者 → 验证者/)
+  assert.match(runningText, /t0 · 确定输入格式与边界\nAgent C → Agent A · 100ms/)
+  assert.match(runningText, /t4 · 补充 README 使用说明\nAgent B 提交 · 未见验证/)
   assert.match(runningText, /预算耗尽前最后几步\n不适用\n团队尚未触发预算耗尽，不适用。/)
   assert.doesNotMatch(runningText, /账本未覆盖|采样超出账本/)
+})
+
+test("gui: task waits pair concurrent submissions, keep precise times and limit the list at 360px", async () => {
+  const fixture = getFixture("normal")!
+  const snapshot = normalizeSnapshot(fixture.snapshot)
+  const event = (seq: number, ms: number, type: string, memberID: string, taskID?: string) => ({
+    teamID: snapshot.teamID, seq, at: snapshot.createdAt + ms, type, memberID, taskID,
+  })
+  const events = [
+    event(1, 61_408, "task.completed", "B", "t2"),
+    event(2, 64_777, "task.completed", "A", "t1"),
+    event(3, 77_497, "task.verified", "B", "t1"),
+    event(4, 77_917, "task.verified", "A", "t2"),
+  ]
+  const analysis = await setup({ ...fixture, events }, { screen: "analysis" })
+  const { node, text } = analysis.render(360)
+  const waits = text.split("按任务查看互验等待\n")[1].split("预算耗尽前最后几步")[0]
+  assert.match(text, /全队首次提交 → 随后首次验证（可能跨任务）\n估算\n消耗不可获得 · 用时 16s/)
+  assert.match(waits, /t1 · 实现解析器 src\/parser.py\nAgent A → Agent B · 12\.72s/)
+  assert.match(waits, /t2 · 编写解析器测试 [^\n]+\nAgent B → Agent A · 16\.509s/)
+  assert.doesNotMatch(waits, /tokens|16\.089s|29\.229s/)
+  assertFlatScreen(node, "analysis/parallel")
+  assertCleanText(text, "analysis/parallel/360")
+
+  const extra = [
+    event(5, 78_000, "task.completed", "A", "t3"),
+    event(6, 79_000, "task.completed", "B", "t4"),
+    event(7, 80_000, "task.verified", "C", "t5"),
+    event(8, 81_000, "task.completed", "C"),
+  ]
+  const extended = await setup({ ...fixture, events: [...events, ...extra] }, { screen: "analysis" })
+  const recent = extended.render(360).text.split("按任务查看互验等待\n")[1].split("预算耗尽前最后几步")[0]
+  assert.match(recent, /共 6 条，仅显示最近 5 条/)
+  assert.doesNotMatch(recent, /t2 ·|16\.509s| · 0ms/)
+  assert.match(recent, /t5\nAgent C 验证 · 记录不全/)
+  assert.match(recent, /缺少任务编号\nAgent C 提交 · 记录不全/)
 })
 
 test("gui: event coverage separates missing samples and samples exceeding the ledger", async () => {

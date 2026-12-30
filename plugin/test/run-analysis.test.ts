@@ -6,7 +6,7 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildRunAnalysis, normalizeSnapshot } from "../gui/model.ts"
+import { buildRunAnalysis, normalizeEvent, normalizeSnapshot } from "../gui/model.ts"
 import type { PanelEvent, PanelSnapshot, TokenBreakdown } from "../gui/model.ts"
 import { getFixture } from "../gui/fixtures.ts"
 
@@ -217,6 +217,124 @@ test("run analysis: missing file lock stops the phase chain even if completion a
   assert.equal(view.phases[1].endAt, T + 700)
   assert.ok(view.phases.slice(2).every((phase) => phase.status === "unavailable" && phase.startAt === null))
   assert.equal(view.metrics.completionToVerification.tokens, 10, "independent metric still has both events")
+})
+
+function analyzeTaskEvents(events: PanelEvent[]) {
+  const { snapshot } = synthetic()
+  return buildRunAnalysis({
+    ...snapshot,
+    status: "running",
+    eventSeq: Math.max(...events.map((item) => item.seq)),
+    updatedAt: Math.max(...events.map((item) => item.at)),
+  }, events)
+}
+
+function verificationRows(view: ReturnType<typeof buildRunAnalysis>) {
+  return view.taskVerifications.map(({ taskID, status, completedBy, verifiedBy, durationMs }) =>
+    [taskID, status, completedBy, verifiedBy, durationMs])
+}
+
+test("run analysis: interleaved task waits pair by ID while the team interval can cross tasks", () => {
+  const events = [
+    event(1, T + 61_408, "task.completed", { taskID: "t2", memberID: "B" }),
+    event(2, T + 64_777, "task.completed", { taskID: "t1", memberID: "A" }),
+    event(3, T + 70_000, "usage.sampled", { data: { totalDelta: 15 } }),
+    event(4, T + 77_497, "task.verified", { taskID: "t1", memberID: "B" }),
+    event(5, T + 77_700, "usage.sampled", { data: { totalDelta: 25 } }),
+    event(6, T + 77_917, "task.verified", { taskID: "t2", memberID: "A" }),
+  ]
+  const view = analyzeTaskEvents(events.reverse())
+  const team = view.metrics.completionToVerification
+  assert.equal(team.durationMs, 16_089)
+  assert.equal(team.tokens, 15)
+  assert.equal(team.steps, 3)
+  assert.deepEqual(view.taskVerifications, [
+    { taskID: "t2", title: null, completedBy: "B", verifiedBy: "A", status: "verified", durationMs: 16_509 },
+    { taskID: "t1", title: "实现解析器", completedBy: "A", verifiedBy: "B", status: "verified", durationMs: 12_720 },
+  ])
+})
+
+test("run analysis: cancellation, merge and reopening close only the affected submission", () => {
+  const view = analyzeTaskEvents([
+    event(1, T, "task.completed", { taskID: "t1", memberID: "A" }),
+    event(2, T + 100, "task.completed", { taskID: "t2", memberID: "B" }),
+    event(3, T + 200, "task.completed", { taskID: "t3", memberID: "B" }),
+    event(4, T + 300, "task.cancelled", { taskID: "t2" }),
+    event(5, T + 400, "task.merged", { taskID: "t3" }),
+    event(6, T + 500, "task.reopened", { taskID: "t1" }),
+    event(7, T + 600, "task.completed", { taskID: "t1", memberID: "B" }),
+    event(8, T + 700, "task.completed", { taskID: "t1", memberID: "A" }),
+    event(9, T + 800, "task.verified", { taskID: "t1", memberID: "A" }),
+    event(10, T + 900, "task.verified", { taskID: "t1", memberID: "B" }),
+    event(11, T + 1_000, "task.verified", { taskID: "t2", memberID: "A" }),
+    event(12, T + 1_100, "task.completed", { taskID: "t3", memberID: "A" }),
+  ])
+  assert.deepEqual(verificationRows(view), [
+    ["t1", "reopened", "A", null, null],
+    ["t2", "cancelled", "B", null, null],
+    ["t3", "merged", "B", null, null],
+    ["t1", "verified", "B", "A", 200],
+  ])
+})
+
+test("run analysis: sequence gaps break pending pairs but contiguous later submissions still pair", () => {
+  const view = analyzeTaskEvents([
+    event(1, T, "task.completed", { taskID: "t1", memberID: "A" }),
+    event(2, T + 100, "task.completed", { taskID: "t2", memberID: "B" }),
+    event(4, T + 300, "task.verified", { taskID: "t1", memberID: "B" }),
+    event(5, T + 400, "task.completed", { taskID: "t2", memberID: "A" }),
+    event(5, T + 400, "task.completed", { taskID: "t3", memberID: "B" }),
+    event(6, T + 500, "task.verified", { taskID: "t2", memberID: "B" }),
+  ])
+  assert.equal(view.coverage.partialHistory, true)
+  assert.deepEqual(verificationRows(view), [
+    ["t1", "incomplete", "A", null, null],
+    ["t2", "incomplete", "B", null, null],
+    ["t1", "incomplete", null, "B", null],
+    ["t2", "verified", "A", "B", 100],
+  ])
+})
+
+test("run analysis: missing task IDs and self-verification cannot establish a wait", () => {
+  const view = analyzeTaskEvents([
+    event(1, T, "task.completed", { memberID: "A" }),
+    event(2, T + 100, "task.verified", { taskID: "  ", memberID: "B" }),
+    event(3, T + 200, "task.completed", { taskID: "t1", memberID: "A" }),
+    event(4, T + 300, "task.verified", { taskID: "t1", memberID: "A" }),
+  ])
+  assert.deepEqual(verificationRows(view), [
+    [null, "incomplete", "A", null, null],
+    [null, "incomplete", null, "B", null],
+    ["t1", "incomplete", "A", "A", null],
+  ])
+})
+
+test("run analysis: missing or reversed timestamps differ from a measured zero wait", () => {
+  const { snapshot } = synthetic()
+  for (const [start, end, expected] of [[undefined, T, null], [T, undefined, null], [T + 1, T, null], [T, T, 0]] as const) {
+    const view = analyzeTaskEvents([
+      normalizeEvent({ teamID: snapshot.teamID, seq: 1, at: start, type: "task.completed", taskID: "t1", memberID: "A" })!,
+      normalizeEvent({ teamID: snapshot.teamID, seq: 2, at: end, type: "task.verified", taskID: "t1", memberID: "B" })!,
+    ])
+    assert.equal(view.metrics.completionToVerification.durationMs, expected)
+    assert.equal(view.taskVerifications[0].status, "verified")
+    assert.equal(view.taskVerifications[0].durationMs, expected)
+  }
+})
+
+test("run analysis: post-terminal events cannot finish a pending wait or start a new one", () => {
+  const { snapshot } = synthetic()
+  const view = buildRunAnalysis({ ...snapshot, eventSeq: 4 }, [
+    event(1, T, "task.completed", { taskID: "t1", memberID: "B" }),
+    event(2, T + 100, "budget.exhausted"),
+    event(3, T + 200, "task.verified", { taskID: "t1", memberID: "A" }),
+    event(4, T + 300, "task.completed", { taskID: "t2", memberID: "A" }),
+  ])
+  assert.equal(view.coverage.eventCount, 4)
+  assert.equal(view.metrics.completionToVerification.status, "unavailable")
+  assert.deepEqual(view.taskVerifications, [
+    { taskID: "t1", title: "实现解析器", completedBy: "B", verifiedBy: null, status: "unverified", durationMs: null },
+  ])
 })
 
 test("run analysis: internal gaps and missing exhaustion evidence are visible", () => {

@@ -2438,6 +2438,15 @@ export interface RunAnalysisUnavailable {
   reason: string
 }
 
+export interface RunTaskVerification {
+  taskID: string | null
+  title: string | null
+  completedBy: string | null
+  verifiedBy: string | null
+  status: "verified" | "unverified" | "reopened" | "cancelled" | "merged" | "incomplete"
+  durationMs: number | null
+}
+
 export interface RunAnalysisView {
   teamID: string
   status: string
@@ -2449,6 +2458,7 @@ export interface RunAnalysisView {
     firstCodeModification: RunAnalysisMetric
     completionToVerification: RunAnalysisMetric
   }
+  taskVerifications: RunTaskVerification[]
   beforeExhaustion: RunAnalysisExhaustion
   operations: RunAnalysisOperation[]
   efficiency: RunAnalysisEfficiency
@@ -2490,6 +2500,73 @@ function orderedTeamEvents(snapshot: PanelSnapshot, events: PanelEvent[]): Panel
   }
   list.sort((a, b) => a.seq - b.seq || toNum(a.at) - toNum(b.at))
   return list
+}
+
+function verificationDuration(start: number, end: number): number | null {
+  // normalizeEvent represents missing timestamps as 0.
+  return Number.isFinite(start) && Number.isFinite(end) && start > 0 && end >= start ? end - start : null
+}
+
+function collectTaskVerifications(snapshot: PanelSnapshot, ordered: PanelEvent[]): RunTaskVerification[] {
+  // Only titles come from the snapshot. Ownership and verification may have changed since a submission.
+  const titles = new Map(snapshot.tasks.map((task) => [task.id, task.title]))
+  const rows: RunTaskVerification[] = []
+  const pending = new Map<string, { row: RunTaskVerification; at: number }>()
+  const closed = new Set<string>()
+  let previousSeq = 0
+  for (const event of ordered) {
+    if (event.seq !== previousSeq + 1) {
+      // Missing events may include a reopen and a different submission of the same task.
+      for (const { row } of pending.values()) row.status = "incomplete"
+      pending.clear()
+    }
+    previousSeq = event.seq
+    const taskID = toStr(event.taskID).trim() || null
+    const { type } = event
+    if (type === "task.reopened" || type === "task.cancelled" || type === "task.merged") {
+      if (!taskID) continue
+      const submission = pending.get(taskID)
+      if (submission) {
+        submission.row.status = type === "task.reopened" ? "reopened" : type === "task.merged" ? "merged" : "cancelled"
+        pending.delete(taskID)
+      }
+      if (type === "task.reopened") closed.delete(taskID)
+      else closed.add(taskID)
+      continue
+    }
+    if (type !== "task.completed" && type !== "task.verified") continue
+    if (taskID && closed.has(taskID)) continue
+    const memberID = toStr(event.memberID).trim() || null
+    const submission = taskID && pending.get(taskID)
+    if (type === "task.verified" && taskID) {
+      closed.add(taskID)
+      if (submission) {
+        const { row, at } = submission
+        pending.delete(taskID)
+        row.verifiedBy = memberID
+        if (memberID && memberID === row.completedBy) {
+          row.status = "incomplete"
+        } else {
+          row.status = "verified"
+          row.durationMs = verificationDuration(at, event.at)
+        }
+        continue
+      }
+    }
+    if (submission) continue // Repeated completion without a reopen is not a new attempt.
+    const completed = type === "task.completed"
+    const row: RunTaskVerification = {
+      taskID,
+      title: taskID ? titles.get(taskID) || null : null,
+      completedBy: completed ? memberID : null,
+      verifiedBy: completed ? null : memberID,
+      status: completed && taskID ? "unverified" : "incomplete",
+      durationMs: null,
+    }
+    rows.push(row)
+    if (completed && taskID) pending.set(taskID, { row, at: event.at })
+  }
+  return rows
 }
 
 interface RunUsagePoint {
@@ -2810,11 +2887,12 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
     firstCompletion !== undefined
       ? ordered.find((event) => event.type === "task.verified" && event.seq > firstCompletion.seq)
       : undefined
+  const verificationLabel = "全队首次提交 → 随后首次验证（可能跨任务）"
   let completionToVerification: RunAnalysisMetric
   if (!firstCompletion) {
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "unavailable",
       tokens: null,
       durationMs: null,
@@ -2825,7 +2903,7 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
   } else if (!firstVerificationAfter) {
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "unavailable",
       tokens: null,
       durationMs: null,
@@ -2835,20 +2913,20 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
     }
   } else {
     const tokens = evidence.points.length > 0 ? sumPoints(evidence.points, firstCompletion.seq, firstVerificationAfter.seq) : null
-    const durationMs = Math.max(0, toNum(firstVerificationAfter.at) - toNum(firstCompletion.at))
+    const durationMs = verificationDuration(firstCompletion.at, firstVerificationAfter.at)
     const steps = ordered.filter((event) => event.seq > firstCompletion.seq && event.seq <= firstVerificationAfter.seq).length
     completionToVerification = {
       key: "completion_to_verification",
-      label: "任务完成 → 交叉验证",
+      label: verificationLabel,
       status: "estimated",
       tokens,
       durationMs,
       steps,
       value:
         (tokens !== null ? `消耗 ${formatInt(tokens)} tokens` : "消耗不可获得") +
-        ` · 用时 ${formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
+        ` · 用时 ${durationMs === null ? "不可获得" : formatDuration(durationMs)} · ${formatInt(steps)} 个事件`,
       note:
-        "以首次任务完成提交（task.completed）到其后首次任务验证通过（task.verified）之间的用量采样归属；无法区分单个任务的验证等待。" +
+        "统计全队首次提交（task.completed）后至首次验证通过（task.verified）的用量采样。两次事件可能属于不同任务，区间消耗不分摊到各任务。" +
         (tokens === 0 ? "区间内没有观测到正增量的用量采样，0 不代表实际零消耗。" : ""),
     }
   }
@@ -3041,6 +3119,7 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
     members,
     phases,
     metrics: { firstCodeModification, completionToVerification },
+    taskVerifications: collectTaskVerifications(snapshot, ordered),
     beforeExhaustion,
     operations,
     efficiency,
