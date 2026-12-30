@@ -204,7 +204,7 @@ test/fake-ui.ts       假 `ui` 库与 `view`（记录描述树，供渲染测试
 test/p0-1.test.ts     8 个 P0.1 结算/重启/事件隔离回归
 test/p0-2.test.ts     4 个 P0.2 上下文审计/预留/压缩回归
 test/reliability.test.ts 11 个 Core Reliability 回归（真实间隔虚拟时钟、迟到用量完整性、markRead 正文、证据恢复、慢中断解耦、边界、取消用量、全撤销、审计口径、严格可信度、中断失败）
-test/l3-regressions.test.ts 15 个 L3 真实宿主缺陷回归（verifier 执行中不被中断/step 边界与并发验证、merge/cancel 触发结算含本人持有/未认领/队友持有、experimental.step 预请求 hook、迟到 cancel 终态保护含 RPC/manager/finalizing、显式/混合/非连续/历史/重启任务 ID 分配）
+test/l3-regressions.test.ts 16 个 L3 真实宿主缺陷回归（verifier 执行中不被中断/step 边界与并发验证、merge/cancel 触发结算含本人持有/未认领/队友持有、experimental.step 预请求 hook、在途工具完成与结算期用量归因、迟到 cancel 终态保护含 RPC/manager/finalizing、显式/混合/非连续/历史/重启任务 ID 分配）
 test/budget.test.ts   15 个预算账本用例（单/多成员累计、重复读取、回退、部分失败与恢复、延迟基线、已有会话基线、重启恢复、并发观察与熔断一次、变更触发熔断、估算与 tokenBudget 分离、旧状态兼容、session.usage.updated 事件、重复/乱序 stale 事件幂等、多成员并发事件、熔断冻结与 member.offline）
 ```
 

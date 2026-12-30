@@ -93,10 +93,28 @@ async function waitTerminal(teamID, label, timeoutMs = 20000) {
   }, label, timeoutMs)
 }
 
-async function sessionMessages(sessionID) {
-  const msgs = await call("GET", `/api/session/${sessionID}/message`)
-  const list = Array.isArray(msgs) ? msgs : (msgs.data ?? msgs.messages ?? [])
-  return [...list].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+async function sessionMessages(sessionID, options = {}) {
+  const limit = options.limit ?? 100
+  const type = options.type
+  const collected = []
+  let cursor = null
+  let pages = 0
+  do {
+    const params = new URLSearchParams()
+    if (type) params.set("type", type)
+    params.set("limit", String(limit))
+    params.set("order", "asc")
+    if (cursor) params.set("cursor", cursor)
+    const msgs = await call("GET", `/api/session/${sessionID}/message?${params.toString()}`)
+    const list = Array.isArray(msgs) ? msgs : (msgs.data ?? msgs.messages ?? [])
+    collected.push(...list)
+    cursor = Array.isArray(msgs) ? null : (msgs.cursor?.next ?? null)
+    pages++
+    if (pages > 1000) throw new Error(`message pagination exceeded 1000 pages for ${sessionID}`)
+  } while (cursor)
+  const deduped = new Map()
+  collected.forEach((message, index) => deduped.set(message.id ?? `index:${index}`, message))
+  return [...deduped.values()].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
 }
 
 async function waitIdle(sessionID) {
@@ -121,8 +139,8 @@ async function waitIdle(sessionID) {
  * with `type: "synthetic"` and `metadata.harmes`. `GET /api/session/:id/inbox` does NOT expose
  * them (it returns an empty list), so delivery is observed from the session message log.
  */
-async function syntheticMessages(sessionID) {
-  const messages = await sessionMessages(sessionID)
+async function syntheticMessages(sessionID, options = {}) {
+  const messages = await sessionMessages(sessionID, { type: "synthetic", ...options })
   return messages.filter((message) => message.type === "synthetic" && message.metadata?.harmes)
 }
 
@@ -674,7 +692,9 @@ check(
     (resultNotice.text ?? "").includes("A checked out/managed.txt"),
   `status=${resultNotice.metadata?.harmes?.status} reward=${resultNotice.metadata?.harmes?.reward}`,
 )
+const managedResultLogStart = stubEntries().length
 const managedResult = await promptTool(managerID, "team_result", { teamID: managedID })
+const managedResultLogEnd = stubEntries().length
 const managedResultState = await rpc("get", { teamID: managedID })
 check(
   "team_result returns the full structured record and marks the result delivered once",
@@ -833,54 +853,135 @@ async function buildRequestAccounting(entries) {
       : []
   const eventsAtOrAfter = (events, at) =>
     at === null || at === undefined ? [] : (events ?? []).filter((event) => typeof event.at === "number" && event.at >= at)
-  const closureVerifyAt = closureVerify?.at ?? null
-  const closureFinalizeEvents = closureFinal.events ?? []
-  const closureFinalVerifyInFinalizing = closureFinalizeEvents.filter(
-    (event) => event.at >= (closureVerifyAt ?? 0),
-  )
+  const verifierIDFor = (team, taskID) => {
+    const task = (team?.tasks ?? []).find((entry) => entry.id === taskID)
+    return task?.verifiedBy ?? null
+  }
+  /**
+   * RPC and managed teams use identical attribution: the verifier is the member recorded on the
+   * final verified task, and only events inside this finalization window for that member are
+   * attributed. Idle teammates interrupted first must never be reported as the verifier.
+   */
+  const buildVerifyTimeline = ({ team, verifyEntry, taskID, part }) => {
+    const verifyAt = verifyEntry?.at ?? null
+    const events = team?.events ?? []
+    const finalizing =
+      events.find((event) => event.type === "team.finalizing" && (verifyAt === null || event.at >= verifyAt)) ??
+      events.find((event) => event.type === "team.finalizing")
+    const windowStart = finalizing?.at ?? verifyAt ?? 0
+    const completed = events.find((event) => event.type === "team.completed" && event.at >= windowStart)
+    const windowEnd = completed?.at ?? null
+    const windowEvents = events.filter(
+      (event) => event.at >= windowStart && (windowEnd === null || event.at <= windowEnd),
+    )
+    const verifierID = verifierIDFor(team, taskID)
+    const forVerifier = (event) => verifierID !== null && event.memberID === verifierID
+    const stepEnded = windowEvents.find(
+      (event) =>
+        event.type === "settlement.execution_event" &&
+        event.data?.type === "session.step.ended" &&
+        forVerifier(event),
+    )
+    const executionInterrupted = windowEvents.find(
+      (event) =>
+        event.type === "settlement.execution_event" &&
+        event.data?.type === "session.execution.interrupted" &&
+        forVerifier(event),
+    )
+    const memberInterrupted = windowEvents.find(
+      (event) => event.type === "member.interrupted" && forVerifier(event),
+    )
+    const usageEvents = windowEvents.filter((event) => event.type === "usage.sampled")
+    return {
+      verifierID,
+      finalizationWindow: {
+        finalizingObservedAt: finalizing?.at ?? null,
+        completedObservedAt: completed?.at ?? null,
+        startAt: windowStart,
+        endAt: windowEnd,
+      },
+      finalVerifyRequestSentAt: verifyAt,
+      finalVerifyToolPart: partTimes(part),
+      finalizationExtraRequests: extraAfter(verifyEntry),
+      stepEndedObservedAt: stepEnded?.at ?? null,
+      executionInterruptedObservedAt: executionInterrupted?.at ?? null,
+      memberInterruptedObservedAt: memberInterrupted?.at ?? null,
+      memberInterrupted: memberInterrupted
+        ? {
+            at: memberInterrupted.at ?? null,
+            memberID: memberInterrupted.memberID ?? null,
+            why: memberInterrupted.data?.why ?? null,
+            afterCommit: memberInterrupted.data?.afterCommit ?? null,
+          }
+        : null,
+      memberInterruptedWhy: memberInterrupted?.data?.why ?? null,
+      usageSampledObservedAt: usageEvents.map((event) => ({
+        at: event.at,
+        memberID: event.memberID ?? null,
+        data: event.data ?? null,
+      })),
+      verifierUsage: usageEvents
+        .flatMap((event) => {
+          const member = (event.data?.members ?? []).find((entry) => entry.memberID === verifierID)
+          if (!member) return []
+          return [
+            {
+              at: event.at,
+              memberID: verifierID,
+              observed: member.observed ?? null,
+              delta: member.delta ?? null,
+              ok: member.ok ?? null,
+              teamTokensObserved: event.data?.teamTokensObserved ?? null,
+              totalDelta: event.data?.totalDelta ?? null,
+            },
+          ]
+        }),
+    }
+  }
+  const closureTimeline = buildVerifyTimeline({
+    team: closureFinal,
+    verifyEntry: closureVerify,
+    taskID: "t2",
+    part: verified2,
+  })
+  const managedTimeline = buildVerifyTimeline({
+    team: managedFinal,
+    verifyEntry: managedVerify,
+    taskID: "t1",
+    part: mVerify,
+  })
   const probeAt = probeEntries[0]?.at ?? null
   const probeEvents = eventsAtOrAfter(closureAfterReject.events, probeAt)
-  const managedVerifyAt = managedVerify?.at ?? null
-  const managedFinalizingEvents = (managedFinal.events ?? []).filter(
-    (event) => event.at >= (managedVerifyAt ?? 0),
+  const managedResultRange = entriesView.slice(managedResultLogStart, managedResultLogEnd)
+  const managedResultCallEntry =
+    managedResultRange.find(
+      (entry) =>
+        entry.call === "team_result" &&
+        typeof entry.toolCallId === "string" &&
+        typeof entry.lastText === "string" &&
+        entry.lastText.includes(managedID),
+    ) ??
+    managedResultRange.find((entry) => entry.call === "team_result" && typeof entry.toolCallId === "string") ??
+    null
+  const allManagerResultNotices = (await syntheticMessages(managerID)).filter(
+    (item) => item.metadata?.harmes?.kind === "result",
   )
-  const closureTimeline = {
-    finalVerifyRequestSentAt: closureVerifyAt,
-    finalVerifyToolPart: partTimes(verified2),
-    finalizationExtraRequests: extraAfter(closureVerify),
-    stepEndedObservedAt:
-      closureFinalVerifyInFinalizing.find(
-        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.step.ended",
-      )?.at ?? null,
-    executionInterruptedObservedAt:
-      closureFinalVerifyInFinalizing.find(
-        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.execution.interrupted",
-      )?.at ?? null,
-    memberInterruptedObservedAt:
-      closureFinalVerifyInFinalizing.find(
-        (event) => event.type === "member.interrupted" && event.memberID === "B",
-      )?.at ?? null,
-    usageSampledObservedAt: closureFinalVerifyInFinalizing
-      .filter((event) => event.type === "usage.sampled")
-      .map((event) => ({ at: event.at, memberID: event.memberID ?? null, data: event.data ?? null })),
-    completedObservedAt:
-      closureFinalVerifyInFinalizing.find((event) => event.type === "team.completed")?.at ?? null,
+  const managedNotices = allManagerResultNotices.filter(
+    (item) => item.metadata?.harmes?.teamID === managedID,
+  )
+  const managerResultNoticesByTeam = {}
+  for (const item of allManagerResultNotices) {
+    const teamID = item.metadata?.harmes?.teamID
+    if (!teamID) continue
+    managerResultNoticesByTeam[teamID] = (managerResultNoticesByTeam[teamID] ?? 0) + 1
   }
-  const managedTimeline = {
-    finalVerifyRequestSentAt: managedVerifyAt,
-    finalVerifyToolPart: partTimes(mVerify),
-    finalizationExtraRequests: extraAfter(managedVerify),
-    stepEndedObservedAt:
-      managedFinalizingEvents.find(
-        (event) => event.type === "settlement.execution_event" && event.data?.type === "session.step.ended",
-      )?.at ?? null,
-    memberInterruptedObservedAt:
-      managedFinalizingEvents.find((event) => event.type === "member.interrupted")?.at ?? null,
-    usageSampledObservedAt: managedFinalizingEvents
-      .filter((event) => event.type === "usage.sampled")
-      .map((event) => ({ at: event.at, memberID: event.memberID ?? null, data: event.data ?? null })),
-    completedObservedAt:
-      managedFinalizingEvents.find((event) => event.type === "team.completed")?.at ?? null,
+  const managerResultRequestsByTeam = {}
+  for (const entry of managerResultEntries) {
+    for (const teamID of Object.keys(managerResultNoticesByTeam)) {
+      if ((entry.lastText ?? "").includes(teamID)) {
+        managerResultRequestsByTeam[teamID] = (managerResultRequestsByTeam[teamID] ?? 0) + 1
+      }
+    }
   }
   return {
     schema: "harmes.preflight.request-accounting.v1",
@@ -895,13 +996,13 @@ async function buildRequestAccounting(entries) {
     closure: {
       teamID: closureID,
       finalVerifyToolCallId: closureVerify?.toolCallId ?? null,
-      finalVerifyRequestSentAt: closureVerifyAt,
+      finalVerifyRequestSentAt: closureVerify?.at ?? null,
       timeline: closureTimeline,
     },
     managed: {
       teamID: managedID,
       finalVerifyToolCallId: managedVerify?.toolCallId ?? null,
-      finalVerifyRequestSentAt: managedVerifyAt,
+      finalVerifyRequestSentAt: managedVerify?.at ?? null,
       timeline: managedTimeline,
     },
     activeTerminalProbe: {
@@ -916,11 +1017,35 @@ async function buildRequestAccounting(entries) {
     },
     managerResultDelivery: {
       resultNoticeCreatedAt: resultNotice?.time?.created ?? null,
-      requests: managerResultEntries,
-      teamResultToolCallId: entriesView.find((entry) => entry.call === "team_result")?.toolCallId ?? null,
-      noticesSeen: (await syntheticMessages(managerID)).filter(
-        (item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managedID,
+      // Global request/notification counts and the single managed team's result are separate:
+      // the manager also receives a cancelled-team result in this preflight.
+      globalDeliveryRequests: managerResultEntries.length,
+      managedTeamDeliveryRequests: managerResultEntries.filter((entry) =>
+        (entry.lastText ?? "").includes(managedID),
       ).length,
+      requestsByTeam: managerResultRequestsByTeam,
+      requests: managerResultEntries,
+      resultNotices: {
+        globalCount: allManagerResultNotices.length,
+        managedTeamCount: managedNotices.length,
+        byTeam: managerResultNoticesByTeam,
+      },
+      noticesSeen: managedNotices.length,
+      teamResultCall: managedResultCallEntry
+        ? {
+            index: managedResultCallEntry.index,
+            at: managedResultCallEntry.at,
+            toolCallId: managedResultCallEntry.toolCallId,
+            requestRange: {
+              startIndex: managedResultLogStart,
+              endIndex: managedResultLogEnd,
+            },
+            toolPart: partTimes(managedResult),
+          }
+        : null,
+      teamResultToolCallId: managedResultCallEntry?.toolCallId ?? null,
+      teamResultRequestSentAt: managedResultCallEntry?.at ?? null,
+      teamResultToolPart: partTimes(managedResult),
     },
     requests: classified,
   }
@@ -946,6 +1071,56 @@ if (STUB_LOG) {
       typeof accounting.counts.finalizationExtraRequests === "number",
     `closureExtra=${accounting.closure.timeline.finalizationExtraRequests.length} managedExtra=${accounting.managed.timeline.finalizationExtraRequests.length} probe=${accounting.counts.activeTerminalProbeRequests} manager=${accounting.counts.managerResultDeliveryRequests} normal=${accounting.counts.normalWrapUpRequests}`,
   )
+  const timelineAttributionOk = (timeline) =>
+    !!timeline.verifierID &&
+    timeline.memberInterrupted !== null &&
+    timeline.memberInterrupted.memberID === timeline.verifierID &&
+    timeline.memberInterrupted.at === timeline.memberInterruptedObservedAt
+  check(
+    "finalization timeline events are attributed to the actual verifier (RPC and managed use the same logic)",
+    timelineAttributionOk(accounting.closure.timeline) && timelineAttributionOk(accounting.managed.timeline),
+    `closure=${accounting.closure.timeline.verifierID}/${accounting.closure.timeline.memberInterrupted?.memberID ?? "null"}(${accounting.closure.timeline.memberInterruptedWhy ?? "null"}) managed=${accounting.managed.timeline.verifierID}/${accounting.managed.timeline.memberInterrupted?.memberID ?? "null"}(${accounting.managed.timeline.memberInterruptedWhy ?? "null"})`,
+  )
+  check(
+    "team_result tool_call_id is bound to the formal managed result request window",
+    !!accounting.managerResultDelivery.teamResultToolCallId &&
+      accounting.managerResultDelivery.teamResultCall?.requestRange?.startIndex <=
+        accounting.managerResultDelivery.teamResultCall?.index &&
+      accounting.managerResultDelivery.teamResultCall?.index <
+        accounting.managerResultDelivery.teamResultCall?.requestRange?.endIndex,
+    `id=${accounting.managerResultDelivery.teamResultToolCallId ?? "null"} range=${JSON.stringify(accounting.managerResultDelivery.teamResultCall?.requestRange ?? null)} index=${accounting.managerResultDelivery.teamResultCall?.index ?? "null"} globalNotices=${accounting.managerResultDelivery.resultNotices.globalCount} managedNotices=${accounting.managerResultDelivery.noticesSeen}`,
+  )
+  // Long-session cursor pagination: limit=1 forces multiple pages for the manager's result notices.
+  const pagedSynthetic = await syntheticMessages(managerID, { limit: 1 })
+  const pagedManagedResults = pagedSynthetic.filter(
+    (item) => item.metadata?.harmes?.kind === "result" && item.metadata?.harmes?.teamID === managedID,
+  )
+  check(
+    "synthetic message cursor pagination (limit=1) returns every manager result notice",
+    pagedManagedResults.length === 1 &&
+      pagedSynthetic.filter((item) => item.metadata?.harmes?.kind === "result").length ===
+        accounting.managerResultDelivery.resultNotices.globalCount,
+    `paged=${pagedSynthetic.length} managed=${pagedManagedResults.length} expectedManaged=1 expectedGlobal=${accounting.managerResultDelivery.resultNotices.globalCount}`,
+  )
+  // Optional strict gate: default records request counts without failing on extra requests; strict
+  // mode requires zero post-finalization model requests and keeps tool integrity checks separate.
+  if (process.env.HARMES_PREFLIGHT_STRICT === "1") {
+    check(
+      "strict preflight: final verifier tool parts completed (closure and managed)",
+      verified2.status === "completed" && mVerify.status === "completed",
+      `closure=${verified2.status} managed=${mVerify.status}`,
+    )
+    check(
+      "strict preflight: zero post-finalization model requests (closure)",
+      accounting.closure.timeline.finalizationExtraRequests.length === 0,
+      `extra=${accounting.closure.timeline.finalizationExtraRequests.length}`,
+    )
+    check(
+      "strict preflight: zero post-finalization model requests (managed)",
+      accounting.managed.timeline.finalizationExtraRequests.length === 0,
+      `extra=${accounting.managed.timeline.finalizationExtraRequests.length}`,
+    )
+  }
 } else {
   console.log("SKIP  team_* tool exposure check (HARMES_STUB_LOG not set)")
 }

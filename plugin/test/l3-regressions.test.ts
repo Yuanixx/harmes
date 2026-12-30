@@ -391,6 +391,51 @@ test("L3 P1: experimental.step hook stops a finalizing member before the next mo
   }
 })
 
+test("L3 P1: an in-flight member tool completes and its usage accounts during finalizing before interrupt", async () => {
+  const { host, handle, A, B, memberTool, state } = await boot({
+    tokenBudget: 5000,
+    installOptions: { finalizationQuietMs: 20, finalizationTimeoutMs: 800 },
+  })
+  try {
+    await memberTool("create_task", "A", { title: "work" })
+    await memberTool("claim", "A", { task: "t1" })
+    await memberTool("complete", "A", { task: "t1", summary: "done", evidence: "e" })
+    host.pushEvent("session.execution.started", { sessionID: A })
+    host.pushEvent("session.execution.started", { sessionID: B })
+    await waitFor(async () => (await state()).members.every((m: any) => m.status === "working"), "members working")
+
+    const verified = await memberTool("verify", "B", { task: "t1", evidence: "checked" })
+    assert.equal(verified.output.ok, true)
+    assert.equal((await state()).status, "finalizing")
+    assert.equal(host.requireSession(A).interrupts, 0, "A's in-flight step is protected")
+
+    // A's delayed model response returns during finalizing and runs an observation tool.
+    const observed = await memberTool("observe", "A")
+    assert.equal(observed.output.ok, true)
+    assert.equal(host.requireSession(A).interrupts, 0, "tool result persists before any interrupt")
+    setTotal(host, A, 430)
+    host.pushEvent("session.usage.updated", {
+      sessionID: A,
+      tokens: { input: 430, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+    await waitFor(async () => (await state()).budget.tokensObserved === 430, "in-flight usage accounted")
+    assert.equal((await state()).status, "finalizing", "usage during finalizing does not settle early")
+
+    host.pushEvent("session.step.ended", { sessionID: A })
+    await waitFor(() => host.requireSession(A).interrupts === 1, "A interrupted only after its step boundary")
+    assert.equal(host.requireSession(B).interrupts, 0)
+    host.pushEvent("session.step.ended", { sessionID: B })
+    await waitFor(() => host.requireSession(B).interrupts === 1, "B interrupted at its step boundary")
+    await waitFor(async () => (await state()).status === "completed", "team completes")
+    const current = await state()
+    assert.equal(current.reward, 1)
+    assert.equal(current.budget.tokensObserved, 430)
+    assert.equal(current.settlement.interruptFailures.length, 0)
+  } finally {
+    await handle.dispose()
+  }
+})
+
 test("L3 P0-2: late RPC cancel cannot rewrite budget_exhausted or failed terminal history", async () => {
   // budget_exhausted -> late cancel rejected, snapshot unchanged
   const exhausted = await boot({ tokenBudget: 1000 })

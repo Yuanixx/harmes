@@ -44,6 +44,36 @@ const readJson = (name) => JSON.parse(fs.readFileSync(path.join(EVIDENCE_DIR, na
 const writeJson = (name, value) =>
   fs.writeFileSync(path.join(EVIDENCE_DIR, name), JSON.stringify(value, null, 2) + "\n", "utf8")
 
+// Long sessions can exceed the default 50-message page; always follow type + cursor pages.
+async function sessionMessages(sessionID, options = {}) {
+  const limit = options.limit ?? 100
+  const type = options.type
+  const collected = []
+  let cursor = null
+  let pages = 0
+  do {
+    const params = new URLSearchParams()
+    if (type) params.set("type", type)
+    params.set("limit", String(limit))
+    params.set("order", "asc")
+    if (cursor) params.set("cursor", cursor)
+    const raw = await call("GET", `/api/session/${sessionID}/message?${params.toString()}`)
+    const list = Array.isArray(raw) ? raw : (raw.data ?? raw.messages ?? [])
+    collected.push(...list)
+    cursor = Array.isArray(raw) ? null : (raw.cursor?.next ?? null)
+    pages++
+    if (pages > 1000) throw new Error(`message pagination exceeded 1000 pages for ${sessionID}`)
+  } while (cursor)
+  const deduped = new Map()
+  collected.forEach((message, index) => deduped.set(message.id ?? `index:${index}`, message))
+  return [...deduped.values()].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+}
+
+async function syntheticMessages(sessionID, options = {}) {
+  const messages = await sessionMessages(sessionID, { type: "synthetic", ...options })
+  return messages.filter((message) => message.type === "synthetic" && message.metadata?.harmes)
+}
+
 const pre = readJson("pre-restart-state.json")
 const closureSummary = readJson("closure-summary.json")
 const lifecycleSummary = readJson("lifecycle-summary.json")
@@ -90,8 +120,7 @@ if (pre.managed) {
 }
 let managedResultPersisted = null
 if (pre.managed?.manager?.sessionID) {
-  const raw = await call("GET", `/api/session/${pre.managed.manager.sessionID}/message`)
-  const list = Array.isArray(raw) ? raw : (raw.data ?? raw.messages ?? [])
+  const list = await syntheticMessages(pre.managed.manager.sessionID)
   const results = list.filter((message) => message.type === "synthetic" && message.metadata?.harmes?.kind === "result" && message.metadata?.harmes?.teamID === pre.managed.id)
   managedResultPersisted = results.length
   check(
@@ -99,12 +128,18 @@ if (pre.managed?.manager?.sessionID) {
     results.length === 1,
     `result notices=${results.length}`,
   )
+  const pagedLimitOne = await syntheticMessages(pre.managed.manager.sessionID, { limit: 1 })
+  check(
+    "manager synthetic notices survive cursor pagination with limit=1 after restart",
+    pagedLimitOne.filter((message) => message.metadata?.harmes?.kind === "result" && message.metadata?.harmes?.teamID === pre.managed.id).length === 1 &&
+      pagedLimitOne.length === list.length,
+    `paged=${pagedLimitOne.length} full=${list.length}`,
+  )
 }
 
 const syntheticCounts = {}
 for (const member of closureSummary.sessions) {
-  const raw = await call("GET", `/api/session/${member.sessionID}/message`)
-  const list = Array.isArray(raw) ? raw : (raw.data ?? raw.messages ?? [])
+  const list = await syntheticMessages(member.sessionID)
   syntheticCounts[member.id] = list.filter((message) => message.type === "synthetic" && message.metadata?.harmes).length
 }
 check(
