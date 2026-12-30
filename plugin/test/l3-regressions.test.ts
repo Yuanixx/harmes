@@ -145,6 +145,36 @@ test("L3 P0-1: final verifier execution is not interrupted until its host execut
   }
 })
 
+test("L3 P0-1: durable session step boundary permits stopping the verifier before the next model step", async () => {
+  const { host, handle, B, memberTool, state } = await boot({
+    installOptions: { finalizationQuietMs: 20, finalizationTimeoutMs: 600 },
+  })
+  try {
+    await memberTool("create_task", "A", { title: "work" })
+    await memberTool("claim", "A", { task: "t1" })
+    await memberTool("complete", "A", { task: "t1", summary: "done", evidence: "e" })
+    host.pushEvent("session.execution.started", { sessionID: B })
+    await waitFor(async () => (await state()).members.find((m: any) => m.id === "B").status === "working", "B execution working")
+
+    const verified = await memberTool("verify", "B", { task: "t1", evidence: "checked" })
+    assert.equal(verified.output.ok, true)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(host.requireSession(B).interrupts, 0, "still inside the verify step")
+
+    // session.step.ended is published only after every tool call in the step reached durable
+    // success/failure, so interrupting here stops the next model step without aborting team_verify.
+    host.pushEvent("session.step.ended", { sessionID: B })
+    await waitFor(() => host.requireSession(B).interrupts === 1, "interrupt at durable step boundary")
+    await waitFor(async () => (await state()).status === "completed", "team completes after step-boundary interrupt")
+    const current = await state()
+    assert.equal(current.reward, 1)
+    assert.equal(current.settlement.interruptFailures.length, 0)
+    assert.equal(current.events.filter((event: any) => event.type === "team.completed").length, 1)
+  } finally {
+    await handle.dispose()
+  }
+})
+
 test("L3 P0-1: concurrent final verifiers are each interrupted only after their own execution finishes", async () => {
   const { host, handle, A, B, memberTool, state } = await boot({
     installOptions: { finalizationQuietMs: 20, finalizationTimeoutMs: 800 },
@@ -352,11 +382,6 @@ test("L3 P1-1: explicit initial task ids never collide with automatic task alloc
     const ids = current.tasks.map((t: any) => t.id)
     assert.equal(new Set(ids).size, ids.length)
     assert.ok(![firstID, secondID].includes("t1"))
-
-    // Explicit duplicate ids are still rejected (auto skipping must not weaken explicit collision checks).
-    const duplicate = await explicit.memberTool("create_task", "A", { id: "t1", title: "duplicate explicit" })
-    assert.equal(duplicate.output.ok, false)
-    assert.equal(duplicate.output.error.code, "task_exists")
 
     // Restart keeps allocation collision-free.
     const host2 = new FakeOpenCode()

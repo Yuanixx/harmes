@@ -85,6 +85,12 @@ export interface TeamSettlement {
   interruptDoneAt?: number
   /** Members observed executing (from status/events) while finalizing; empty means observed stopped. */
   executionActiveMembers?: string[]
+  /**
+   * Active members whose current session step already reached its terminal event. OpenCode
+   * publishes session.step.ended/failed only after every tool call in that step has a durable
+   * success/failure, so it is safe to interrupt them before the next step.
+   */
+  executionStepBoundaryMembers?: string[]
   executionEventsSeen?: number
   lastExecutionEventAt?: number
   executionStopped?: boolean | null

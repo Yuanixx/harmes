@@ -267,6 +267,9 @@ const MEMBER_EVENTS = [
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",
+  "session.step.started",
+  "session.step.ended",
+  "session.step.failed",
   "session.deleted",
   // v2.7.0 publishes the session's cumulative tokens after every step / auxiliary usage record.
   "session.usage.updated",

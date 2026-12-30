@@ -122,6 +122,7 @@ export const SETTLEMENT_HOST_LIMITATIONS = [
   "OpenCode plugin API exposes session.interrupt and synthetic(resume:false), but cannot delete items already queued in a member inbox; stopping further model turns after an interrupt is best effort.",
   "OpenCode plugin API exposes cumulative Session.Info usage/cost and usage.updated events, not per-request records and no authoritative final-usage/quiescence signal; settlement therefore reports assurance=best_effort (or unknown) rather than a hard guarantee.",
   "Late usage events arriving after the terminal decision never mutate the settlement snapshot, but are recorded separately in usageIntegrity.lifetimeUsage for audit and experiment-validity checks.",
+  "OpenCode marks a step terminal (session.step.ended/failed) only after every tool call in that step has durable success/failure; Harmes interrupts active members at that boundary (execution.succeeded remains a fallback). Because plugin event delivery is asynchronous, if a next step has already started it is detected via session.step.started and awaited instead of aborting its in-flight tool.",
 ] as const
 
 export interface RuntimeOptions {
@@ -1851,10 +1852,30 @@ export class HarmesRuntime {
     settle.executionEventsSeen = (settle.executionEventsSeen ?? 0) + 1
     settle.lastExecutionEventAt = now
     const active = new Set(settle.executionActiveMembers ?? [])
+    const boundary = new Set(settle.executionStepBoundaryMembers ?? [])
     if (type === "session.execution.started") {
       active.add(member.id)
+      boundary.delete(member.id)
       settle.executionActiveMembers = [...active]
+      settle.executionStepBoundaryMembers = [...boundary]
       settle.executionStopped = false
+      settle.lastActivityAt = now
+      settle.stableReads = 0
+    } else if (type === "session.step.started") {
+      // A new step has begun before our interrupt landed: its tools may be in flight now, so
+      // the previous step boundary is no longer safe for interrupting this member.
+      active.add(member.id)
+      boundary.delete(member.id)
+      settle.executionActiveMembers = [...active]
+      settle.executionStepBoundaryMembers = [...boundary]
+      settle.executionStopped = false
+      settle.lastActivityAt = now
+      settle.stableReads = 0
+    } else if (type === "session.step.ended" || type === "session.step.failed") {
+      // Host contract: every tool call reached durable success/failure before this event. Mark
+      // the member interruptible at this step boundary without claiming its session stopped.
+      boundary.add(member.id)
+      settle.executionStepBoundaryMembers = [...boundary]
       settle.lastActivityAt = now
       settle.stableReads = 0
     } else if (
@@ -1863,7 +1884,9 @@ export class HarmesRuntime {
       type === "session.execution.interrupted"
     ) {
       active.delete(member.id)
+      boundary.delete(member.id)
       settle.executionActiveMembers = [...active]
+      settle.executionStepBoundaryMembers = [...boundary]
       settle.executionStopped =
         (settle.interruptFailures?.length ?? 0) > 0 ? null : active.size === 0 ? true : false
       settle.lastActivityAt = now
@@ -1871,11 +1894,32 @@ export class HarmesRuntime {
     } else if (type === "session.deleted") {
       // A deleted session may stop producing turns, but its cumulative usage may become
       // unreadable; leave executionStopped unconfirmed until settlement reads decide.
+      active.delete(member.id)
+      boundary.delete(member.id)
+      settle.executionActiveMembers = [...active]
+      settle.executionStepBoundaryMembers = [...boundary]
       settle.executionStopped = null
       settle.lastActivityAt = now
       settle.stableReads = 0
     }
     ev("settlement.execution_event", { memberID: member.id, data: { type, active: [...active] } })
+  }
+
+  /** Advances the numeric task sequence when an explicit `tN` id is reserved/used. */
+  private noteTaskID(state: TeamState, id: string): void {
+    const match = /^t(\d+)$/.exec(id)
+    if (!match) return
+    const numeric = Number(match[1])
+    if (Number.isSafeInteger(numeric) && numeric > state.taskSeq) state.taskSeq = numeric
+  }
+
+  /** Allocates the next free automatic task id, skipping every occupied/reserved id. */
+  private allocateTaskID(state: TeamState, reserved?: ReadonlySet<string>): string {
+    let id: string
+    do {
+      id = `t${++state.taskSeq}`
+    } while ((reserved?.has(id) ?? false) || state.tasks.some((task) => task.id === id))
+    return id
   }
 
   // ------------------------------------------------------------------ create / bootstrap
@@ -1986,15 +2030,20 @@ export class HarmesRuntime {
       updatedAt: now,
     }
 
-    let pendingTasks = input.tasks ?? []
+    const pendingTasks = input.tasks ?? []
+    // Reserve/validate explicit ids first so a mixed list cannot auto-allocate an id that a later
+    // explicit entry in the same create call is about to use.
+    const explicitIDs = new Set<string>()
     for (const spec of pendingTasks) {
-      let id = spec.id ?? ""
-      if (id.length === 0) {
-        // Skip ids already taken by explicitly named tasks so a mixed list cannot collide.
-        do {
-          id = `t${++state.taskSeq}`
-        } while (state.tasks.some((t) => t.id === id))
-      }
+      const explicit = spec.id ?? ""
+      if (explicit.length === 0) continue
+      if (explicitIDs.has(explicit)) throw new TeamError("task_exists", `duplicate task id: ${explicit}`)
+      explicitIDs.add(explicit)
+      this.noteTaskID(state, explicit)
+    }
+    for (const spec of pendingTasks) {
+      const explicit = spec.id ?? ""
+      const id = explicit.length > 0 ? explicit : this.allocateTaskID(state, explicitIDs)
       if (state.tasks.some((t) => t.id === id)) throw new TeamError("task_exists", `duplicate task id: ${id}`)
       const createdBy = spec.createdBy ?? state.members[0].id
       this.member(state, createdBy)
@@ -2742,8 +2791,27 @@ export class HarmesRuntime {
         this.scheduleWatchdogForState(state)
         this.armEmptyTaskTimer(state)
       } else if (state.status === "finalizing") {
-        this.armFinalization(state)
-        this.startInterruptPhase(state.id)
+        let fresh = state
+        // Any persisted "active execution" belonged to the previous host process. After a host
+        // restart that execution cannot still be running, so do not wait forever for an event
+        // that will never arrive; retry interrupts on the restored sessions instead.
+        if (
+          state.settlement &&
+          state.settlement.interruptState !== "done" &&
+          (state.settlement.executionActiveMembers?.length ?? 0) > 0
+        ) {
+          await this.tx(state.id, async (current) => {
+            if (current.status !== "finalizing") return
+            const settle = this.ensureSettlement(current)
+            if (settle.interruptState !== "done") {
+              settle.executionActiveMembers = []
+              settle.executionStepBoundaryMembers = []
+            }
+          })
+          fresh = (await this.store.load(state.id)) ?? state
+        }
+        this.armFinalization(fresh)
+        this.startInterruptPhase(fresh.id)
       }
     }
   }
@@ -2977,8 +3045,10 @@ export class HarmesRuntime {
           )
         }
       }
-      const id = input.id ?? `t${++state.taskSeq}`
+      const explicit = input.id ?? ""
+      const id = explicit.length > 0 ? explicit : this.allocateTaskID(state)
       if (state.tasks.some((t) => t.id === id)) throw new TeamError("task_exists", `task ${id} already exists`)
+      this.noteTaskID(state, id)
       const now = this.host.now()
       const task: TeamTask = {
         id,
@@ -3471,6 +3541,7 @@ export class HarmesRuntime {
       interruptFailures: [],
       interruptState: "pending",
       executionActiveMembers: executing,
+      executionStepBoundaryMembers: [],
       executionEventsSeen: 0,
       hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
     }
@@ -3574,6 +3645,7 @@ export class HarmesRuntime {
         interruptFailures: [],
         interruptState: "pending",
         executionActiveMembers: state.members.filter((m) => m.status === "working").map((m) => m.id),
+        executionStepBoundaryMembers: [],
         executionEventsSeen: 0,
         hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
       }
@@ -3583,6 +3655,7 @@ export class HarmesRuntime {
     if (!state.settlement.interruptedMembers) state.settlement.interruptedMembers = []
     if (!state.settlement.interruptFailures) state.settlement.interruptFailures = []
     if (!state.settlement.executionActiveMembers) state.settlement.executionActiveMembers = []
+    if (!state.settlement.executionStepBoundaryMembers) state.settlement.executionStepBoundaryMembers = []
     if (state.settlement.executionEventsSeen === undefined) state.settlement.executionEventsSeen = 0
     return state.settlement
   }
@@ -3609,16 +3682,46 @@ export class HarmesRuntime {
     if (this.interruptPhases.has(teamID)) return
     const promise = this.runInterruptPhase(teamID)
       .catch(() => undefined)
-      .finally(() => {
+      .finally(async () => {
         if (this.interruptPhases.get(teamID) === promise) this.interruptPhases.delete(teamID)
+        // If an execution event arrived while the previous phase was in flight, its tx could not
+        // start a new phase because this one was still mapped. Kick one retry if a member is now
+        // idle and still needs an interrupt (never loop while waiting on an active execution).
+        const latest = await this.store.load(teamID).catch(() => undefined)
+        if (latest && this.hasActionableInterruptTarget(latest)) this.startInterruptPhase(teamID)
       })
     this.interruptPhases.set(teamID, promise)
+  }
+
+  private hasActionableInterruptTarget(state: TeamState): boolean {
+    if (state.status !== "finalizing") return false
+    const settle = state.settlement
+    if (!settle || settle.interruptState === "done") return false
+    const active = new Set(settle.executionActiveMembers ?? [])
+    const boundary = new Set(settle.executionStepBoundaryMembers ?? [])
+    const resolved = new Set<string>([
+      ...(settle.interruptedMembers ?? []),
+      ...(settle.interruptFailures ?? []).map((failure) => failure.memberID),
+    ])
+    return state.members.some(
+      (member) =>
+        member.status !== "offline" &&
+        member.status !== "unavailable" &&
+        !resolved.has(member.id) &&
+        (!active.has(member.id) || boundary.has(member.id)),
+    )
   }
 
   /**
    * Interrupts members concurrently after `finalizing` is persisted. Each attempt has an
    * independent timeout capped by the shared settlement deadline; results are written back in a
    * separate transaction. The phase is persisted as pending/done so a restart can resume it.
+   *
+   * Members with an active model/tool step (`executionActiveMembers`) are skipped until the host
+   * reports a durable step boundary (session.step.ended/failed) or the execution finishes.
+   * Interrupting the final verifier mid-tool aborts the host's tool part even though Harmes
+   * already persisted the verification, so idle members are stopped first and active ones only
+   * at a boundary where every tool outcome is durably recorded.
    */
   private async runInterruptPhase(teamID: string): Promise<void> {
     const initial = await this.store.load(teamID)
@@ -3626,9 +3729,18 @@ export class HarmesRuntime {
     const settle = initial.settlement
     if (settle?.interruptState === "done") return
     const deadlineAt = settle?.deadlineAt ?? this.host.now() + this.options.finalizationTimeoutMs
+    const activeAtLoad = new Set(settle?.executionActiveMembers ?? [])
+    const boundaryAtLoad = new Set(settle?.executionStepBoundaryMembers ?? [])
+    const resolvedAtLoad = new Set<string>([
+      ...(settle?.interruptedMembers ?? []),
+      ...(settle?.interruptFailures ?? []).map((failure) => failure.memberID),
+    ])
     const targets = initial.members.filter((m) => {
       if (m.status === "offline" || m.status === "unavailable") return false
-      if (settle?.interruptedMembers?.includes(m.id)) return false
+      if (resolvedAtLoad.has(m.id)) return false
+      // Do not abort an in-flight model/tool execution (e.g. the final team_verify caller).
+      // A member whose current step already reached a durable terminal event is safe to stop.
+      if (activeAtLoad.has(m.id) && !boundaryAtLoad.has(m.id)) return false
       return true
     })
     const results = await Promise.all(
@@ -3649,8 +3761,6 @@ export class HarmesRuntime {
       const current = this.ensureSettlement(state)
       if (current.interruptState === "done") return
       const now = this.host.now()
-      current.interruptState = "done"
-      current.interruptDoneAt = now
       for (const result of results) {
         const member = state.members.find((m) => m.id === result.memberID)
         if (result.ok) {
@@ -3670,22 +3780,49 @@ export class HarmesRuntime {
         }
       }
       const active = new Set(current.executionActiveMembers ?? [])
+      const boundary = new Set(current.executionStepBoundaryMembers ?? [])
+      for (const member of state.members) {
+        if (member.status === "offline" || member.status === "unavailable") {
+          active.delete(member.id)
+          boundary.delete(member.id)
+        }
+      }
       for (const result of results) {
-        if (result.ok) active.delete(result.memberID)
+        if (result.ok) {
+          active.delete(result.memberID)
+          boundary.delete(result.memberID)
+        }
       }
       current.executionActiveMembers = [...active]
-      // A failed interrupt leaves execution state unconfirmed. Observed-idle members with every
-      // interrupt acknowledged are only "best effort" because the host exposes no final signal.
-      current.executionStopped =
-        current.interruptFailures!.length > 0
-          ? null
-          : active.size === 0
-            ? true
-            : false
-      // Stability must be re-earned after the interrupt phase completes.
-      current.lastActivityAt = now
-      current.stableReads = 0
-      current.lastObservedTokens = state.budget.tokensObserved
+      current.executionStepBoundaryMembers = [...boundary]
+      const resolved = new Set<string>([
+        ...(current.interruptedMembers ?? []),
+        ...(current.interruptFailures ?? []).map((failure) => failure.memberID),
+      ])
+      const pending = state.members.filter(
+        (member) =>
+          member.status !== "offline" &&
+          member.status !== "unavailable" &&
+          !resolved.has(member.id),
+      )
+      const actionable = pending.filter((member) => !active.has(member.id) || boundary.has(member.id))
+      const waiting = pending.filter((member) => active.has(member.id) && !boundary.has(member.id))
+      const done = actionable.length === 0 && waiting.length === 0
+      current.interruptState = done ? "done" : "pending"
+      if (done) {
+        current.interruptDoneAt = now
+        // A failed interrupt leaves execution state unconfirmed. Observed-idle members with every
+        // interrupt acknowledged are only "best effort" because the host exposes no final signal.
+        current.executionStopped =
+          current.interruptFailures!.length > 0 ? null : active.size === 0 ? true : false
+        // Stability must be re-earned after the interrupt phase completes.
+        current.lastActivityAt = now
+        current.stableReads = 0
+        current.lastObservedTokens = state.budget.tokensObserved
+      } else {
+        delete current.interruptDoneAt
+        current.executionStopped = current.interruptFailures!.length > 0 ? null : false
+      }
     })
   }
 
@@ -4476,6 +4613,20 @@ export class HarmesRuntime {
   }
 
   async cancel(teamID: string, reason?: string, actor?: string): Promise<TeamState> {
+    // Reject late cancels of immutable terminal states without touching persisted history,
+    // updatedAt, result delivery or usageIntegrity. `cancelled` stays idempotent below so a
+    // failed result delivery can still be retried through the normal path.
+    const existing = await this.store.load(teamID)
+    if (!existing) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+    if (existing.status === "completed") {
+      throw new TeamError("team_completed", "team already completed; nothing to cancel")
+    }
+    if (existing.status === "failed" || existing.status === "budget_exhausted") {
+      throw new TeamError(
+        "team_terminal",
+        `team ${teamID} is already ${existing.status}; terminal history cannot be cancelled`,
+      )
+    }
     return this.tx(teamID, async (state, ev) => {
       if (state.status === "cancelled") {
         this.requestResultDelivery(state)
@@ -4483,6 +4634,12 @@ export class HarmesRuntime {
       }
       if (state.status === "completed") {
         throw new TeamError("team_completed", "team already completed; nothing to cancel")
+      }
+      if (state.status === "failed" || state.status === "budget_exhausted") {
+        throw new TeamError(
+          "team_terminal",
+          `team ${teamID} is already ${state.status}; terminal history cannot be cancelled`,
+        )
       }
       // Capture final observed usage before freezing the cancellation snapshot (without tripping
       // the running breaker; the original cancellation reason must be preserved).
