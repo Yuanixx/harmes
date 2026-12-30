@@ -8,6 +8,8 @@
  * missing ("暂无拆分", "尚无独立验收记录", "未收到已读回执").
  */
 
+import { groupActivities } from "./activity-context.ts"
+
 // ------------------------------------------------------------------ shared types
 
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info"
@@ -43,6 +45,8 @@ export interface PanelMember {
   status: string
   currentTask?: string
   currentTaskTitle?: string
+  intent?: { text: string; at: number; taskID?: string }
+  inbox?: Array<{ kind: "brief" | "notice"; at: number; text: string; ok: boolean; taskIDs: string[] }>
   locks?: string[]
   unread: number
   usage?: PanelUsage
@@ -113,6 +117,8 @@ export interface PanelMessage {
   refs: string[]
   evidence?: string
   readBy: string[]
+  observedBy?: string[]
+  audience?: "team" | "direct"
   deliveries?: Array<{ memberID: string; ok: boolean; error?: string }>
 }
 
@@ -128,6 +134,8 @@ export interface PanelAcceptanceRecord {
 
 export interface PanelManager {
   sessionID: string
+  ongoing?: boolean
+  awaitingManagerSince?: number
   agent?: string
   model?: unknown
   createdAt: number
@@ -135,7 +143,13 @@ export interface PanelManager {
   resultDeliveryError?: string
 }
 
-export interface PanelBudget {
+interface MemberBudget {
+  memberTokenBudget?: number
+  /** Highest individual charge, excluding cache reads. Team tokensObserved remains gross. */
+  memberTokensUsed?: number
+}
+
+export interface PanelBudget extends MemberBudget {
   tokenBudget: number
   tokensObserved: number
   messageUnits?: number
@@ -161,6 +175,7 @@ export interface PanelSnapshot {
   reward?: number
   goal: PanelGoal
   manager?: PanelManager
+  canAddTask?: boolean
   members: PanelMember[]
   tasks: PanelTask[]
   budget: PanelBudget
@@ -208,7 +223,7 @@ export interface PanelTeamSummary {
     overlaps: number
     unread?: number
   }
-  budget: {
+  budget: MemberBudget & {
     tokenBudget: number
     tokensObserved: number
     messagesSpent: number
@@ -226,6 +241,21 @@ function isRecord(value: unknown): value is Record<string, any> {
 
 function toNum(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function newTokens(total: number, split?: TokenBreakdown | null): number {
+  return Math.max(0, total - (split?.cacheRead ?? 0))
+}
+
+function memberBudget(budget: MemberBudget, members: PanelMember[]): MemberBudget {
+  const memberTokenBudget = toNum(budget.memberTokenBudget)
+  if (memberTokenBudget <= 0) return {}
+  let memberTokensUsed = toNum(budget.memberTokensUsed, -1)
+  if (memberTokensUsed < 0) {
+    memberTokensUsed = members.reduce((max, { usage }) =>
+      usage ? Math.max(max, newTokens(usage.tokensObserved, usage.breakdown)) : max, 0)
+  }
+  return { memberTokenBudget, memberTokensUsed }
 }
 
 function toStr(value: unknown, fallback = ""): string {
@@ -398,11 +428,12 @@ export function buildIndicatorView(
   const members = count(counts.members)
   const online = Math.min(members, count(counts.online))
   const overlaps = count(counts.overlaps)
-  const tokenBudget = count(budget.tokenBudget)
-  const tokensObserved = count(budget.tokensObserved)
-  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const perMember = count(budget.memberTokenBudget) > 0
+  const tokenBudget = count(perMember ? budget.memberTokenBudget : budget.tokenBudget)
+  const used = count(perMember ? budget.memberTokensUsed : budget.tokensObserved)
+  const ratio = tokenBudget > 0 ? used / tokenBudget : 0
   const percentLabel = formatPercent(ratio)
-  const overBudget = tokenBudget > 0 && tokensObserved > tokenBudget
+  const overBudget = tokenBudget > 0 && used > tokenBudget
 
   let label: string
   let shortLabel: string
@@ -435,7 +466,7 @@ export function buildIndicatorView(
     shortLabel = label
     tone = "danger"
   } else if (tokenBudget > 0 && ratio >= INDICATOR_BUDGET_WARN_RATIO) {
-    label = `预算 ${percentLabel}`
+    label = `${perMember ? "单人最高" : "预算"} ${percentLabel}`
     shortLabel = percentLabel
     tone = overBudget || ratio >= INDICATOR_BUDGET_DANGER_RATIO ? "danger" : "warning"
   } else if (done > 0) {
@@ -465,7 +496,8 @@ export function buildIndicatorView(
   if (overlaps > 0) details.push(`疑似重叠 ${overlaps} 项（仅提醒）`)
   if (members > 0 && online < members) details.push(`离线 ${members - online} 人`)
   if (tokenBudget > 0) {
-    details.push(`Token 预算 ${percentLabel}（${formatInt(tokensObserved)}/${formatInt(tokenBudget)}）${overBudget ? "，已超额" : ""}`)
+    details.push(`${perMember ? "最高单人新用量 / 每人上限" : "Token 预算"} ${percentLabel}（${formatInt(used)}/${formatInt(tokenBudget)}）${overBudget ? "，已超额" : ""}`)
+    if (perMember) details.push(`全队总量 ${formatInt(count(budget.tokensObserved))}（含缓存读取）`)
   }
   if (statusCode === "paused" && typeof team.reason === "string" && team.reason.trim().length > 0) {
     details.push(`原因 ${clip(team.reason.trim(), 40)}`)
@@ -486,6 +518,7 @@ const MEMBER_STATUS: Record<string, { label: string; tone: Tone }> = {
   working: { label: "工作中", tone: "accent" },
   available: { label: "空闲可用", tone: "success" },
   idle: { label: "空闲", tone: "neutral" },
+  unavailable: { label: "暂不可用", tone: "danger" },
   offline: { label: "离线", tone: "danger" },
 }
 
@@ -538,7 +571,7 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
   const membersRaw = Array.isArray(record.members) ? record.members : []
   const members: PanelMember[] = membersRaw.filter(isRecord).map((m) => {
     const usageRaw = isRecord(m.usage) ? m.usage : undefined
-    const breakdown = usageRaw ? normalizeBreakdown(usageRaw.breakdown) : undefined
+    const breakdown = usageRaw ? normalizeBreakdown(usageRaw.breakdown?.observed ?? usageRaw.breakdown) : undefined
     return {
       id: toStr(m.id),
       name: toStr(m.name, toStr(m.id, "?")),
@@ -546,6 +579,14 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
       status: toStr(m.status, "available"),
       ...(typeof m.currentTask === "string" ? { currentTask: m.currentTask } : {}),
       ...(typeof m.currentTaskTitle === "string" ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      ...(isRecord(m.intent) && typeof m.intent.text === "string" ? {
+        intent: { text: m.intent.text, at: toNum(m.intent.at), ...(typeof m.intent.taskID === "string" ? { taskID: m.intent.taskID } : {}) },
+      } : {}),
+      ...(Array.isArray(m.inbox) ? {
+        inbox: m.inbox.filter(isRecord)
+          .filter((entry) => (entry.kind === "brief" || entry.kind === "notice") && typeof entry.ok === "boolean" && typeof entry.text === "string")
+          .map((entry) => ({ kind: entry.kind, at: toNum(entry.at), text: entry.text, ok: entry.ok, taskIDs: toStrArray(entry.taskIDs) })),
+      } : {}),
       ...(Array.isArray(m.locks) ? { locks: toStrArray(m.locks) } : {}),
       unread: Math.max(0, toNum(m.unread)),
       ...(usageRaw
@@ -591,8 +632,10 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
   const budgetRaw = isRecord(record.budget) ? record.budget : {}
   const ledger = isRecord(budgetRaw.usage) ? budgetRaw.usage : undefined
   const budgetBreakdown = normalizeBreakdown(ledger?.breakdown) ?? normalizeBreakdown(budgetRaw.breakdown)
+  const cap = memberBudget(budgetRaw, members)
   const budget: PanelBudget = {
-    tokenBudget: Math.max(0, toNum(budgetRaw.tokenBudget)),
+    ...cap,
+    tokenBudget: cap.memberTokenBudget ?? Math.max(0, toNum(budgetRaw.tokenBudget)),
     tokensObserved: Math.max(0, toNum(budgetRaw.tokensObserved)),
     messageUnits: Math.max(0, toNum(budgetRaw.messageUnits)),
     maxMessages: Math.max(0, toNum(budgetRaw.maxMessages)),
@@ -638,11 +681,13 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
       refs: toStrArray(m.refs),
       ...(typeof m.evidence === "string" ? { evidence: m.evidence } : {}),
       readBy: toStrArray(m.readBy),
+      ...(Array.isArray(m.observedBy) ? { observedBy: toStrArray(m.observedBy) } : {}),
+      ...(m.audience === "team" || m.audience === "direct" ? { audience: m.audience } : {}),
       ...(Array.isArray(m.deliveries)
         ? {
-            deliveries: m.deliveries.filter(isRecord).map((d) => ({
+            deliveries: m.deliveries.filter(isRecord).filter((d) => typeof d.ok === "boolean").map((d) => ({
               memberID: toStr(d.memberID),
-              ok: d.ok !== false,
+              ok: d.ok,
               ...(typeof d.error === "string" ? { error: d.error } : {}),
             })),
           }
@@ -665,6 +710,8 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
   const manager: PanelManager | undefined = managerRaw
     ? {
         sessionID: toStr(managerRaw.sessionID),
+        ...(typeof managerRaw.ongoing === "boolean" ? { ongoing: managerRaw.ongoing } : {}),
+        ...(typeof managerRaw.awaitingManagerSince === "number" ? { awaitingManagerSince: managerRaw.awaitingManagerSince } : {}),
         ...(typeof managerRaw.agent === "string" ? { agent: managerRaw.agent } : {}),
         ...(managerRaw.model !== undefined ? { model: managerRaw.model } : {}),
         createdAt: toNum(managerRaw.createdAt),
@@ -732,6 +779,7 @@ export function normalizeSnapshot(raw: unknown, fallbackTeamID = ""): PanelSnaps
     ...(typeof record.reward === "number" ? { reward: record.reward } : {}),
     goal,
     ...(manager ? { manager } : {}),
+    ...(typeof record.canAddTask === "boolean" ? { canAddTask: record.canAddTask } : {}),
     members,
     tasks,
     budget,
@@ -784,7 +832,7 @@ export interface BreakdownPart {
   share: number
 }
 
-export interface BudgetView {
+export interface BudgetView extends MemberBudget {
   tokenBudget: number
   tokensObserved: number
   ratio: number
@@ -830,10 +878,13 @@ const BREAKDOWN_LABELS: Array<{ key: keyof TokenBreakdown; label: string }> = [
 
 export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []): BudgetView {
   const tokensObserved = snapshot.budget.tokensObserved
-  const tokenBudget = snapshot.budget.tokenBudget
-  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const cap = memberBudget(snapshot.budget, snapshot.members)
+  const tokenBudget = cap.memberTokenBudget ?? snapshot.budget.tokenBudget
+  const used = cap.memberTokensUsed ?? tokensObserved
+  const budgetLabel = cap.memberTokenBudget ? "每人新用量预算（单人最高）" : "Token 预算"
+  const ratio = tokenBudget > 0 ? used / tokenBudget : 0
   const percent = ratio * 100
-  const overBy = Math.max(0, tokensObserved - tokenBudget)
+  const overBy = Math.max(0, used - tokenBudget)
   const exhausted = snapshot.status === "budget_exhausted"
   const lastExhaust = [...events].reverse().find((event) => event.type === "budget.exhausted")
   const triggerRaw = isRecord(lastExhaust?.data) ? toStr(lastExhaust!.data.trigger) : ""
@@ -842,7 +893,7 @@ export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []):
     const trigger = triggerRaw === "observed_tokens" ? "tokens" : triggerRaw === "message_count" ? "messages" : "unknown"
     const label =
       trigger === "tokens"
-        ? "Token 预算耗尽"
+        ? `${budgetLabel}耗尽`
         : trigger === "messages"
           ? "消息条数预算耗尽"
           : /message/i.test(snapshot.reason ?? "")
@@ -858,17 +909,17 @@ export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []):
       text:
         triggerRaw === "message_count" || /message/i.test(snapshot.reason ?? "")
           ? `消息条数预算已耗尽：${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`
-          : `Token 预算已耗尽：${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}${overBy > 0 ? `（超额 ${formatInt(overBy)}）` : ""}`,
+          : `${budgetLabel}已耗尽：${formatInt(used)} / ${formatInt(tokenBudget)}${overBy > 0 ? `（超额 ${formatInt(overBy)}）` : ""}`,
     }
   } else if (overBy > 0 || ratio >= 0.95) {
     warning = {
       level: "strong",
-      text: `Token 预算即将耗尽：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+      text: `${budgetLabel}即将耗尽：已用 ${formatInt(used)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
     }
   } else if (ratio >= 0.8) {
     warning = {
       level: "mild",
-      text: `Token 预算提醒：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+      text: `${budgetLabel}提醒：已用 ${formatInt(used)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
     }
   }
   const split = snapshot.budget.usage?.breakdown
@@ -906,6 +957,7 @@ export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []):
     cost: snapshot.usageCost ?? null,
   }
   return {
+    ...cap,
     tokenBudget,
     tokensObserved,
     ratio,
@@ -914,8 +966,8 @@ export function buildBudget(snapshot: PanelSnapshot, events: PanelEvent[] = []):
     overBy,
     tone,
     // The bar fills at 100% when over budget; the real numerator and overage stay in the label.
-    barValue: tokenBudget > 0 ? Math.min(tokensObserved, tokenBudget) : tokensObserved,
-    barMax: tokenBudget > 0 ? tokenBudget : Math.max(tokensObserved, 1),
+    barValue: tokenBudget > 0 ? Math.min(used, tokenBudget) : used,
+    barMax: tokenBudget > 0 ? tokenBudget : Math.max(used, 1),
     messagesSpent: snapshot.budget.messagesSpent,
     maxMessages: snapshot.budget.maxMessages,
     messagesOver: snapshot.budget.maxMessages > 0 && snapshot.budget.messagesSpent > snapshot.budget.maxMessages,
@@ -939,9 +991,12 @@ export interface MemberView {
   statusTone: Tone
   currentTask?: string
   currentTaskTitle?: string
+  intent?: PanelMember["intent"]
+  inbox?: PanelMember["inbox"]
   locks: string[]
   unread: number
   tokensObserved: number
+  newTokens?: number
   breakdown?: TokenBreakdown
   offline: boolean
   usageShare: number | null
@@ -961,9 +1016,12 @@ export function buildMembers(snapshot: PanelSnapshot): MemberView[] {
       statusTone: status.tone,
       ...(m.currentTask ? { currentTask: m.currentTask } : {}),
       ...(m.currentTaskTitle ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      ...(m.intent ? { intent: m.intent } : {}),
+      ...(m.inbox ? { inbox: m.inbox } : {}),
       locks: m.locks ?? snapshot.fileLocks.filter((lock) => lock.owner === m.id).map((lock) => lock.path),
       unread: m.unread,
       tokensObserved: tokens,
+      ...(snapshot.budget.memberTokenBudget && m.usage ? { newTokens: newTokens(tokens, m.usage.breakdown) } : {}),
       ...(m.usage?.breakdown ? { breakdown: m.usage.breakdown } : {}),
       offline: m.status === "offline",
       usageShare: total > 0 ? tokens / total : null,
@@ -1137,7 +1195,7 @@ export function diagnose(snapshot: PanelSnapshot, events: PanelEvent[]): Diagnos
         detail: `服务端状态仍为「${statusView(snapshot.status).label}」；已有 ${auth.length} 次用量采样返回结构化鉴权错误，任务 0 项、用量 0。成员：${[...authMembers].join(", ")}`,
         memberIDs: [...authMembers],
         evidenceSeqs: auth.map((event) => event.seq),
-        recovery: "检查成员会话所用模型的 API Key / 额度 / 权限后重新运行；本面板只读，不会自动重试或唤醒成员。",
+        recovery: "检查成员会话所用模型的 API Key / 额度 / 权限后重新运行；本页诊断不会自动重试或唤醒成员。",
         structured: true,
       })
     } else if (auth.length > 0) {
@@ -1171,7 +1229,7 @@ export function diagnose(snapshot: PanelSnapshot, events: PanelEvent[]): Diagnos
       kind: "delivery_failure",
       severity: "medium",
       title: "消息投递失败",
-      detail: `${deliveryFailures.length} 次投递失败（${deliveryFailures.map((event) => event.type).join(" / ")}）。`,
+      detail: `消息或团队通知共 ${deliveryFailures.length} 次投递失败。`,
       memberIDs: [...new Set(deliveryFailures.map((event) => event.memberID ?? "?"))],
       evidenceSeqs: deliveryFailures.map((event) => event.seq),
       structured: true,
@@ -1249,7 +1307,7 @@ export function buildAttention(snapshot: PanelSnapshot, events: PanelEvent[] = [
       detail:
         budget.exhaustion?.trigger === "messages"
           ? `消息 ${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}，已超过上限。`
-          : `已用 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}。`,
+          : `${budget.memberTokenBudget ? "最高单人新用量" : "已用"} ${formatInt(budget.memberTokensUsed ?? budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}。`,
       target: { screen: "resources" },
     })
   } else if (budget.warning) {
@@ -1383,9 +1441,14 @@ export interface ActivityMessageRecipient {
   memberID: string
   delivery: "ok" | "failed" | "unknown"
   read: boolean
+  observed: boolean
+  label: string
 }
 
 export interface ActivityMessageInfo {
+  label: string
+  source: string
+  missing: boolean
   from: string
   to: string[]
   performative: string
@@ -1408,6 +1471,9 @@ export interface ActivityItem {
   tone: Tone
   important: boolean
   memberID?: string
+  memberIDs?: string[]
+  taskIDs?: string[]
+  plainText?: string
   taskID?: string
   messageID?: string
   message?: ActivityMessageInfo
@@ -1434,6 +1500,26 @@ export const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "message",
   "message.delivery_failed",
   "message.read",
+  "message.observed",
+  "message.private",
+  "member.intent",
+  "member.execution_failed",
+  "task.handoff",
+  "task.cancelled",
+  "task.merged",
+  "task.verify_reminder",
+  "task.verify_reminder_failed",
+  "task.reopened",
+  "team.round_ready",
+  "team.round_notice_failed",
+  "team.no_active_tasks",
+  "team.finalizing",
+  "team.failed",
+  "team.stalled",
+  "acceptance.recorded",
+  "usage.late_detected",
+  "settlement.deadline_extended",
+  "settlement.execution_event",
   "file.locked",
   "file.unlocked",
   "file.lock_transferred",
@@ -1445,6 +1531,12 @@ export const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "usage.sample_failed",
   "usage.sample_recovered",
   "usage.ledger_adopted",
+  "member.joined",
+  "member.intent",
+  "member.spawn_failed",
+  "member.limit_reached",
+  "member.unavailable",
+  "member.recovered",
   "member.busy",
   "member.idle",
   "member.offline",
@@ -1478,6 +1570,8 @@ function eventTone(type: string): Tone {
     type === "message.delivery_failed" ||
     type === "notice.delivery_failed" ||
     type === "brief.delivery_failed" ||
+    type === "member.spawn_failed" ||
+    type === "member.unavailable" ||
     type === "member.offline" ||
     type === "member.interrupt_failed" ||
     type === "usage.sample_failed" ||
@@ -1487,6 +1581,7 @@ function eventTone(type: string): Tone {
   }
   if (
     type === "task.overlap_suspected" ||
+    type === "member.limit_reached" ||
     type === "notice.rate_limited" ||
     type === "usage.rollback" ||
     type === "team.paused" ||
@@ -1494,7 +1589,10 @@ function eventTone(type: string): Tone {
   ) {
     return "warning"
   }
-  if (type === "team.completed" || type === "task.verified" || type === "team.result_delivered" || type === "usage.sample_recovered") {
+  if (
+    type === "member.joined" || type === "member.recovered" || type === "team.completed" ||
+    type === "task.verified" || type === "team.result_delivered" || type === "usage.sample_recovered"
+  ) {
     return "success"
   }
   if (type === "task.claimed" || type === "message" || type === "message.read" || type === "team.created" || type === "member.busy") {
@@ -1507,72 +1605,78 @@ function eventTone(type: string): Tone {
 export function activityTaskIDs(item: ActivityItem, snapshot: PanelSnapshot): string[] {
   const ids = new Set<string>()
   if (item.taskID) ids.add(item.taskID)
+  for (const id of item.taskIDs ?? []) ids.add(id)
   for (const ref of item.message?.refs ?? []) ids.add(ref)
   return [...ids].filter((id) => snapshot.tasks.some((task) => task.id === id))
 }
 
-function messageInfoFor(
-  event: PanelEvent,
-  snapshot: PanelSnapshot,
-  allEvents: PanelEvent[],
-): ActivityMessageInfo {
+const MESSAGE_LABELS = new Map(Object.entries({
+  message: "消息", broadcast: "广播", finding: "发现", emergency: "紧急通知", proposal: "建议",
+  challenge: "质疑", handoff: "交接", request_help: "求助", offer_help: "提供帮助", share: "分享", accept: "确认",
+}))
+
+function messageInfoFor(event: PanelEvent, snapshotMessage: PanelMessage | undefined, receipts: PanelEvent[]): ActivityMessageInfo {
   const data = isRecord(event.data) ? event.data : {}
-  const messageID = event.messageID ?? toStr(data.messageID)
-  const snapshotMessage = snapshot.recentMessages.find((m) => m.id === messageID)
-  const from = snapshotMessage?.from ?? toStr(data.from, event.memberID ?? "?")
-  const to = snapshotMessage?.to ?? toStrArray(data.to)
-  const failedFromEvents = allEvents
-    .filter((candidate) => candidate.type === "message.delivery_failed" && candidate.messageID === messageID)
-    .map((candidate) => candidate.memberID ?? (isRecord(candidate.data) ? toStr(candidate.data.memberID) : ""))
-    .filter((id) => id.length > 0)
-  const deliveryFailed = snapshotMessage?.deliveries?.filter((d) => !d.ok).map((d) => d.memberID) ?? []
-  const deliveryOk = snapshotMessage?.deliveries?.filter((d) => d.ok).map((d) => d.memberID) ?? []
-  const failed: string[] = [...new Set([...deliveryFailed, ...failedFromEvents])]
-  const delivered: string[] = (deliveryOk.length > 0 ? deliveryOk : to).filter((id) => !failed.includes(id))
-  const total = Math.max(to.length, failed.length + delivered.length)
+  const from = snapshotMessage?.from || toStr(data.from) || event.memberID || "发件人未记录"
+  const to = [...new Set((snapshotMessage?.to ?? toStrArray(data.to)).filter(Boolean))]
+  const reads = new Set(snapshotMessage?.readBy)
+  const observations = new Set(snapshotMessage?.observedBy)
+  const failures = new Set(snapshotMessage?.deliveries?.filter((d) => d.ok === false).map((d) => d.memberID))
+  const deliveryOk = new Set(snapshotMessage?.deliveries?.filter((d) => d.ok === true).map((d) => d.memberID))
+  for (const receipt of receipts) {
+    const id = receipt.memberID || (isRecord(receipt.data) ? toStr(receipt.data.memberID) : "")
+    if (!id) continue
+    if (receipt.type === "message.read") reads.add(id)
+    if (receipt.type === "message.observed") observations.add(id)
+    if (receipt.type === "message.delivery_failed") failures.add(id)
+  }
+  // Never widen the audience based on a receipt. A failed push and a later inbox read can coexist.
+  const failed = to.filter((id) => failures.has(id))
+  const delivered = to.filter((id) => deliveryOk.has(id) && !failures.has(id))
+  const total = to.length
+  const unknown = total - delivered.length - failed.length
+  const unknownLabel = unknown ? ` · ${unknown} 投递结果未知` : ""
   let delivery: ActivityMessageInfo["delivery"]
   if (failed.length > 0 && delivered.length === 0) {
-    delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）`, failed }
-  } else if (failed.length > 0) {
+    delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）${unknownLabel}`, failed }
+  } else if (delivered.length > 0 && delivered.length < total) {
+    const failedLabel = failed.length ? ` · ${failed.length} 发送失败（${failed.join(", ")}）` : ""
     delivery = {
       status: "partial",
-      label: `部分送达 ${delivered.length}/${total} · ${failed.length} 发送失败（${failed.join(", ")}）`,
+      label: `部分送达 ${delivered.length}/${total}${failedLabel}${unknownLabel}`,
       failed,
     }
-  } else if (total > 0) {
+  } else if (delivered.length > 0) {
     delivery = { status: "delivered", label: `已送达 ${total}/${total}`, failed: [] }
   } else {
     delivery = { status: "unknown", label: "投递结果未知", failed: [] }
   }
-  const readFromSnapshot = snapshotMessage?.readBy ?? []
-  const readFromEvents = allEvents
-    .filter((candidate) => candidate.type === "message.read" && candidate.messageID === messageID)
-    .map((candidate) => candidate.memberID ?? "")
-  const readBy = [...new Set([...readFromSnapshot, ...readFromEvents].filter((id) => id.length > 0))]
+  const readBy = to.filter((id) => reads.has(id))
   const read: ActivityMessageInfo["read"] = {
     readBy,
     label: readBy.length === 0 ? "未收到已读回执" : `已读回执：${readBy.join(", ")}`,
   }
   // Per-recipient send/delivery/read state for broadcast and multi-recipient messages.
-  const recipientIDs = [...new Set([...to, ...failed])]
-  const recipients: ActivityMessageRecipient[] = recipientIDs.map((memberID) => ({
-    memberID,
-    delivery: failed.includes(memberID)
-      ? "failed"
-      : snapshotMessage?.deliveries
-        ? deliveryOk.includes(memberID)
-          ? "ok"
-          : "unknown"
-        : delivered.includes(memberID)
-          ? "ok"
-          : "unknown",
-    read: readBy.includes(memberID),
-  }))
+  const recipients: ActivityMessageRecipient[] = to.map((memberID) => {
+    const delivery = failures.has(memberID) ? "failed" : deliveryOk.has(memberID) ? "ok" : "unknown"
+    const read = reads.has(memberID)
+    const observed = observations.has(memberID)
+    const sent = delivery === "failed" ? "投递失败" : delivery === "ok" ? "已送达" : "投递结果未知"
+    const viewed = read ? "已读" : observed ? "已返回给成员，未确认阅读" : "未收到已读回执"
+    return { memberID, delivery, read, observed, label: `${sent} · ${viewed}` }
+  })
+  const missing = !snapshotMessage?.text.trim()
+  const performative = snapshotMessage?.performative || toStr(data.performative, "message")
+  const label = MESSAGE_LABELS.get(performative) ?? "消息"
+  const audience = snapshotMessage?.audience
   return {
     from,
     to,
-    performative: snapshotMessage?.performative ?? toStr(data.performative, "message"),
-    text: snapshotMessage?.text ?? "(消息正文不在快照中)",
+    performative,
+    label: audience === "direct" ? (label === "消息" ? "私信" : `私信 · ${label}`) : audience === "team" ? `公开${label}` : label,
+    source: missing ? "发送记录（当前历史中没有原文）" : "团队消息记录",
+    missing,
+    text: missing ? "当前历史中没有消息原文" : snapshotMessage!.text,
     refs: snapshotMessage?.refs ?? toStrArray(data.refs),
     ...(snapshotMessage?.evidence ? { evidence: snapshotMessage.evidence } : {}),
     delivery,
@@ -1581,7 +1685,21 @@ function messageInfoFor(
   }
 }
 
-function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: PanelEvent[]): ActivityItem {
+// Older brief failures can carry raw host errors. Only render the known reason codes.
+function memberFailureReason(code: unknown): string {
+  switch (code) {
+    case "host_unsupported": return "当前宿主不支持创建成员会话"
+    case "invalid_session": return "成员会话无效"
+    case "auth": return "身份验证失败"
+    case "rate_limit": return "请求受到限流"
+    case "model_unavailable": return "模型不可用"
+    case "network": return "网络连接失败"
+    case "execution_error": return "宿主执行出错"
+    default: return "原因未知"
+  }
+}
+
+function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, receipts: PanelEvent[] = [], original?: PanelMessage): ActivityItem {
   const data = isRecord(event.data) ? event.data : {}
   const base = {
     key: `${event.teamID}:${event.seq}`,
@@ -1628,18 +1746,15 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
       return { ...base, title: "疑似重复任务（启发式）", detail: `${pairs || "任务标题相似"}；仅作提醒，未合并、未取消、未重分配` }
     }
     case "message": {
-      const message = messageInfoFor(event, snapshot, allEvents)
+      const message = messageInfoFor(event, original, receipts)
       return {
         ...base,
-        title: `消息 ${message.from} → ${message.to.join(", ")} · ${message.performative}`,
+        memberID: message.from,
+        title: `${message.from} → ${message.to.join("、")} · ${message.label}`,
         detail: message.text,
         message,
       }
     }
-    case "message.delivery_failed":
-      return { ...base, title: "消息投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
-    case "message.read":
-      return { ...base, title: "已读回执", detail: `${event.memberID ?? "?"} 标记已读 ${event.messageID ?? ""}` }
     case "file.locked":
       return { ...base, title: `协作锁 · 锁定 ${toStr(data.path)}`, detail: `${event.memberID ?? "?"} 锁定${toStr(data.note) ? `（${toStr(data.note)}）` : ""}` }
     case "file.unlocked":
@@ -1648,14 +1763,21 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
       return { ...base, title: `协作锁 · 转移 ${toStr(data.path)}`, detail: `${toStr(data.from)} → ${toStr(data.to)}` }
     case "file.locks_cleared":
       return { ...base, title: "协作锁 · 全部清理", detail: `${toStrArray(data.paths).join(", ")}（${toStr(data.reason)}）` }
-    case "budget.exhausted":
+    case "budget.exhausted": {
+      const cap = memberBudget(snapshot.budget, snapshot.members)
+      const usage = cap.memberTokenBudget
+        ? `最高单人新用量 ${formatInt(toNum(data.memberTokensUsed, cap.memberTokensUsed ?? 0))} / ${formatInt(cap.memberTokenBudget)}`
+        : `tokens ${formatInt(toNum(data.tokensObserved, snapshot.budget.tokensObserved))} / ${formatInt(toNum(data.tokenBudget, snapshot.budget.tokenBudget))}`
       return {
         ...base,
         title: "预算耗尽",
-        detail: `${toStr(data.reason, snapshot.reason ?? "")} · tokens ${formatInt(toNum(data.tokensObserved, snapshot.budget.tokensObserved))} / ${formatInt(toNum(data.tokenBudget, snapshot.budget.tokenBudget))} · 触发 ${toStr(data.trigger, "unknown")}`,
+        detail: `${toStr(data.reason, snapshot.reason ?? "")} · ${usage} · 触发 ${toStr(data.trigger, "unknown")}`,
       }
+    }
     case "usage.sampled": {
       const members = Array.isArray(data.members) ? data.members : []
+      const teamTotal = formatInt(toNum(data.teamTokensObserved)) +
+        (snapshot.budget.memberTokenBudget ? "（含缓存读取）" : ` / ${formatInt(toNum(data.tokenBudget))}`)
       const deltas = members
         .filter(isRecord)
         .map((m) => `${toStr(m.memberID)} +${formatInt(toNum(m.delta))}`)
@@ -1665,7 +1787,7 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
         kind: "usage",
         important: false,
         title: "用量采样",
-        detail: `来源 ${toStr(data.source, "?")} · 本次增量 ${formatInt(toNum(data.totalDelta))} · 团队累计 ${formatInt(toNum(data.teamTokensObserved))} / ${formatInt(toNum(data.tokenBudget))}${deltas ? ` · ${deltas}` : ""}`,
+        detail: `来源 ${toStr(data.source, "?")} · 本次增量 ${formatInt(toNum(data.totalDelta))} · 团队累计 ${teamTotal}${deltas ? ` · ${deltas}` : ""}`,
       }
     }
     case "usage.baseline_established":
@@ -1678,6 +1800,29 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
       return { ...base, title: "用量采样恢复", detail: `${event.memberID ?? "?"} 恢复读取` }
     case "usage.ledger_adopted":
       return { ...base, kind: "usage", important: false, title: "账本迁移", detail: `旧累计 ${formatInt(toNum(data.legacyObserved))} 保留为 legacyObserved` }
+    case "member.joined": {
+      // A live join can precede the refreshed roster. Use the event's count for historical rows.
+      const name = toStr(data.name).trim() || snapshot.members.find((m) => m.id === event.memberID)?.name || event.memberID || "新成员"
+      const count = toNum(data.members)
+      return { ...base, title: `${name} 加入了团队`, detail: count > 0 ? `加入后共有 ${count} 名成员` : "团队已增加一名成员" }
+    }
+    case "member.spawn_failed":
+      return { ...base, title: `扩员失败：${memberFailureReason(data.reason)}`, detail: "任务已保留，现有成员仍可认领。" }
+    case "member.limit_reached": {
+      const limit = toNum(data.maxMembers)
+      const requested = toNum(data.requested)
+      return {
+        ...base,
+        title: `所需人数超过团队上限${limit > 0 ? `（${limit} 人）` : ""}`,
+        detail: `${requested > 0 ? `本次需要 ${requested} 个名额。` : ""}离线和暂不可用的成员也占用名额，任务已保留。`,
+      }
+    }
+    case "brief.delivery_failed":
+      return { ...base, title: "团队简报发送失败", detail: memberFailureReason(data.error) }
+    case "member.unavailable":
+      return { ...base, title: "成员暂不可用", detail: memberFailureReason(data.kind) }
+    case "member.recovered":
+      return { ...base, title: "成员已恢复", detail: "成员会话已恢复运行。" }
     case "member.busy":
       return { ...base, title: `${event.memberID ?? "?"} 开始工作`, detail: toStr(data.reason) }
     case "member.idle":
@@ -1719,27 +1864,49 @@ function describeEvent(event: PanelEvent, snapshot: PanelSnapshot, allEvents: Pa
     case "notice.delivery_failed":
       return { ...base, title: "通知投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
     default:
-      return { ...base, title: event.type, detail: "" }
+      return { ...base, title: "团队活动记录", detail: "" }
   }
 }
 
-export function buildActivityItems(snapshot: PanelSnapshot, events: PanelEvent[]): ActivityItem[] {
-  const sorted = [...events].sort((a, b) => a.seq - b.seq)
-  const seen = new Set<number>()
-  const seenMessages = new Set<string>()
+function activityHistory(snapshot: PanelSnapshot, events: PanelEvent[]) {
+  const sorted = orderedTeamEvents(snapshot, events)
+  const originals = new Map((snapshot.recentMessages ?? []).filter((m) => m.id).map((m) => [m.id, m]))
+  const sends = new Map<string, PanelEvent>()
+  const receipts = new Map<string, PanelEvent[]>()
   const items: ActivityItem[] = []
   for (const event of sorted) {
-    if (seen.has(event.seq)) continue
-    seen.add(event.seq)
-    const item = describeEvent(event, snapshot, sorted)
-    // One broadcast is one entry even when several events reference the same message id.
-    if (event.type === "message" && item.messageID) {
-      if (seenMessages.has(item.messageID)) continue
-      seenMessages.add(item.messageID)
+    if (event.type === "message.private") continue
+    const id = event.messageID || (isRecord(event.data) ? toStr(event.data.messageID) : "")
+    if (event.type === "message.read" || event.type === "message.observed" || event.type === "message.delivery_failed") {
+      if (!id) continue
+      const group = receipts.get(id) ?? []
+      group.push(event)
+      receipts.set(id, group)
+    } else if (event.type === "message" && id) {
+      if (!sends.has(id)) sends.set(id, { ...event, messageID: id })
+    } else {
+      items.push(describeEvent(event, snapshot))
     }
+  }
+  // A bounded event window can omit the send. Use only the session-scoped snapshot to
+  // restore bodies. Message sequence numbers and event sequence numbers are unrelated.
+  for (const [messageID, message] of originals) {
+    if (!sends.has(messageID)) sends.set(messageID, {
+      teamID: snapshot.teamID, seq: 0, at: message.at, type: "message", messageID, memberID: message.from,
+    })
+  }
+  for (const [id, event] of sends) {
+    const item = describeEvent(event, snapshot, receipts.get(id), originals.get(id))
+    item.key = `${snapshot.teamID}:message:${id}`
     items.push(item)
   }
-  return items
+  items.sort((a, b) => a.seq - b.seq || a.at - b.at)
+  const missingMessages = items.filter((item) => item.message?.missing).length + [...receipts.keys()].filter((id) => !sends.has(id)).length
+  return { items: groupActivities(items, snapshot), missingMessages }
+}
+
+export function buildActivityItems(snapshot: PanelSnapshot, events: PanelEvent[]): ActivityItem[] {
+  return activityHistory(snapshot, events).items
 }
 
 /** Events worth surfacing in the home screen's short "最近活动" list (progress and collaboration). */
@@ -1752,6 +1919,10 @@ const HOME_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   "team.resumed",
   "team.result_delivered",
   "team.result_delivery_failed",
+  "member.joined",
+  "member.spawn_failed",
+  "member.limit_reached",
+  "brief.delivery_failed",
   "goal.updated",
   "task.created",
   "task.claimed",
@@ -1781,8 +1952,10 @@ const MESSAGE_VERBS: Record<string, string> = {
  * `ActivityItem` and are shown only when a row is expanded or in the full activity screen.
  */
 export function activityPlainText(item: ActivityItem, snapshot: PanelSnapshot): string {
+  if (item.plainText) return item.plainText
   const nameOf = (id: string | undefined, fallback = "系统"): string => {
     if (!id) return fallback
+    if (id === "user") return "用户"
     return snapshot.members.find((member) => member.id === id)?.name ?? id
   }
   const taskOf = (id: string | undefined): string => {
@@ -1844,15 +2017,11 @@ export function activityPlainText(item: ActivityItem, snapshot: PanelSnapshot): 
     case "message": {
       const message = item.message
       if (!message) return "发送了一条消息"
-      const verb = MESSAGE_VERBS[message.performative] ?? "发给"
-      const toNames = message.to.map((id) => nameOf(id)).join("、") || "团队"
-      const body = message.text.startsWith("(") ? "" : clip(plainBody(message.text), 36)
+      const verb = Object.hasOwn(MESSAGE_VERBS, message.performative) ? MESSAGE_VERBS[message.performative] : "发给"
+      const toNames = message.to.map((id) => nameOf(id)).join("、") || "未记录的收件人"
+      const body = clip(plainBody(message.text), 64)
       return `${nameOf(message.from)} ${verb} ${toNames}${body ? `：${body}` : ""}`
     }
-    case "message.delivery_failed":
-      return `${actor} 的消息发送失败`
-    case "message.read":
-      return `${actor} 已读消息`
     case "file.locked":
       return `${actor} 开始处理 ${toStr(data.path, "工作文件")}`
     case "file.unlocked":
@@ -1881,6 +2050,10 @@ export function activityPlainText(item: ActivityItem, snapshot: PanelSnapshot): 
       return `${actor} 空闲下来`
     case "member.offline":
       return `${actor} 离线`
+    case "member.unavailable":
+      return `${actor} 暂不可用`
+    case "member.recovered":
+      return `${actor} 已恢复运行`
     case "member.interrupted":
       return `${actor} 被中断`
     case "member.resumed":
@@ -1896,7 +2069,7 @@ export function activityPlainText(item: ActivityItem, snapshot: PanelSnapshot): 
     case "notice.delivery_failed":
       return "通知发送失败"
     case "brief.delivery_failed":
-      return "团队简报发送失败"
+      return item.memberID ? `向 ${actor} 发送团队简报失败：${item.detail}` : `${item.title}：${item.detail}`
     case "state.migrated":
       return "团队状态已迁移"
     default:
@@ -1914,6 +2087,7 @@ export interface ActivityFilter {
 
 export interface ActivityView {
   items: ActivityItem[]
+  missingMessages: number
   allCount: number
   hiddenUsageSamples: number
   members: Array<{ id: string; name: string }>
@@ -1933,13 +2107,13 @@ const KIND_LABELS: Array<{ kind: ActivityKind | "all"; label: string }> = [
 ]
 
 export function buildActivity(snapshot: PanelSnapshot, events: PanelEvent[], filter: ActivityFilter = {}): ActivityView {
-  const all = buildActivityItems(snapshot, events)
+  const { items: all, missingMessages } = activityHistory(snapshot, events)
   const usageSamples = all.filter((item) => item.type === "usage.sampled")
   const visible = all.filter((item) => {
     if (item.type === "usage.sampled" && !filter.showUsageSamples) return false
     if (filter.kind && filter.kind !== "all" && item.kind !== filter.kind) return false
     if (filter.type && item.type !== filter.type) return false
-    if (filter.memberID && item.memberID !== filter.memberID) {
+    if (filter.memberID && item.memberID !== filter.memberID && !item.memberIDs?.includes(filter.memberID)) {
       // A member's activity includes messages they sent or received, not just events they authored.
       const participated = item.message
         ? item.message.from === filter.memberID || item.message.to.includes(filter.memberID)
@@ -1947,12 +2121,13 @@ export function buildActivity(snapshot: PanelSnapshot, events: PanelEvent[], fil
       if (!participated) return false
     }
     if (filter.taskID && item.taskID !== filter.taskID) {
-      if (!item.message || !activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
+      if (!activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
     }
     return true
   })
   return {
     items: visible,
+    missingMessages,
     allCount: all.length,
     hiddenUsageSamples: filter.showUsageSamples ? 0 : usageSamples.length,
     members: snapshot.members.map((m) => ({ id: m.id, name: m.name })),
@@ -1998,7 +2173,7 @@ export interface ResultView {
     total: number
     note: string
   }
-  resource: {
+  resource: MemberBudget & {
     tokensObserved: number
     tokenBudget: number
     messagesSpent: number
@@ -2136,8 +2311,9 @@ export function buildResultView(snapshot: PanelSnapshot, events: PanelEvent[] = 
 
   const readReceipts = snapshot.recentMessages.reduce((sum, message) => sum + message.readBy.length, 0)
   const resource: ResultView["resource"] = {
+    ...memberBudget(snapshot.budget, snapshot.members),
     tokensObserved: snapshot.budget.tokensObserved,
-    tokenBudget: snapshot.budget.tokenBudget,
+    tokenBudget: budget.tokenBudget,
     messagesSpent: snapshot.budget.messagesSpent,
     maxMessages: snapshot.budget.maxMessages,
     messages: snapshot.recentMessages.length,
@@ -2213,9 +2389,10 @@ export function buildCopySummary(snapshot: PanelSnapshot, result: ResultView): s
   if (result.teamExecution.cancelledTasks > 0) {
     lines.push(`已合并/已撤销：${result.teamExecution.cancelledTasks} 项（不计入进度）`)
   }
-  lines.push(
-    `资源：tokens ${formatInt(snapshot.budget.tokensObserved)} / ${formatInt(snapshot.budget.tokenBudget)}（${budget.percentLabel}）· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`,
-  )
+  const tokenSummary = budget.memberTokenBudget
+    ? `最高单人新用量 / 每人上限 ${formatInt(budget.memberTokensUsed ?? 0)} / ${formatInt(budget.memberTokenBudget)}（${budget.percentLabel}，不扣缓存读取）· 全队总量 ${formatInt(budget.tokensObserved)}（含缓存读取）`
+    : `tokens ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}（${budget.percentLabel}）`
+  lines.push(`资源：${tokenSummary}· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`)
   if (budget.breakdown.hasDetail) {
     lines.push(
       `用量拆分：总处理 ${formatInt(budget.totals.processed)} · 生成 ${formatInt(budget.totals.generated)}（输出 ${formatInt(budget.totals.output)} · 推理 ${formatInt(budget.totals.reasoning)}）· 缓存读取 ${formatInt(budget.totals.cacheRead)}（${formatPercent(budget.breakdown.cacheReadShare ?? 0)}）· 输入 ${formatInt(budget.totals.input)} · 缓存写入 ${formatInt(budget.totals.cacheWrite)}`,
@@ -2330,7 +2507,7 @@ export interface RunAnalysisPart {
   share: number
 }
 
-export interface RunAnalysisTotals {
+export interface RunAnalysisTotals extends MemberBudget {
   status: "measured" | "unavailable"
   tokensObserved: number
   lateTokens: number | null
@@ -2359,6 +2536,7 @@ export interface RunAnalysisMember {
   role: string
   status: RunAnalysisStatus
   tokensObserved: number | null
+  newTokens?: number
   share: number | null
   breakdown: TokenBreakdown | null
   breakdownSource: "snapshot" | "usage_events" | null
@@ -2673,7 +2851,8 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
   const lifetimeTokens = isRecord(latestLate) ? toNum(latestLate.lifetimeTokens, -1) : -1
   const evidence = collectUsageEvidence(ordered)
   const tokensObserved = Math.max(0, toNum(snapshot.budget.tokensObserved))
-  const tokenBudget = Math.max(0, toNum(snapshot.budget.tokenBudget))
+  const cap = memberBudget(snapshot.budget, snapshot.members)
+  const tokenBudget = cap.memberTokenBudget ?? Math.max(0, toNum(snapshot.budget.tokenBudget))
   const breakdownRaw = normalizeBreakdown(snapshot.budget.usage?.breakdown)
   const breakdownSum = breakdownRaw ? breakdownTotal(breakdownRaw) : 0
   const hasBreakdown = !!breakdownRaw && breakdownSum > 0
@@ -2687,12 +2866,13 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
       }))
     : []
   const totals: RunAnalysisTotals = {
+    ...cap,
     status: hasBreakdown ? "measured" : "unavailable",
     tokensObserved,
     lateTokens: lateTokens >= 0 ? lateTokens : null,
     lifetimeTokens: lifetimeTokens >= 0 ? lifetimeTokens : null,
     tokenBudget,
-    budgetRatio: tokenBudget > 0 ? tokensObserved / tokenBudget : null,
+    budgetRatio: tokenBudget > 0 ? (cap.memberTokensUsed ?? tokensObserved) / tokenBudget : null,
     input: breakdownRaw ? breakdownRaw.input : null,
     output: breakdownRaw ? breakdownRaw.output : null,
     reasoning: breakdownRaw ? breakdownRaw.reasoning : null,
@@ -2739,6 +2919,7 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
       role: member.role,
       status,
       tokensObserved: tokens,
+      ...(cap.memberTokenBudget && tokens !== null ? { newTokens: newTokens(tokens, breakdown) } : {}),
       share: tokens !== null && tokensObserved > 0 ? tokens / tokensObserved : null,
       breakdown,
       breakdownSource,
@@ -2753,6 +2934,7 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
       role: "未知成员",
       status: "estimated",
       tokensObserved: sampled.tokens,
+      ...(cap.memberTokenBudget ? { newTokens: newTokens(sampled.tokens, sampled.breakdown) } : {}),
       share: tokensObserved > 0 ? sampled.tokens / tokensObserved : null,
       breakdown: sampled.breakdown,
       breakdownSource: sampled.breakdown ? "usage_events" : null,
@@ -2956,12 +3138,12 @@ export function buildRunAnalysis(snapshot: PanelSnapshot, events: PanelEvent[] =
         : isTerminalStatus(snapshot.status) ? "该团队未触发预算耗尽，不适用。" : "团队尚未触发预算耗尽，不适用。",
     }
   } else {
-    const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage."))
+    const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage.") && !event.type.startsWith("message."))
     const recent = executable.slice(-5)
     const usageAvailable = evidence.points.length > 0
     const steps: RunAnalysisStep[] = recent.map((event, index) => {
       const next = index + 1 < recent.length ? recent[index + 1].seq : exhausted.seq
-      const item = describeEvent(event, snapshot, ordered)
+      const item = describeEvent(event, snapshot, [], snapshot.recentMessages.find((message) => message.id === event.messageID))
       return {
         seq: event.seq,
         at: toNum(event.at),
@@ -3652,7 +3834,7 @@ export function summarizeSnapshot(
     eventSeq: snapshot.eventSeq,
     counts: {
       members: snapshot.members.length,
-      online: snapshot.members.filter((m) => m.status !== "offline").length,
+      online: snapshot.members.filter((m) => m.status !== "offline" && m.status !== "unavailable").length,
       tasks: {
         // Same active-task scope as the server's panelScope (cancelled tasks never count).
         total: snapshot.tasks.filter(isActiveTask).length,
@@ -3666,7 +3848,8 @@ export function summarizeSnapshot(
       ...(unread !== undefined ? { unread } : {}),
     },
     budget: {
-      tokenBudget: snapshot.budget.tokenBudget,
+      ...memberBudget(snapshot.budget, snapshot.members),
+      tokenBudget: snapshot.budget.memberTokenBudget ?? snapshot.budget.tokenBudget,
       tokensObserved: snapshot.budget.tokensObserved,
       messagesSpent: snapshot.budget.messagesSpent,
       maxMessages: snapshot.budget.maxMessages,

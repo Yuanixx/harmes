@@ -12,6 +12,170 @@ function __require(id) {
   __cache[id] = exports;
   return exports;
 }
+__define("activity-context", () => {
+
+
+function fields(item              )                          {
+  const data = item.raw.data
+  return data && typeof data === "object" && !Array.isArray(data) ? data                            : {}
+}
+
+function text(value         )         {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function strings(value         )           {
+  return Array.isArray(value) ? value.map(text).filter(Boolean) : []
+}
+
+function short(value        )         {
+  const clean = value.replace(/\s+/g, " ").trim()
+  return clean.length > 64 ? clean.slice(0, 63) + "…" : clean
+}
+
+// Old notices contain the first 120 characters of a host prompt. In particular, the
+// legacy new-task prompt calls the first member the creator of every initial task.
+function noticeExcerpt(line        )         {
+  if (!/^\[Harmes\s*·/i.test(line)) return line
+  if (/· new task /i.test(line)) return "新增任务"
+  if (/· task reopened/i.test(line)) return "任务重新开放"
+  if (/· idle wake/i.test(line)) return "提醒查看待办事项"
+  if (/· .*budget/i.test(line)) return "预算提醒"
+  if (/· .*verif/i.test(line)) return "提醒核验已完成的任务"
+  return ""
+}
+
+/** Group consecutive, equivalent records only. Retain source sequence numbers in
+ * details; member and task filters operate on the whole group, never raw actors. */
+function groupActivities(items                , snapshot               )                 {
+  const names = new Map(snapshot.members.map(m => [m.id, m.name || m.id]))
+  const titles = new Map(snapshot.tasks.map(t => [t.id, t.title]))
+  const name = (id         ) => id ? names.get(id) || id : "成员未记录"
+  const title = (id        ) => titles.get(id) || `任务 ${id}（标题未留存）`
+  const created = items.find(item => item.type === "team.created")
+  const bootstrap = items.find(item => item.type === "team.bootstrapped")
+  const initial = (item              ) => {
+    const data = fields(item)
+    if (item.type !== "task.created") return false
+    if (data.initial === true || data.actor === "initial") return true
+    if (data.actor === "manager" || data.initial === false) return false
+    // create() emits all initial tasks with the team creation timestamp; the
+    // memberID is a bookkeeping default, not evidence of a member action.
+    return !!created && item.seq > created.seq && item.at === created.at && (!bootstrap || item.seq < bootstrap.seq)
+  }
+  for (const item of items) {
+    if (item.type === "task.created" && item.taskID && text(fields(item).title)) {
+      titles.set(item.taskID, text(fields(item).title))
+    }
+  }
+
+  const result                 = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const data = fields(item)
+    const actor = name(item.memberID)
+    const group = [item]
+    const collect = (same                                 ) => {
+      while (items[i + 1]?.type === item.type && same(items[i + 1])) group.push(items[++i])
+    }
+    const related = () => {
+      const memberIDs = [...new Set(group.flatMap(row => row.memberID ? [row.memberID] : []))]
+      const people = memberIDs.map(id => name(id)).join("、") || "成员未记录"
+      const audit = group.map(row => `${name(row.memberID)}（#${row.seq}）`).join("、")
+      return { memberIDs, people, audit }
+    }
+    if (initial(item)) {
+      collect(initial)
+      const taskIDs = group.flatMap(row => row.taskID ? [row.taskID] : [])
+      const list = group.map(row => `#${row.seq} · ${row.taskID ? title(row.taskID) : text(fields(row).title) || "标题未留存"}`)
+      const heading = `建队时发布 ${group.length} 项初始任务`
+      result.push({ ...item, memberID: undefined, taskIDs, title: heading,
+        plainText: `${heading}：${short(taskIDs.map(title).join("、") || list.join("、"))}`,
+        detail: `来源：建队时的任务清单\n${list.join("\n")}` })
+      continue
+    }
+    switch (item.type) {
+      case "task.created": {
+        const task = text(data.title) || (item.taskID ? title(item.taskID) : "标题未留存")
+        const source = data.actor === "manager" ? "管理器新增任务" : item.memberID ? `${actor} 创建任务` : "新增任务"
+        result.push({ ...item, title: source, plainText: `${source}「${short(task)}」`, detail: task })
+        break
+      }
+      case "notice.coalesced": {
+        const taskIDs = strings(data.taskIDs)
+        const texts = strings(data.texts)
+        const signature = (d                         ) => JSON.stringify([d.count, strings(d.taskIDs), strings(d.texts)])
+        const key = signature(data)
+        // A shared count alone does not establish that recipients got the same content.
+        if (texts.length || taskIDs.length) collect(next => signature(fields(next)) === key)
+        const { memberIDs, people, audit } = related()
+        const count = typeof data.count === "number" && data.count > 0 ? data.count : texts.length
+        const excerpts = [...new Set(texts.map(noticeExcerpt).filter(Boolean))]
+        const tasks = taskIDs.map(title)
+        const content = tasks.join("、") || excerpts.join("；") || "内容未留存"
+        const heading = memberIDs.length ? `系统通知已送达 ${people}` : "系统合并通知（接收人未记录）"
+        const batch = count ? `每批 ${count} 条` : "条数未记录"
+        const detail = [
+          `投递记录：${audit} · ${batch}，无阅读回执`,
+          tasks.length ? `关联任务：\n${tasks.map((task, index) => `${index + 1}. ${task}`).join("\n")}` : "",
+          excerpts.length ? `通知摘要：${excerpts.join("；")}` : "未留存可展示的通知摘要",
+        ].filter(Boolean).join("\n")
+        result.push({ ...item, title: heading, detail, memberIDs, taskIDs,
+          plainText: `${heading}（${batch}）：${short(content)}` })
+        break
+      }
+      case "member.intent": {
+        const intent = text(data.text)
+        const task = item.taskID ? title(item.taskID) : ""
+        const heading = `${actor} 更新了工作计划`
+        result.push({ ...item, title: heading, plainText: `${heading}：${short(intent || task || "计划内容未留存")}`,
+          detail: [`成员自述：${intent || "内容未留存"}`, task ? `关联任务：${task}` : ""].filter(Boolean).join("\n") })
+        break
+      }
+      case "member.idle":
+      case "member.busy": {
+        collect(next => next.at - item.at < 60_000)
+        const { memberIDs, people, audit } = related()
+        const heading = `${people} 的会话${item.type === "member.busy" ? "开始运行" : "转为空闲"}`
+        result.push({ ...item, memberIDs, title: heading, plainText: heading, important: false,
+          detail: `来源：会话运行状态 · ${audit}` })
+        break
+      }
+      case "team.bootstrapped": {
+        const objective = created && text(fields(created).objective)
+        const heading = "团队简报分发结束"
+        result.push({ ...item, title: heading, plainText: `${heading}${objective ? `：${short(objective)}` : ""}`,
+          detail: `${objective ? `建队目标：${objective}\n` : ""}此记录仅表示分发流程结束。逐人投递情况见成员收件记录。` })
+        break
+      }
+      case "notice.rate_limited":
+      case "notice.deduplicated": {
+        collect(next => fields(next).reason === data.reason)
+        const { memberIDs, people, audit } = related()
+        const action = item.type === "notice.rate_limited" ? "因发送频率受限而延后" :
+          data.reason === "replaced_pending" ? "已更新待发内容" : "已去重"
+        const heading = `发给 ${people} 的通知${action}`
+        result.push({ ...item, memberIDs, title: heading, plainText: heading, important: false,
+          detail: `系统通知队列：${audit}。此记录不确认送达。` })
+        break
+      }
+      case "notice.delivery_failed": {
+        const heading = `发给 ${actor} 的系统通知投递失败`
+        const taskIDs = strings(data.taskIDs)
+        const tasks = taskIDs.map(title).join("、")
+        result.push({ ...item, title: heading, plainText: tasks ? `${heading}：${short(tasks)}` : heading, taskIDs,
+          detail: `系统未能将通知送达成员会话。${tasks ? `\n关联任务：${tasks}` : ""}` })
+        break
+      }
+      default:
+        result.push(item)
+    }
+  }
+  return result
+}
+
+return { groupActivities }
+})
 __define("model", () => {
 /**
  * Harmes panel view model — pure TypeScript, no host or Node imports.
@@ -23,7 +187,10 @@ __define("model", () => {
  * missing ("暂无拆分", "尚无独立验收记录", "未收到已读回执").
  */
 
+const { groupActivities } = __require("activity-context")
 // ------------------------------------------------------------------ shared types
+
+
 
 
 
@@ -233,6 +400,17 @@ __define("model", () => {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 // ------------------------------------------------------------------ small helpers
 
 function isRecord(value         )                               {
@@ -241,6 +419,21 @@ function isRecord(value         )                               {
 
 function toNum(value         , fallback = 0)         {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function newTokens(total        , split                        )         {
+  return Math.max(0, total - (split?.cacheRead ?? 0))
+}
+
+function memberBudget(budget              , members               )               {
+  const memberTokenBudget = toNum(budget.memberTokenBudget)
+  if (memberTokenBudget <= 0) return {}
+  let memberTokensUsed = toNum(budget.memberTokensUsed, -1)
+  if (memberTokensUsed < 0) {
+    memberTokensUsed = members.reduce((max, { usage }) =>
+      usage ? Math.max(max, newTokens(usage.tokensObserved, usage.breakdown)) : max, 0)
+  }
+  return { memberTokenBudget, memberTokensUsed }
 }
 
 function toStr(value         , fallback = "")         {
@@ -413,11 +606,12 @@ function buildIndicatorView(
   const members = count(counts.members)
   const online = Math.min(members, count(counts.online))
   const overlaps = count(counts.overlaps)
-  const tokenBudget = count(budget.tokenBudget)
-  const tokensObserved = count(budget.tokensObserved)
-  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const perMember = count(budget.memberTokenBudget) > 0
+  const tokenBudget = count(perMember ? budget.memberTokenBudget : budget.tokenBudget)
+  const used = count(perMember ? budget.memberTokensUsed : budget.tokensObserved)
+  const ratio = tokenBudget > 0 ? used / tokenBudget : 0
   const percentLabel = formatPercent(ratio)
-  const overBudget = tokenBudget > 0 && tokensObserved > tokenBudget
+  const overBudget = tokenBudget > 0 && used > tokenBudget
 
   let label
   let shortLabel
@@ -450,7 +644,7 @@ function buildIndicatorView(
     shortLabel = label
     tone = "danger"
   } else if (tokenBudget > 0 && ratio >= INDICATOR_BUDGET_WARN_RATIO) {
-    label = `预算 ${percentLabel}`
+    label = `${perMember ? "单人最高" : "预算"} ${percentLabel}`
     shortLabel = percentLabel
     tone = overBudget || ratio >= INDICATOR_BUDGET_DANGER_RATIO ? "danger" : "warning"
   } else if (done > 0) {
@@ -480,7 +674,8 @@ function buildIndicatorView(
   if (overlaps > 0) details.push(`疑似重叠 ${overlaps} 项（仅提醒）`)
   if (members > 0 && online < members) details.push(`离线 ${members - online} 人`)
   if (tokenBudget > 0) {
-    details.push(`Token 预算 ${percentLabel}（${formatInt(tokensObserved)}/${formatInt(tokenBudget)}）${overBudget ? "，已超额" : ""}`)
+    details.push(`${perMember ? "最高单人新用量 / 每人上限" : "Token 预算"} ${percentLabel}（${formatInt(used)}/${formatInt(tokenBudget)}）${overBudget ? "，已超额" : ""}`)
+    if (perMember) details.push(`全队总量 ${formatInt(count(budget.tokensObserved))}（含缓存读取）`)
   }
   if (statusCode === "paused" && typeof team.reason === "string" && team.reason.trim().length > 0) {
     details.push(`原因 ${clip(team.reason.trim(), 40)}`)
@@ -501,6 +696,7 @@ const MEMBER_STATUS                                                = {
   working: { label: "工作中", tone: "accent" },
   available: { label: "空闲可用", tone: "success" },
   idle: { label: "空闲", tone: "neutral" },
+  unavailable: { label: "暂不可用", tone: "danger" },
   offline: { label: "离线", tone: "danger" },
 }
 
@@ -553,7 +749,7 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
   const membersRaw = Array.isArray(record.members) ? record.members : []
   const members                = membersRaw.filter(isRecord).map((m) => {
     const usageRaw = isRecord(m.usage) ? m.usage : undefined
-    const breakdown = usageRaw ? normalizeBreakdown(usageRaw.breakdown) : undefined
+    const breakdown = usageRaw ? normalizeBreakdown(usageRaw.breakdown?.observed ?? usageRaw.breakdown) : undefined
     return {
       id: toStr(m.id),
       name: toStr(m.name, toStr(m.id, "?")),
@@ -561,6 +757,14 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
       status: toStr(m.status, "available"),
       ...(typeof m.currentTask === "string" ? { currentTask: m.currentTask } : {}),
       ...(typeof m.currentTaskTitle === "string" ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      ...(isRecord(m.intent) && typeof m.intent.text === "string" ? {
+        intent: { text: m.intent.text, at: toNum(m.intent.at), ...(typeof m.intent.taskID === "string" ? { taskID: m.intent.taskID } : {}) },
+      } : {}),
+      ...(Array.isArray(m.inbox) ? {
+        inbox: m.inbox.filter(isRecord)
+          .filter((entry) => (entry.kind === "brief" || entry.kind === "notice") && typeof entry.ok === "boolean" && typeof entry.text === "string")
+          .map((entry) => ({ kind: entry.kind, at: toNum(entry.at), text: entry.text, ok: entry.ok, taskIDs: toStrArray(entry.taskIDs) })),
+      } : {}),
       ...(Array.isArray(m.locks) ? { locks: toStrArray(m.locks) } : {}),
       unread: Math.max(0, toNum(m.unread)),
       ...(usageRaw
@@ -606,8 +810,10 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
   const budgetRaw = isRecord(record.budget) ? record.budget : {}
   const ledger = isRecord(budgetRaw.usage) ? budgetRaw.usage : undefined
   const budgetBreakdown = normalizeBreakdown(ledger?.breakdown) ?? normalizeBreakdown(budgetRaw.breakdown)
+  const cap = memberBudget(budgetRaw, members)
   const budget              = {
-    tokenBudget: Math.max(0, toNum(budgetRaw.tokenBudget)),
+    ...cap,
+    tokenBudget: cap.memberTokenBudget ?? Math.max(0, toNum(budgetRaw.tokenBudget)),
     tokensObserved: Math.max(0, toNum(budgetRaw.tokensObserved)),
     messageUnits: Math.max(0, toNum(budgetRaw.messageUnits)),
     maxMessages: Math.max(0, toNum(budgetRaw.maxMessages)),
@@ -653,11 +859,13 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
       refs: toStrArray(m.refs),
       ...(typeof m.evidence === "string" ? { evidence: m.evidence } : {}),
       readBy: toStrArray(m.readBy),
+      ...(Array.isArray(m.observedBy) ? { observedBy: toStrArray(m.observedBy) } : {}),
+      ...(m.audience === "team" || m.audience === "direct" ? { audience: m.audience } : {}),
       ...(Array.isArray(m.deliveries)
         ? {
-            deliveries: m.deliveries.filter(isRecord).map((d) => ({
+            deliveries: m.deliveries.filter(isRecord).filter((d) => typeof d.ok === "boolean").map((d) => ({
               memberID: toStr(d.memberID),
-              ok: d.ok !== false,
+              ok: d.ok,
               ...(typeof d.error === "string" ? { error: d.error } : {}),
             })),
           }
@@ -680,6 +888,8 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
   const manager                           = managerRaw
     ? {
         sessionID: toStr(managerRaw.sessionID),
+        ...(typeof managerRaw.ongoing === "boolean" ? { ongoing: managerRaw.ongoing } : {}),
+        ...(typeof managerRaw.awaitingManagerSince === "number" ? { awaitingManagerSince: managerRaw.awaitingManagerSince } : {}),
         ...(typeof managerRaw.agent === "string" ? { agent: managerRaw.agent } : {}),
         ...(managerRaw.model !== undefined ? { model: managerRaw.model } : {}),
         createdAt: toNum(managerRaw.createdAt),
@@ -747,6 +957,7 @@ function normalizeSnapshot(raw         , fallbackTeamID = "")                {
     ...(typeof record.reward === "number" ? { reward: record.reward } : {}),
     goal,
     ...(manager ? { manager } : {}),
+    ...(typeof record.canAddTask === "boolean" ? { canAddTask: record.canAddTask } : {}),
     members,
     tasks,
     budget,
@@ -845,10 +1056,13 @@ const BREAKDOWN_LABELS                                                      = [
 
 function buildBudget(snapshot               , events               = [])             {
   const tokensObserved = snapshot.budget.tokensObserved
-  const tokenBudget = snapshot.budget.tokenBudget
-  const ratio = tokenBudget > 0 ? tokensObserved / tokenBudget : 0
+  const cap = memberBudget(snapshot.budget, snapshot.members)
+  const tokenBudget = cap.memberTokenBudget ?? snapshot.budget.tokenBudget
+  const used = cap.memberTokensUsed ?? tokensObserved
+  const budgetLabel = cap.memberTokenBudget ? "每人新用量预算（单人最高）" : "Token 预算"
+  const ratio = tokenBudget > 0 ? used / tokenBudget : 0
   const percent = ratio * 100
-  const overBy = Math.max(0, tokensObserved - tokenBudget)
+  const overBy = Math.max(0, used - tokenBudget)
   const exhausted = snapshot.status === "budget_exhausted"
   const lastExhaust = [...events].reverse().find((event) => event.type === "budget.exhausted")
   const triggerRaw = isRecord(lastExhaust?.data) ? toStr(lastExhaust .data.trigger) : ""
@@ -857,7 +1071,7 @@ function buildBudget(snapshot               , events               = [])        
     const trigger = triggerRaw === "observed_tokens" ? "tokens" : triggerRaw === "message_count" ? "messages" : "unknown"
     const label =
       trigger === "tokens"
-        ? "Token 预算耗尽"
+        ? `${budgetLabel}耗尽`
         : trigger === "messages"
           ? "消息条数预算耗尽"
           : /message/i.test(snapshot.reason ?? "")
@@ -873,17 +1087,17 @@ function buildBudget(snapshot               , events               = [])        
       text:
         triggerRaw === "message_count" || /message/i.test(snapshot.reason ?? "")
           ? `消息条数预算已耗尽：${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`
-          : `Token 预算已耗尽：${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}${overBy > 0 ? `（超额 ${formatInt(overBy)}）` : ""}`,
+          : `${budgetLabel}已耗尽：${formatInt(used)} / ${formatInt(tokenBudget)}${overBy > 0 ? `（超额 ${formatInt(overBy)}）` : ""}`,
     }
   } else if (overBy > 0 || ratio >= 0.95) {
     warning = {
       level: "strong",
-      text: `Token 预算即将耗尽：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+      text: `${budgetLabel}即将耗尽：已用 ${formatInt(used)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
     }
   } else if (ratio >= 0.8) {
     warning = {
       level: "mild",
-      text: `Token 预算提醒：已用 ${formatInt(tokensObserved)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
+      text: `${budgetLabel}提醒：已用 ${formatInt(used)} / ${formatInt(tokenBudget)}（${formatPercent(ratio)}）`,
     }
   }
   const split = snapshot.budget.usage?.breakdown
@@ -921,6 +1135,7 @@ function buildBudget(snapshot               , events               = [])        
     cost: snapshot.usageCost ?? null,
   }
   return {
+    ...cap,
     tokenBudget,
     tokensObserved,
     ratio,
@@ -929,8 +1144,8 @@ function buildBudget(snapshot               , events               = [])        
     overBy,
     tone,
     // The bar fills at 100% when over budget; the real numerator and overage stay in the label.
-    barValue: tokenBudget > 0 ? Math.min(tokensObserved, tokenBudget) : tokensObserved,
-    barMax: tokenBudget > 0 ? tokenBudget : Math.max(tokensObserved, 1),
+    barValue: tokenBudget > 0 ? Math.min(used, tokenBudget) : used,
+    barMax: tokenBudget > 0 ? tokenBudget : Math.max(used, 1),
     messagesSpent: snapshot.budget.messagesSpent,
     maxMessages: snapshot.budget.maxMessages,
     messagesOver: snapshot.budget.maxMessages > 0 && snapshot.budget.messagesSpent > snapshot.budget.maxMessages,
@@ -944,6 +1159,9 @@ function buildBudget(snapshot               , events               = [])        
 }
 
 // ------------------------------------------------------------------ members, tasks, locks
+
+
+
 
 
 
@@ -976,9 +1194,12 @@ function buildMembers(snapshot               )               {
       statusTone: status.tone,
       ...(m.currentTask ? { currentTask: m.currentTask } : {}),
       ...(m.currentTaskTitle ? { currentTaskTitle: m.currentTaskTitle } : {}),
+      ...(m.intent ? { intent: m.intent } : {}),
+      ...(m.inbox ? { inbox: m.inbox } : {}),
       locks: m.locks ?? snapshot.fileLocks.filter((lock) => lock.owner === m.id).map((lock) => lock.path),
       unread: m.unread,
       tokensObserved: tokens,
+      ...(snapshot.budget.memberTokenBudget && m.usage ? { newTokens: newTokens(tokens, m.usage.breakdown) } : {}),
       ...(m.usage?.breakdown ? { breakdown: m.usage.breakdown } : {}),
       offline: m.status === "offline",
       usageShare: total > 0 ? tokens / total : null,
@@ -1152,7 +1373,7 @@ function diagnose(snapshot               , events              )               {
         detail: `服务端状态仍为「${statusView(snapshot.status).label}」；已有 ${auth.length} 次用量采样返回结构化鉴权错误，任务 0 项、用量 0。成员：${[...authMembers].join(", ")}`,
         memberIDs: [...authMembers],
         evidenceSeqs: auth.map((event) => event.seq),
-        recovery: "检查成员会话所用模型的 API Key / 额度 / 权限后重新运行；本面板只读，不会自动重试或唤醒成员。",
+        recovery: "检查成员会话所用模型的 API Key / 额度 / 权限后重新运行；本页诊断不会自动重试或唤醒成员。",
         structured: true,
       })
     } else if (auth.length > 0) {
@@ -1186,7 +1407,7 @@ function diagnose(snapshot               , events              )               {
       kind: "delivery_failure",
       severity: "medium",
       title: "消息投递失败",
-      detail: `${deliveryFailures.length} 次投递失败（${deliveryFailures.map((event) => event.type).join(" / ")}）。`,
+      detail: `消息或团队通知共 ${deliveryFailures.length} 次投递失败。`,
       memberIDs: [...new Set(deliveryFailures.map((event) => event.memberID ?? "?"))],
       evidenceSeqs: deliveryFailures.map((event) => event.seq),
       structured: true,
@@ -1264,7 +1485,7 @@ function buildAttention(snapshot               , events               = [])     
       detail:
         budget.exhaustion?.trigger === "messages"
           ? `消息 ${formatInt(budget.messagesSpent)} / ${formatInt(budget.maxMessages)}，已超过上限。`
-          : `已用 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}。`,
+          : `${budget.memberTokenBudget ? "最高单人新用量" : "已用"} ${formatInt(budget.memberTokensUsed ?? budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens（${budget.percentLabel}）${budget.overBy > 0 ? `，超额 ${formatInt(budget.overBy)}` : ""}。`,
       target: { screen: "resources" },
     })
   } else if (budget.warning) {
@@ -1429,6 +1650,14 @@ function buildAttention(snapshot               , events               = [])     
 
 
 
+
+
+
+
+
+
+
+
 const KNOWN_EVENT_TYPES                      = new Set([
   "team.created",
   "team.bootstrapped",
@@ -1449,6 +1678,26 @@ const KNOWN_EVENT_TYPES                      = new Set([
   "message",
   "message.delivery_failed",
   "message.read",
+  "message.observed",
+  "message.private",
+  "member.intent",
+  "member.execution_failed",
+  "task.handoff",
+  "task.cancelled",
+  "task.merged",
+  "task.verify_reminder",
+  "task.verify_reminder_failed",
+  "task.reopened",
+  "team.round_ready",
+  "team.round_notice_failed",
+  "team.no_active_tasks",
+  "team.finalizing",
+  "team.failed",
+  "team.stalled",
+  "acceptance.recorded",
+  "usage.late_detected",
+  "settlement.deadline_extended",
+  "settlement.execution_event",
   "file.locked",
   "file.unlocked",
   "file.lock_transferred",
@@ -1460,6 +1709,12 @@ const KNOWN_EVENT_TYPES                      = new Set([
   "usage.sample_failed",
   "usage.sample_recovered",
   "usage.ledger_adopted",
+  "member.joined",
+  "member.intent",
+  "member.spawn_failed",
+  "member.limit_reached",
+  "member.unavailable",
+  "member.recovered",
   "member.busy",
   "member.idle",
   "member.offline",
@@ -1493,6 +1748,8 @@ function eventTone(type        )       {
     type === "message.delivery_failed" ||
     type === "notice.delivery_failed" ||
     type === "brief.delivery_failed" ||
+    type === "member.spawn_failed" ||
+    type === "member.unavailable" ||
     type === "member.offline" ||
     type === "member.interrupt_failed" ||
     type === "usage.sample_failed" ||
@@ -1502,6 +1759,7 @@ function eventTone(type        )       {
   }
   if (
     type === "task.overlap_suspected" ||
+    type === "member.limit_reached" ||
     type === "notice.rate_limited" ||
     type === "usage.rollback" ||
     type === "team.paused" ||
@@ -1509,7 +1767,10 @@ function eventTone(type        )       {
   ) {
     return "warning"
   }
-  if (type === "team.completed" || type === "task.verified" || type === "team.result_delivered" || type === "usage.sample_recovered") {
+  if (
+    type === "member.joined" || type === "member.recovered" || type === "team.completed" ||
+    type === "task.verified" || type === "team.result_delivered" || type === "usage.sample_recovered"
+  ) {
     return "success"
   }
   if (type === "task.claimed" || type === "message" || type === "message.read" || type === "team.created" || type === "member.busy") {
@@ -1522,72 +1783,78 @@ function eventTone(type        )       {
 function activityTaskIDs(item              , snapshot               )           {
   const ids = new Set        ()
   if (item.taskID) ids.add(item.taskID)
+  for (const id of item.taskIDs ?? []) ids.add(id)
   for (const ref of item.message?.refs ?? []) ids.add(ref)
   return [...ids].filter((id) => snapshot.tasks.some((task) => task.id === id))
 }
 
-function messageInfoFor(
-  event            ,
-  snapshot               ,
-  allEvents              ,
-)                      {
+const MESSAGE_LABELS = new Map(Object.entries({
+  message: "消息", broadcast: "广播", finding: "发现", emergency: "紧急通知", proposal: "建议",
+  challenge: "质疑", handoff: "交接", request_help: "求助", offer_help: "提供帮助", share: "分享", accept: "确认",
+}))
+
+function messageInfoFor(event            , snapshotMessage                          , receipts              )                      {
   const data = isRecord(event.data) ? event.data : {}
-  const messageID = event.messageID ?? toStr(data.messageID)
-  const snapshotMessage = snapshot.recentMessages.find((m) => m.id === messageID)
-  const from = snapshotMessage?.from ?? toStr(data.from, event.memberID ?? "?")
-  const to = snapshotMessage?.to ?? toStrArray(data.to)
-  const failedFromEvents = allEvents
-    .filter((candidate) => candidate.type === "message.delivery_failed" && candidate.messageID === messageID)
-    .map((candidate) => candidate.memberID ?? (isRecord(candidate.data) ? toStr(candidate.data.memberID) : ""))
-    .filter((id) => id.length > 0)
-  const deliveryFailed = snapshotMessage?.deliveries?.filter((d) => !d.ok).map((d) => d.memberID) ?? []
-  const deliveryOk = snapshotMessage?.deliveries?.filter((d) => d.ok).map((d) => d.memberID) ?? []
-  const failed           = [...new Set([...deliveryFailed, ...failedFromEvents])]
-  const delivered           = (deliveryOk.length > 0 ? deliveryOk : to).filter((id) => !failed.includes(id))
-  const total = Math.max(to.length, failed.length + delivered.length)
+  const from = snapshotMessage?.from || toStr(data.from) || event.memberID || "发件人未记录"
+  const to = [...new Set((snapshotMessage?.to ?? toStrArray(data.to)).filter(Boolean))]
+  const reads = new Set(snapshotMessage?.readBy)
+  const observations = new Set(snapshotMessage?.observedBy)
+  const failures = new Set(snapshotMessage?.deliveries?.filter((d) => d.ok === false).map((d) => d.memberID))
+  const deliveryOk = new Set(snapshotMessage?.deliveries?.filter((d) => d.ok === true).map((d) => d.memberID))
+  for (const receipt of receipts) {
+    const id = receipt.memberID || (isRecord(receipt.data) ? toStr(receipt.data.memberID) : "")
+    if (!id) continue
+    if (receipt.type === "message.read") reads.add(id)
+    if (receipt.type === "message.observed") observations.add(id)
+    if (receipt.type === "message.delivery_failed") failures.add(id)
+  }
+  // Never widen the audience based on a receipt. A failed push and a later inbox read can coexist.
+  const failed = to.filter((id) => failures.has(id))
+  const delivered = to.filter((id) => deliveryOk.has(id) && !failures.has(id))
+  const total = to.length
+  const unknown = total - delivered.length - failed.length
+  const unknownLabel = unknown ? ` · ${unknown} 投递结果未知` : ""
   let delivery
   if (failed.length > 0 && delivered.length === 0) {
-    delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）`, failed }
-  } else if (failed.length > 0) {
+    delivery = { status: "failed", label: `发送失败（${failed.join(", ")}）${unknownLabel}`, failed }
+  } else if (delivered.length > 0 && delivered.length < total) {
+    const failedLabel = failed.length ? ` · ${failed.length} 发送失败（${failed.join(", ")}）` : ""
     delivery = {
       status: "partial",
-      label: `部分送达 ${delivered.length}/${total} · ${failed.length} 发送失败（${failed.join(", ")}）`,
+      label: `部分送达 ${delivered.length}/${total}${failedLabel}${unknownLabel}`,
       failed,
     }
-  } else if (total > 0) {
+  } else if (delivered.length > 0) {
     delivery = { status: "delivered", label: `已送达 ${total}/${total}`, failed: [] }
   } else {
     delivery = { status: "unknown", label: "投递结果未知", failed: [] }
   }
-  const readFromSnapshot = snapshotMessage?.readBy ?? []
-  const readFromEvents = allEvents
-    .filter((candidate) => candidate.type === "message.read" && candidate.messageID === messageID)
-    .map((candidate) => candidate.memberID ?? "")
-  const readBy = [...new Set([...readFromSnapshot, ...readFromEvents].filter((id) => id.length > 0))]
+  const readBy = to.filter((id) => reads.has(id))
   const read                              = {
     readBy,
     label: readBy.length === 0 ? "未收到已读回执" : `已读回执：${readBy.join(", ")}`,
   }
   // Per-recipient send/delivery/read state for broadcast and multi-recipient messages.
-  const recipientIDs = [...new Set([...to, ...failed])]
-  const recipients                             = recipientIDs.map((memberID) => ({
-    memberID,
-    delivery: failed.includes(memberID)
-      ? "failed"
-      : snapshotMessage?.deliveries
-        ? deliveryOk.includes(memberID)
-          ? "ok"
-          : "unknown"
-        : delivered.includes(memberID)
-          ? "ok"
-          : "unknown",
-    read: readBy.includes(memberID),
-  }))
+  const recipients                             = to.map((memberID) => {
+    const delivery = failures.has(memberID) ? "failed" : deliveryOk.has(memberID) ? "ok" : "unknown"
+    const read = reads.has(memberID)
+    const observed = observations.has(memberID)
+    const sent = delivery === "failed" ? "投递失败" : delivery === "ok" ? "已送达" : "投递结果未知"
+    const viewed = read ? "已读" : observed ? "已返回给成员，未确认阅读" : "未收到已读回执"
+    return { memberID, delivery, read, observed, label: `${sent} · ${viewed}` }
+  })
+  const missing = !snapshotMessage?.text.trim()
+  const performative = snapshotMessage?.performative || toStr(data.performative, "message")
+  const label = MESSAGE_LABELS.get(performative) ?? "消息"
+  const audience = snapshotMessage?.audience
   return {
     from,
     to,
-    performative: snapshotMessage?.performative ?? toStr(data.performative, "message"),
-    text: snapshotMessage?.text ?? "(消息正文不在快照中)",
+    performative,
+    label: audience === "direct" ? (label === "消息" ? "私信" : `私信 · ${label}`) : audience === "team" ? `公开${label}` : label,
+    source: missing ? "发送记录（当前历史中没有原文）" : "团队消息记录",
+    missing,
+    text: missing ? "当前历史中没有消息原文" : snapshotMessage .text,
     refs: snapshotMessage?.refs ?? toStrArray(data.refs),
     ...(snapshotMessage?.evidence ? { evidence: snapshotMessage.evidence } : {}),
     delivery,
@@ -1596,7 +1863,21 @@ function messageInfoFor(
   }
 }
 
-function describeEvent(event            , snapshot               , allEvents              )               {
+// Older brief failures can carry raw host errors. Only render the known reason codes.
+function memberFailureReason(code         )         {
+  switch (code) {
+    case "host_unsupported": return "当前宿主不支持创建成员会话"
+    case "invalid_session": return "成员会话无效"
+    case "auth": return "身份验证失败"
+    case "rate_limit": return "请求受到限流"
+    case "model_unavailable": return "模型不可用"
+    case "network": return "网络连接失败"
+    case "execution_error": return "宿主执行出错"
+    default: return "原因未知"
+  }
+}
+
+function describeEvent(event            , snapshot               , receipts               = [], original               )               {
   const data = isRecord(event.data) ? event.data : {}
   const base = {
     key: `${event.teamID}:${event.seq}`,
@@ -1643,18 +1924,15 @@ function describeEvent(event            , snapshot               , allEvents    
       return { ...base, title: "疑似重复任务（启发式）", detail: `${pairs || "任务标题相似"}；仅作提醒，未合并、未取消、未重分配` }
     }
     case "message": {
-      const message = messageInfoFor(event, snapshot, allEvents)
+      const message = messageInfoFor(event, original, receipts)
       return {
         ...base,
-        title: `消息 ${message.from} → ${message.to.join(", ")} · ${message.performative}`,
+        memberID: message.from,
+        title: `${message.from} → ${message.to.join("、")} · ${message.label}`,
         detail: message.text,
         message,
       }
     }
-    case "message.delivery_failed":
-      return { ...base, title: "消息投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
-    case "message.read":
-      return { ...base, title: "已读回执", detail: `${event.memberID ?? "?"} 标记已读 ${event.messageID ?? ""}` }
     case "file.locked":
       return { ...base, title: `协作锁 · 锁定 ${toStr(data.path)}`, detail: `${event.memberID ?? "?"} 锁定${toStr(data.note) ? `（${toStr(data.note)}）` : ""}` }
     case "file.unlocked":
@@ -1663,14 +1941,21 @@ function describeEvent(event            , snapshot               , allEvents    
       return { ...base, title: `协作锁 · 转移 ${toStr(data.path)}`, detail: `${toStr(data.from)} → ${toStr(data.to)}` }
     case "file.locks_cleared":
       return { ...base, title: "协作锁 · 全部清理", detail: `${toStrArray(data.paths).join(", ")}（${toStr(data.reason)}）` }
-    case "budget.exhausted":
+    case "budget.exhausted": {
+      const cap = memberBudget(snapshot.budget, snapshot.members)
+      const usage = cap.memberTokenBudget
+        ? `最高单人新用量 ${formatInt(toNum(data.memberTokensUsed, cap.memberTokensUsed ?? 0))} / ${formatInt(cap.memberTokenBudget)}`
+        : `tokens ${formatInt(toNum(data.tokensObserved, snapshot.budget.tokensObserved))} / ${formatInt(toNum(data.tokenBudget, snapshot.budget.tokenBudget))}`
       return {
         ...base,
         title: "预算耗尽",
-        detail: `${toStr(data.reason, snapshot.reason ?? "")} · tokens ${formatInt(toNum(data.tokensObserved, snapshot.budget.tokensObserved))} / ${formatInt(toNum(data.tokenBudget, snapshot.budget.tokenBudget))} · 触发 ${toStr(data.trigger, "unknown")}`,
+        detail: `${toStr(data.reason, snapshot.reason ?? "")} · ${usage} · 触发 ${toStr(data.trigger, "unknown")}`,
       }
+    }
     case "usage.sampled": {
       const members = Array.isArray(data.members) ? data.members : []
+      const teamTotal = formatInt(toNum(data.teamTokensObserved)) +
+        (snapshot.budget.memberTokenBudget ? "（含缓存读取）" : ` / ${formatInt(toNum(data.tokenBudget))}`)
       const deltas = members
         .filter(isRecord)
         .map((m) => `${toStr(m.memberID)} +${formatInt(toNum(m.delta))}`)
@@ -1680,7 +1965,7 @@ function describeEvent(event            , snapshot               , allEvents    
         kind: "usage",
         important: false,
         title: "用量采样",
-        detail: `来源 ${toStr(data.source, "?")} · 本次增量 ${formatInt(toNum(data.totalDelta))} · 团队累计 ${formatInt(toNum(data.teamTokensObserved))} / ${formatInt(toNum(data.tokenBudget))}${deltas ? ` · ${deltas}` : ""}`,
+        detail: `来源 ${toStr(data.source, "?")} · 本次增量 ${formatInt(toNum(data.totalDelta))} · 团队累计 ${teamTotal}${deltas ? ` · ${deltas}` : ""}`,
       }
     }
     case "usage.baseline_established":
@@ -1693,6 +1978,29 @@ function describeEvent(event            , snapshot               , allEvents    
       return { ...base, title: "用量采样恢复", detail: `${event.memberID ?? "?"} 恢复读取` }
     case "usage.ledger_adopted":
       return { ...base, kind: "usage", important: false, title: "账本迁移", detail: `旧累计 ${formatInt(toNum(data.legacyObserved))} 保留为 legacyObserved` }
+    case "member.joined": {
+      // A live join can precede the refreshed roster. Use the event's count for historical rows.
+      const name = toStr(data.name).trim() || snapshot.members.find((m) => m.id === event.memberID)?.name || event.memberID || "新成员"
+      const count = toNum(data.members)
+      return { ...base, title: `${name} 加入了团队`, detail: count > 0 ? `加入后共有 ${count} 名成员` : "团队已增加一名成员" }
+    }
+    case "member.spawn_failed":
+      return { ...base, title: `扩员失败：${memberFailureReason(data.reason)}`, detail: "任务已保留，现有成员仍可认领。" }
+    case "member.limit_reached": {
+      const limit = toNum(data.maxMembers)
+      const requested = toNum(data.requested)
+      return {
+        ...base,
+        title: `所需人数超过团队上限${limit > 0 ? `（${limit} 人）` : ""}`,
+        detail: `${requested > 0 ? `本次需要 ${requested} 个名额。` : ""}离线和暂不可用的成员也占用名额，任务已保留。`,
+      }
+    }
+    case "brief.delivery_failed":
+      return { ...base, title: "团队简报发送失败", detail: memberFailureReason(data.error) }
+    case "member.unavailable":
+      return { ...base, title: "成员暂不可用", detail: memberFailureReason(data.kind) }
+    case "member.recovered":
+      return { ...base, title: "成员已恢复", detail: "成员会话已恢复运行。" }
     case "member.busy":
       return { ...base, title: `${event.memberID ?? "?"} 开始工作`, detail: toStr(data.reason) }
     case "member.idle":
@@ -1734,27 +2042,49 @@ function describeEvent(event            , snapshot               , allEvents    
     case "notice.delivery_failed":
       return { ...base, title: "通知投递失败", detail: `${event.memberID ?? "?"}：${toStr(data.error, "未知错误")}` }
     default:
-      return { ...base, title: event.type, detail: "" }
+      return { ...base, title: "团队活动记录", detail: "" }
   }
 }
 
-function buildActivityItems(snapshot               , events              )                 {
-  const sorted = [...events].sort((a, b) => a.seq - b.seq)
-  const seen = new Set        ()
-  const seenMessages = new Set        ()
+function activityHistory(snapshot               , events              ) {
+  const sorted = orderedTeamEvents(snapshot, events)
+  const originals = new Map((snapshot.recentMessages ?? []).filter((m) => m.id).map((m) => [m.id, m]))
+  const sends = new Map                    ()
+  const receipts = new Map                      ()
   const items                 = []
   for (const event of sorted) {
-    if (seen.has(event.seq)) continue
-    seen.add(event.seq)
-    const item = describeEvent(event, snapshot, sorted)
-    // One broadcast is one entry even when several events reference the same message id.
-    if (event.type === "message" && item.messageID) {
-      if (seenMessages.has(item.messageID)) continue
-      seenMessages.add(item.messageID)
+    if (event.type === "message.private") continue
+    const id = event.messageID || (isRecord(event.data) ? toStr(event.data.messageID) : "")
+    if (event.type === "message.read" || event.type === "message.observed" || event.type === "message.delivery_failed") {
+      if (!id) continue
+      const group = receipts.get(id) ?? []
+      group.push(event)
+      receipts.set(id, group)
+    } else if (event.type === "message" && id) {
+      if (!sends.has(id)) sends.set(id, { ...event, messageID: id })
+    } else {
+      items.push(describeEvent(event, snapshot))
     }
+  }
+  // A bounded event window can omit the send. Use only the session-scoped snapshot to
+  // restore bodies. Message sequence numbers and event sequence numbers are unrelated.
+  for (const [messageID, message] of originals) {
+    if (!sends.has(messageID)) sends.set(messageID, {
+      teamID: snapshot.teamID, seq: 0, at: message.at, type: "message", messageID, memberID: message.from,
+    })
+  }
+  for (const [id, event] of sends) {
+    const item = describeEvent(event, snapshot, receipts.get(id), originals.get(id))
+    item.key = `${snapshot.teamID}:message:${id}`
     items.push(item)
   }
-  return items
+  items.sort((a, b) => a.seq - b.seq || a.at - b.at)
+  const missingMessages = items.filter((item) => item.message?.missing).length + [...receipts.keys()].filter((id) => !sends.has(id)).length
+  return { items: groupActivities(items, snapshot), missingMessages }
+}
+
+function buildActivityItems(snapshot               , events              )                 {
+  return activityHistory(snapshot, events).items
 }
 
 /** Events worth surfacing in the home screen's short "最近活动" list (progress and collaboration). */
@@ -1767,6 +2097,10 @@ const HOME_ACTIVITY_TYPES                      = new Set([
   "team.resumed",
   "team.result_delivered",
   "team.result_delivery_failed",
+  "member.joined",
+  "member.spawn_failed",
+  "member.limit_reached",
+  "brief.delivery_failed",
   "goal.updated",
   "task.created",
   "task.claimed",
@@ -1796,8 +2130,10 @@ const MESSAGE_VERBS                         = {
  * `ActivityItem` and are shown only when a row is expanded or in the full activity screen.
  */
 function activityPlainText(item              , snapshot               )         {
+  if (item.plainText) return item.plainText
   const nameOf = (id                    , fallback = "系统")         => {
     if (!id) return fallback
+    if (id === "user") return "用户"
     return snapshot.members.find((member) => member.id === id)?.name ?? id
   }
   const taskOf = (id                    )         => {
@@ -1859,15 +2195,11 @@ function activityPlainText(item              , snapshot               )         
     case "message": {
       const message = item.message
       if (!message) return "发送了一条消息"
-      const verb = MESSAGE_VERBS[message.performative] ?? "发给"
-      const toNames = message.to.map((id) => nameOf(id)).join("、") || "团队"
-      const body = message.text.startsWith("(") ? "" : clip(plainBody(message.text), 36)
+      const verb = Object.hasOwn(MESSAGE_VERBS, message.performative) ? MESSAGE_VERBS[message.performative] : "发给"
+      const toNames = message.to.map((id) => nameOf(id)).join("、") || "未记录的收件人"
+      const body = clip(plainBody(message.text), 64)
       return `${nameOf(message.from)} ${verb} ${toNames}${body ? `：${body}` : ""}`
     }
-    case "message.delivery_failed":
-      return `${actor} 的消息发送失败`
-    case "message.read":
-      return `${actor} 已读消息`
     case "file.locked":
       return `${actor} 开始处理 ${toStr(data.path, "工作文件")}`
     case "file.unlocked":
@@ -1896,6 +2228,10 @@ function activityPlainText(item              , snapshot               )         
       return `${actor} 空闲下来`
     case "member.offline":
       return `${actor} 离线`
+    case "member.unavailable":
+      return `${actor} 暂不可用`
+    case "member.recovered":
+      return `${actor} 已恢复运行`
     case "member.interrupted":
       return `${actor} 被中断`
     case "member.resumed":
@@ -1911,13 +2247,14 @@ function activityPlainText(item              , snapshot               )         
     case "notice.delivery_failed":
       return "通知发送失败"
     case "brief.delivery_failed":
-      return "团队简报发送失败"
+      return item.memberID ? `向 ${actor} 发送团队简报失败：${item.detail}` : `${item.title}：${item.detail}`
     case "state.migrated":
       return "团队状态已迁移"
     default:
       return item.title || item.type
   }
 }
+
 
 
 
@@ -1948,13 +2285,13 @@ const KIND_LABELS                                                       = [
 ]
 
 function buildActivity(snapshot               , events              , filter                 = {})               {
-  const all = buildActivityItems(snapshot, events)
+  const { items: all, missingMessages } = activityHistory(snapshot, events)
   const usageSamples = all.filter((item) => item.type === "usage.sampled")
   const visible = all.filter((item) => {
     if (item.type === "usage.sampled" && !filter.showUsageSamples) return false
     if (filter.kind && filter.kind !== "all" && item.kind !== filter.kind) return false
     if (filter.type && item.type !== filter.type) return false
-    if (filter.memberID && item.memberID !== filter.memberID) {
+    if (filter.memberID && item.memberID !== filter.memberID && !item.memberIDs?.includes(filter.memberID)) {
       // A member's activity includes messages they sent or received, not just events they authored.
       const participated = item.message
         ? item.message.from === filter.memberID || item.message.to.includes(filter.memberID)
@@ -1962,12 +2299,13 @@ function buildActivity(snapshot               , events              , filter    
       if (!participated) return false
     }
     if (filter.taskID && item.taskID !== filter.taskID) {
-      if (!item.message || !activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
+      if (!activityTaskIDs(item, snapshot).includes(filter.taskID)) return false
     }
     return true
   })
   return {
     items: visible,
+    missingMessages,
     allCount: all.length,
     hiddenUsageSamples: filter.showUsageSamples ? 0 : usageSamples.length,
     members: snapshot.members.map((m) => ({ id: m.id, name: m.name })),
@@ -2151,8 +2489,9 @@ function buildResultView(snapshot               , events               = [])    
 
   const readReceipts = snapshot.recentMessages.reduce((sum, message) => sum + message.readBy.length, 0)
   const resource                         = {
+    ...memberBudget(snapshot.budget, snapshot.members),
     tokensObserved: snapshot.budget.tokensObserved,
-    tokenBudget: snapshot.budget.tokenBudget,
+    tokenBudget: budget.tokenBudget,
     messagesSpent: snapshot.budget.messagesSpent,
     maxMessages: snapshot.budget.maxMessages,
     messages: snapshot.recentMessages.length,
@@ -2228,9 +2567,10 @@ function buildCopySummary(snapshot               , result            )         {
   if (result.teamExecution.cancelledTasks > 0) {
     lines.push(`已合并/已撤销：${result.teamExecution.cancelledTasks} 项（不计入进度）`)
   }
-  lines.push(
-    `资源：tokens ${formatInt(snapshot.budget.tokensObserved)} / ${formatInt(snapshot.budget.tokenBudget)}（${budget.percentLabel}）· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`,
-  )
+  const tokenSummary = budget.memberTokenBudget
+    ? `最高单人新用量 / 每人上限 ${formatInt(budget.memberTokensUsed ?? 0)} / ${formatInt(budget.memberTokenBudget)}（${budget.percentLabel}，不扣缓存读取）· 全队总量 ${formatInt(budget.tokensObserved)}（含缓存读取）`
+    : `tokens ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}（${budget.percentLabel}）`
+  lines.push(`资源：${tokenSummary}· 消息 ${formatInt(snapshot.budget.messagesSpent)} / ${formatInt(snapshot.budget.maxMessages)}`)
   if (budget.breakdown.hasDetail) {
     lines.push(
       `用量拆分：总处理 ${formatInt(budget.totals.processed)} · 生成 ${formatInt(budget.totals.generated)}（输出 ${formatInt(budget.totals.output)} · 推理 ${formatInt(budget.totals.reasoning)}）· 缓存读取 ${formatInt(budget.totals.cacheRead)}（${formatPercent(budget.breakdown.cacheReadShare ?? 0)}）· 输入 ${formatInt(budget.totals.input)} · 缓存写入 ${formatInt(budget.totals.cacheWrite)}`,
@@ -2335,6 +2675,7 @@ function buildPanelView(
  * not contain (per-request model calls, file reads, team_observe calls, test commands) is marked
  * unavailable with a collection suggestion instead of being fabricated.
  */
+
 
 
 
@@ -2688,7 +3029,8 @@ function buildRunAnalysis(snapshot               , events               = [])   
   const lifetimeTokens = isRecord(latestLate) ? toNum(latestLate.lifetimeTokens, -1) : -1
   const evidence = collectUsageEvidence(ordered)
   const tokensObserved = Math.max(0, toNum(snapshot.budget.tokensObserved))
-  const tokenBudget = Math.max(0, toNum(snapshot.budget.tokenBudget))
+  const cap = memberBudget(snapshot.budget, snapshot.members)
+  const tokenBudget = cap.memberTokenBudget ?? Math.max(0, toNum(snapshot.budget.tokenBudget))
   const breakdownRaw = normalizeBreakdown(snapshot.budget.usage?.breakdown)
   const breakdownSum = breakdownRaw ? breakdownTotal(breakdownRaw) : 0
   const hasBreakdown = !!breakdownRaw && breakdownSum > 0
@@ -2702,12 +3044,13 @@ function buildRunAnalysis(snapshot               , events               = [])   
       }))
     : []
   const totals                    = {
+    ...cap,
     status: hasBreakdown ? "measured" : "unavailable",
     tokensObserved,
     lateTokens: lateTokens >= 0 ? lateTokens : null,
     lifetimeTokens: lifetimeTokens >= 0 ? lifetimeTokens : null,
     tokenBudget,
-    budgetRatio: tokenBudget > 0 ? tokensObserved / tokenBudget : null,
+    budgetRatio: tokenBudget > 0 ? (cap.memberTokensUsed ?? tokensObserved) / tokenBudget : null,
     input: breakdownRaw ? breakdownRaw.input : null,
     output: breakdownRaw ? breakdownRaw.output : null,
     reasoning: breakdownRaw ? breakdownRaw.reasoning : null,
@@ -2754,6 +3097,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
       role: member.role,
       status,
       tokensObserved: tokens,
+      ...(cap.memberTokenBudget && tokens !== null ? { newTokens: newTokens(tokens, breakdown) } : {}),
       share: tokens !== null && tokensObserved > 0 ? tokens / tokensObserved : null,
       breakdown,
       breakdownSource,
@@ -2768,6 +3112,7 @@ function buildRunAnalysis(snapshot               , events               = [])   
       role: "未知成员",
       status: "estimated",
       tokensObserved: sampled.tokens,
+      ...(cap.memberTokenBudget ? { newTokens: newTokens(sampled.tokens, sampled.breakdown) } : {}),
       share: tokensObserved > 0 ? sampled.tokens / tokensObserved : null,
       breakdown: sampled.breakdown,
       breakdownSource: sampled.breakdown ? "usage_events" : null,
@@ -2971,12 +3316,12 @@ function buildRunAnalysis(snapshot               , events               = [])   
         : isTerminalStatus(snapshot.status) ? "该团队未触发预算耗尽，不适用。" : "团队尚未触发预算耗尽，不适用。",
     }
   } else {
-    const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage."))
+    const executable = ordered.filter((event) => event.seq < exhausted.seq && !event.type.startsWith("usage.") && !event.type.startsWith("message."))
     const recent = executable.slice(-5)
     const usageAvailable = evidence.points.length > 0
     const steps                    = recent.map((event, index) => {
       const next = index + 1 < recent.length ? recent[index + 1].seq : exhausted.seq
-      const item = describeEvent(event, snapshot, ordered)
+      const item = describeEvent(event, snapshot, [], snapshot.recentMessages.find((message) => message.id === event.messageID))
       return {
         seq: event.seq,
         at: toNum(event.at),
@@ -3667,7 +4012,7 @@ function summarizeSnapshot(
     eventSeq: snapshot.eventSeq,
     counts: {
       members: snapshot.members.length,
-      online: snapshot.members.filter((m) => m.status !== "offline").length,
+      online: snapshot.members.filter((m) => m.status !== "offline" && m.status !== "unavailable").length,
       tasks: {
         // Same active-task scope as the server's panelScope (cancelled tasks never count).
         total: snapshot.tasks.filter(isActiveTask).length,
@@ -3681,7 +4026,8 @@ function summarizeSnapshot(
       ...(unread !== undefined ? { unread } : {}),
     },
     budget: {
-      tokenBudget: snapshot.budget.tokenBudget,
+      ...memberBudget(snapshot.budget, snapshot.members),
+      tokenBudget: snapshot.budget.memberTokenBudget ?? snapshot.budget.tokenBudget,
       tokensObserved: snapshot.budget.tokensObserved,
       messagesSpent: snapshot.budget.messagesSpent,
       maxMessages: snapshot.budget.maxMessages,
@@ -4499,7 +4845,7 @@ function buildDuplicateTerminal()               {
     status: "completed",
     reason: "all tasks verified",
     reward: 1,
-    goal: goal("复现终态结果重复投递", ["同一团队同一终态只弹一次提示", "历史事件保留以便排查"]),
+    goal: goal("复现终态结果重复投递", ["同一团队同一终态只在面板内提示一次", "历史事件保留以便排查"]),
     manager: { sessionID: MANAGER, agent: "build", model: { providerID: "demo", id: "demo-model" }, createdAt: base, resultDeliveredAt: base + 420 },
     members,
     tasks: [{ id: "t1", title: "唯一任务", status: "verified", owner: "A", createdBy: "A", deps: [], summary: "完成", evidence: "out.txt", verifiedBy: "B", verifyEvidence: "复核通过" }],
@@ -4516,7 +4862,7 @@ function buildDuplicateTerminal()               {
   return {
     id: "duplicate-terminal",
     name: "重复终态投递",
-    description: "同一团队同一结果被投递三次：历史里保留 3 条记录，但用户提示只弹一次；切换页签、重连、重复事件不再弹窗。",
+    description: "同一团队的结果送达三次，历史保留 3 条记录。面板内只提示一次，约 2 秒后自动收起，状态仍可查看。",
     demo: true,
     viewerSessionID: MANAGER,
     teamID,
@@ -4950,6 +5296,82 @@ function buildMergedProgress()               {
   }
 }
 
+// A busy inbox: the last five messages were sent by C. C's earlier incoming requests
+// must remain easy to find, with observations and explicit reads attached to their source.
+function buildReceipts()               {
+  const teamID = "team_demo_receipts"
+  const base = T0 + 1_200_000
+  const ids = ["A", "B", "C", "D", "E"]
+  const tasks              = ["梳理导入规则", "实现批量导入", "复核中文文件名", "检查重复条目", "整理操作说明"].map((title, i) => ({
+    id: `t${i + 1}`, title, status: "open", createdBy: "manager", deps: [],
+  }))
+  const taskIDs = tasks.map((task) => task.id)
+  const objective = "让用户能一次导入多个文件"
+  const events               = []
+  function push(type        , extra                      = {}) {
+    const seq = events.length + 1
+    const at = base + seq * 1000
+    events.push(mkEvent(teamID, seq, at, type, extra))
+    return at
+  }
+  push("team.created", { data: { objective, members: ids } })
+  for (const { id, title } of tasks) push("task.created", { taskID: id, data: { initial: true, actor: "manager", title, deps: [] } })
+  const briefAt = push("team.bootstrapped", { data: { members: ids.length } })
+  const texts = tasks.map(({ title }) => `新增任务：${title}`)
+  const members = ids.map((id) => {
+    const at = push("notice.coalesced", { memberID: id, data: { count: tasks.length, taskIDs, texts, reason: "flush" } })
+    return member(id, `Agent ${id}`, "available", {
+      inbox: [
+        { kind: "brief", at: briefAt, text: `共同目标：${objective}`, ok: true, taskIDs: [] },
+        { kind: "notice", at, text: texts.join("；"), ok: true, taskIDs },
+      ],
+    })
+  })
+  Object.assign(tasks[0], { status: "verified", owner: "C", summary: "列出了允许导入的文件类型", evidence: "格式清单第 2 节", verifiedBy: "A", verifyEvidence: "复核了三类示例" })
+  push("task.claimed", { memberID: "C", taskID: "t1" })
+  push("task.completed", { memberID: "C", taskID: "t1", data: { summary: tasks[0].summary, evidence: tasks[0].evidence } })
+  push("task.verified", { memberID: "A", taskID: "t1", data: { evidence: tasks[0].verifyEvidence } })
+  const intent = "正在核对中文文件名在导入前后是否一致"
+  Object.assign(tasks[2], { status: "claimed", owner: "C" })
+  push("task.claimed", { memberID: "C", taskID: "t3" })
+  const at = push("member.intent", { memberID: "C", taskID: "t3", data: { text: intent } })
+  Object.assign(members[2], { status: "working", currentTask: "t3", currentTaskTitle: tasks[2].title, intent: { text: intent, at, taskID: "t3" } })
+
+  const recentMessages                 = []
+  function broadcast(from        , text        , seq        ) {
+    const to = ids.filter((id) => id !== from)
+    const id = `m${seq}`
+    const refs = ["t3"]
+    const at = push("message", { memberID: from, messageID: id, data: { from, to, performative: "broadcast", refs } })
+    recentMessages.push(msg(id, seq, at, from, to, "broadcast", text, {
+      refs, deliveries: to.map((memberID) => ({ memberID, ok: memberID !== "D" })),
+      readBy: from === "B" ? ["C"] : [],
+    }))
+    for (const recipient of members) if (to.includes(recipient.id) && recipient.id !== "C") recipient.unread++
+  }
+  broadcast("B", "导入样例已准备好。", 7)
+  broadcast("B", "请优先检查包含空格的文件名。", 8)
+  broadcast("B", "请复核中文文件名。先一起导入「会议纪要」和「项目计划」，再打开最近导入记录，逐一比对名称与扩展名。\n如果同名文件被跳过，请保留提示原文和发生顺序。最后附上导入结果截图。", 9)
+  for (const { id, seq } of recentMessages) {
+    push("message.read", { memberID: "C", messageID: id, data: { via: "observe", seq, from: "B" } })
+  }
+  for (const memberID of ["C", "A"]) {
+    for (const { id, seq } of recentMessages) push("message.observed", { memberID, messageID: id, data: { seq, from: "B" } })
+  }
+  for (const [i, text] of ["已开始复核。", "两个文件都能导入。", "中文名称匹配。", "空格已保留。", "正在整理截图。"].entries()) broadcast("C", text, 10 + i)
+  const snapshot = finish(teamID, events, {
+    status: "running", goal: goal(objective, ["文件名保持原样", "重复文件给出提示"]),
+    manager: { sessionID: MANAGER, createdAt: base, ongoing: true },
+    members, tasks, recentMessages,
+    budget: { tokenBudget: 200_000, tokensObserved: 0, messagesSpent: 14, maxMessages: 200 },
+    fileLocks: [], overlaps: [], world: { intents: [], overlaps: [] }, independentAcceptance: [], createdAt: base,
+  })
+  return {
+    id: "receipts", name: "广播与收件详情", description: "点 Agent C 查看工作与收件，展开原广播核对每位收件人的状态。",
+    demo: true, viewerSessionID: MANAGER, teamID, snapshot, events,
+  }
+}
+
 // ------------------------------------------------------------------ exports
 
 const PANEL_FIXTURES                 = [
@@ -4966,6 +5388,7 @@ const PANEL_FIXTURES                 = [
   buildForbidden(),
   buildForeign(),
   buildMergedProgress(),
+  buildReceipts(),
 ]
 
 
@@ -5014,7 +5437,7 @@ const DEMO_SCENARIOS                 = [
   {
     id: "duplicate-terminal",
     name: "5 · 重复终态投递",
-    description: "同一终态送达三次：历史保留，用户提示只弹一次。",
+    description: "同一终态送达三次：保留全部历史，仅显示一次短暂的行内提示。",
     fixtureIds: ["duplicate-terminal"],
     viewerSessionID: MANAGER,
   },
@@ -5054,6 +5477,13 @@ const DEMO_SCENARIOS                 = [
     fixtureIds: ["merged-progress"],
     viewerSessionID: MANAGER,
   },
+  {
+    id: "receipts",
+    name: "11 · 广播与收件详情",
+    description: "点 Agent C 查看当前工作、交付与收件。展开「请复核中文文件名」核对全文、关联任务及四人的不同状态。",
+    fixtureIds: ["receipts"],
+    viewerSessionID: MANAGER,
+  },
 ]
 
 function getFixture(id        )                           {
@@ -5068,16 +5498,15 @@ return { DEMO_SCENARIOS, PANEL_FIXTURES, T0, getFixture, getScenario }
 })
 __define("state/controller", () => {
 /**
- * Harmes panel controller — host-agnostic state machine behind the read-only panel.
+ * Harmes panel controller — host-agnostic state machine behind the team panel.
  *
  * The controller owns one session's view of the data source (real RPC adapter or fixture
  * adapter), the snapshot + incremental event sync, terminal-notice dedupe and the small amount
- * of UI state (tab, filters, selection). It never calls a model, never mutates a team and never
- * polls: every refresh is either triggered by a live event that exposed a gap/unknown type, by
- * a reconnect, or by an explicit user action.
+ * of UI state (screen, filters, selection). Only addTask can publish work, after explicit
+ * confirmation in the manager session. Reads, navigation and reconnects never issue writes.
  */
 
-const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("model")
+const { EventStreamSync, isTerminalStatus, normalizeEvent, TerminalNoticeTracker, buildPanelView } = __require("model")
 /** Single-main-panel + drilldown screens; there are no top tabs in this design. */
 
 
@@ -5130,6 +5559,31 @@ const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("mo
 
 
 
+/** Kept separate from the read adapter so fixtures and the status indicator have no writer. */
+
+
+
+
+
+
+
+const taskErrors                         = {
+  invalid_task: "请检查任务标题。",
+  invalid_input: "请检查任务标题。",
+  team_not_found: "找不到这个团队，请刷新面板。",
+  team_not_running: "团队已暂停或结束，请刷新面板。",
+  team_not_ongoing: "仅持续团队可以追加任务。",
+  not_team_manager: "请在创建团队的管理器会话操作。",
+  panel_forbidden: "当前会话无权发布任务。",
+  verification_task_not_needed: "已有任务等待互验，请让队友直接验证。",
+  budget_exhausted: "团队预算已用尽。",
+  budget_wrap_up: "剩余预算仅用于收尾，不能发布新任务。",
+}
+
+
+
+
+
 
 
 
@@ -5144,6 +5598,8 @@ const { EventStreamSync, TerminalNoticeTracker, buildPanelView } = __require("mo
 
 class PanelController {
           source
+          publisher
+          addingTask = false
           demo
           now
           onChange
@@ -5159,6 +5615,7 @@ class PanelController {
           phase        = "idle"
           scopeTeams                     = []
           teamID                = null
+          manuallySelected = false
           snapshot                       = null
           view                   = null
           sync                         = null
@@ -5174,9 +5631,10 @@ class PanelController {
           refreshError
           probeForbidden
           screen             = "home"
-          stack               = []
+          stack                                                   = []
           selectedTaskID                = null
           taskDetailOpen = false
+          taskFromLink = false
           selectedMemberID                = null
           taskOwnerFilter = "all"
           taskHintsOnly = false
@@ -5184,11 +5642,13 @@ class PanelController {
           showDependencyGraph = false
           objectiveExpanded = false
           expandedActivityKey                = null
+          focusedActivityKey                = null
           activityMember = "all"
           activityKind                       = "all"
           activityTaskID                = null
           showUsageSamples = false
           notice                        = null
+          noticeTimer
           lastRefreshAt = 0
           eventsTruncated = false
           historyFloor = 0
@@ -5199,6 +5659,7 @@ class PanelController {
 
   constructor(options                        ) {
     this.source = options.source
+    this.publisher = options.publisher
     this.demo = options.demo === true
     this.now = options.now ?? (() => Date.now())
     this.onChange = options.onChange
@@ -5243,11 +5704,26 @@ class PanelController {
       ...(this.errorMessage !== undefined ? { errorMessage: this.errorMessage } : {}),
       ...(this.refreshError !== undefined ? { refreshError: this.refreshError } : {}),
       ...(this.probeForbidden !== undefined ? { probeForbidden: this.probeForbidden } : {}),
-      screen: this.screen,
-      stack: [...this.stack],
+      ...this.navigationState(),
+      stack: this.stack.map((frame) => frame.screen),
       clock,
+      notice: this.notice,
+      lastRefreshAt: this.lastRefreshAt,
+      eventsTruncated: this.eventsTruncated,
+      historyFloor: this.historyFloor,
+      revision: this.revision,
+      addingTask: this.addingTask,
+      addTaskBlockedReason: this.addTaskBlockedReason(),
+    }
+  }
+
+  /** Only navigation fields travel back in time; team data stays live. */
+          navigationState() {
+    return {
+      screen: this.screen,
       selectedTaskID: this.selectedTaskID,
       taskDetailOpen: this.taskDetailOpen,
+      taskFromLink: this.taskFromLink,
       selectedMemberID: this.selectedMemberID,
       taskOwnerFilter: this.taskOwnerFilter,
       taskHintsOnly: this.taskHintsOnly,
@@ -5255,15 +5731,11 @@ class PanelController {
       showDependencyGraph: this.showDependencyGraph,
       objectiveExpanded: this.objectiveExpanded,
       expandedActivityKey: this.expandedActivityKey,
+      focusedActivityKey: this.focusedActivityKey,
       activityMember: this.activityMember,
       activityKind: this.activityKind,
       activityTaskID: this.activityTaskID,
       showUsageSamples: this.showUsageSamples,
-      notice: this.notice,
-      lastRefreshAt: this.lastRefreshAt,
-      eventsTruncated: this.eventsTruncated,
-      historyFloor: this.historyFloor,
-      revision: this.revision,
     }
   }
 
@@ -5278,11 +5750,20 @@ class PanelController {
     this.onChange?.()
   }
 
+  /** A pending history read may still own a batch when the user changes team or session. */
+          nextLoad()         {
+    this.addingTask = false
+    this.batch = 0
+    this.dirty = false
+    return ++this.loadToken
+  }
+
           beginBatch()       {
     this.batch += 1
   }
 
-          endBatch()       {
+          endBatch(token        )       {
+    if (token !== this.loadToken) return
     this.batch = Math.max(0, this.batch - 1)
     if (this.batch === 0 && this.dirty) {
       this.dirty = false
@@ -5305,7 +5786,8 @@ class PanelController {
   }
 
           resetForSession(sessionID        )       {
-    this.loadToken += 1
+    this.nextLoad()
+    this.manuallySelected = false
     this.sessionID = sessionID
     this.phase = "idle"
     this.scopeTeams = []
@@ -5334,7 +5816,7 @@ class PanelController {
     this.activityKind = "all"
     this.activityTaskID = null
     this.showUsageSamples = false
-    this.notice = null
+    this.clearNotice()
     this.lastRefreshAt = 0
     this.eventsTruncated = false
     this.historyFloor = 0
@@ -5344,36 +5826,22 @@ class PanelController {
           clearSelectionState()       {
     this.selectedTaskID = null
     this.taskDetailOpen = false
+    this.taskFromLink = false
     this.selectedMemberID = null
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.objectiveExpanded = false
   }
 
   /** Releases data when the panel closes; a later open reloads from scratch. */
   release()       {
-    this.loadToken += 1
-    this.snapshot = null
-    this.view = null
-    this.sync = null
-    this.historyEvents = []
-    this.liveEvents = []
-    this.notice = null
-    this.teamID = null
-    this.phase = "idle"
-    this.loading = false
-    this.refreshing = false
-    this.refreshQueued = false
-    this.screen = "home"
-    this.stack = []
-    this.clearSelectionState()
-    this.activityTaskID = null
-    this.eventsTruncated = false
+    this.resetForSession("")
   }
 
   // ------------------------------------------------------------------ loading
 
           async loadScope(preferredTeamID         )                {
-    const token = ++this.loadToken
+    const token = this.nextLoad()
     const result = await this.source.scope()
     if (result.status === "stale" || token !== this.loadToken) return
     if (result.status === "forbidden") {
@@ -5390,6 +5858,7 @@ class PanelController {
       this.touch()
       return
     }
+    this.errorMessage = undefined
     this.scopeTeams = result.data.teams
     if (this.probeTeamID) void this.probePermission(token, this.probeTeamID)
     if (result.data.teams.length === 0) {
@@ -5424,7 +5893,7 @@ class PanelController {
   }
 
   async loadTeam(teamID        )                {
-    const token = ++this.loadToken
+    const token = this.nextLoad()
     this.teamID = teamID
     this.snapshot = null
     this.view = null
@@ -5442,7 +5911,7 @@ class PanelController {
     this.taskStatusFilter = "all"
     this.showDependencyGraph = false
     this.showUsageSamples = false
-    this.notice = null
+    this.clearNotice()
     this.eventsTruncated = false
     this.historyFloor = 0
     this.forbiddenMessage = undefined
@@ -5476,12 +5945,19 @@ class PanelController {
     this.phase = "ready"
     this.loading = false
     this.lastRefreshAt = this.now()
-    this.observeTerminal(snapshot)
+    // A member's own session opens their work directly. Back still leads to team home.
+    const access = this.scopeTeams.find((team) => team.teamID === teamID)
+    if (access?.role === "member" && access.memberID && snapshot.members.some((m) => m.id === access.memberID)) {
+      this.pushScreen("member")
+      this.selectedMemberID = access.memberID
+    }
+    // Opening an already finished team is a history read. Only fixtures preview the alert.
+    if (this.demo) this.observeTerminal(snapshot)
     this.beginBatch()
     try {
       await this.loadHistory(token, teamID, snapshot.eventSeq)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token !== this.loadToken) return
     this.recompute()
@@ -5536,29 +6012,50 @@ class PanelController {
     this.view = buildPanelView(this.snapshot, this.allEvents(), filter)
   }
 
-  /** Applies one live event envelope (`rpc.harmes.team.event`). Ignores other teams. */
+  /** Discover new teams through session scope before loading any of their data. */
   receiveEvent(raw         )       {
+    const event = !this.demo && this.phase !== "idle" ? normalizeEvent(raw) : null
+    if (event && (event.type === "team.created" || event.type === "team.bootstrapped") &&
+        event.teamID !== this.teamID && !this.scopeTeams.some((team) => team.teamID === event.teamID)) {
+      const token = this.loadToken
+      void this.source.scope().then((result) => {
+        if (token !== this.loadToken || result.status !== "ok" || result.data.sessionID !== this.sessionID) return
+        if (!result.data.teams.some((team) => team.teamID === event.teamID)) return
+        this.scopeTeams = result.data.teams
+        if (this.phase === "empty" || (this.phase === "error" && !this.teamID) ||
+            (!this.manuallySelected && this.screen === "home" && this.snapshot && isTerminalStatus(this.snapshot.status))) {
+          return this.loadTeam(event.teamID)
+        }
+        this.touch()
+      })
+      return
+    }
     if (!this.sync) return
     const res = this.sync.receive(raw)
+    // A pending gap can keep needsRefresh true even for duplicates replayed by loadHistory.
+    if (!res.accepted.length && !res.outOfOrder) return
     if (res.accepted.length > 0) {
       this.liveEvents.push(...res.accepted)
       if (this.liveEvents.length > this.historyLimit * 2) this.liveEvents = this.liveEvents.slice(-this.historyLimit)
       this.recompute()
       this.touch()
     }
-    if (res.needsRefresh) this.scheduleRefresh()
+    if (res.needsRefresh || (!this.demo && res.accepted.length > 0)) this.scheduleRefresh()
   }
 
-  /** Coalesces gap / unknown-event / reconnect refreshes into one snapshot fetch at a time. */
+  /** Coalesce live changes into one snapshot fetch at a time, with at most one queued follow-up. */
           scheduleRefresh()       {
-    if (!this.sync || !this.snapshot) return
+    const sync = this.sync
+    if (!sync || !this.snapshot) return
     if (this.refreshing) {
       this.refreshQueued = true
       return
     }
-    if (!this.sync.requestRefresh()) return
+    if (!sync.requestRefresh()) return
     this.refreshing = true
     void this.refreshSnapshot().finally(() => {
+      if (this.sync !== sync) return
+      sync.refreshRequested = false
       this.refreshing = false
       if (this.refreshQueued) {
         this.refreshQueued = false
@@ -5576,9 +6073,12 @@ class PanelController {
     if (res.status === "forbidden") {
       this.phase = "forbidden"
       this.forbiddenMessage = res.message
+      this.clearNotice()
       this.snapshot = null
       this.view = null
       this.sync = null
+      this.refreshing = false
+      this.refreshQueued = false
       this.touch()
       return
     }
@@ -5587,6 +6087,7 @@ class PanelController {
       this.touch()
       return
     }
+    const previous = this.snapshot
     const snapshot = res.data.snapshot
     this.snapshot = snapshot
     const drained = this.sync.applySnapshot(snapshot)
@@ -5596,12 +6097,12 @@ class PanelController {
     this.liveEvents = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
     this.lastRefreshAt = this.now()
     this.refreshError = undefined
-    this.observeTerminal(snapshot)
+    if (previous?.status !== snapshot.status) this.observeTerminal(snapshot)
     this.beginBatch()
     try {
       await this.loadHistory(token, teamID, snapshot.eventSeq)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token !== this.loadToken || this.teamID !== teamID) return
     this.recompute()
@@ -5633,7 +6134,9 @@ class PanelController {
     if (this.sync) this.sync.markStale(!connected)
     this.stale = !connected && this.snapshot !== null
     this.touch()
-    if (connected && wasOffline && this.teamID && this.phase === "ready") void this.resync()
+    if (!connected || !wasOffline) return
+    if (this.teamID && this.phase === "ready") void this.resync()
+    else if (!this.loading && (this.phase === "error" || this.phase === "empty")) void this.refresh()
   }
 
   async resync()                {
@@ -5645,18 +6148,18 @@ class PanelController {
       await this.refreshSnapshot()
       if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token === this.loadToken && this.teamID === teamID) {
       this.recompute()
       this.touch()
+      void this.refreshScopeQuietly(token)
     }
-    void this.refreshScopeQuietly()
   }
 
-          async refreshScopeQuietly()                {
+          async refreshScopeQuietly(token        )                {
     const result                                                              = await this.source.scope()
-    if (result.status !== "ok" || result.data.sessionID !== this.sessionID) return
+    if (token !== this.loadToken || result.status !== "ok" || result.data.sessionID !== this.sessionID) return
     this.scopeTeams = result.data.teams
     this.touch()
   }
@@ -5675,15 +6178,16 @@ class PanelController {
     this.loading = true
     this.refreshError = undefined
     this.touch()
-    void this.refreshScopeQuietly()
+    void this.refreshScopeQuietly(token)
     this.beginBatch()
     try {
       await this.refreshSnapshot()
       if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
-    if (token === this.loadToken && this.teamID === teamID) this.recompute()
+    if (token !== this.loadToken || this.teamID !== teamID) return
+    this.recompute()
     this.loading = false
     this.touch()
   }
@@ -5691,35 +6195,115 @@ class PanelController {
   // ------------------------------------------------------------------ terminal notice
 
           observeTerminal(snapshot               )       {
+    this.clearNotice()
     const fresh = this.notices.observe(snapshot)
-    if (fresh) {
-      this.notice = fresh
-      this.notify?.(fresh)
-      this.onNoticeKeys?.(this.notices.keys())
-      return
-    }
-    if (this.notice && this.notice.teamID !== snapshot.teamID) this.notice = null
+    if (!fresh) return
+    this.notice = fresh
+    this.noticeTimer = setTimeout(() => {
+      // A callback already queued before cancellation must not dismiss a newer team's notice.
+      if (this.notice === fresh) this.dismissNotice()
+    }, 2000)
+    this.notify?.(fresh)
+    this.onNoticeKeys?.(this.notices.keys())
+  }
+
+          clearNotice()       {
+    if (this.noticeTimer !== undefined) clearTimeout(this.noticeTimer)
+    this.noticeTimer = undefined
+    this.notice = null
   }
 
   dismissNotice()       {
     if (!this.notice) return
     this.notices.dismiss(this.notice.key)
-    this.notice = null
-    this.onNoticeKeys?.(this.notices.keys())
+    this.clearNotice()
     this.touch()
   }
 
   // ------------------------------------------------------------------ user actions
 
+          addTaskBlockedReason()                     {
+    const snapshot = this.snapshot
+    if (this.demo) return "演示数据仅供查看。"
+    if (this.phase !== "ready" || !snapshot || !this.teamID || this.teamID !== snapshot.teamID ||
+        !this.sessionID || this.source.sessionID() !== this.sessionID) return "请等待团队数据载入。"
+    const access = this.scopeTeams.find((team) => team.teamID === this.teamID)
+    if (access?.role !== "manager") return "仅创建团队的管理器会话可新增任务。"
+    if (snapshot.status === "paused") return "团队已暂停，恢复后可新增任务。"
+    if (snapshot.status !== "running") return "团队未在运行，无法新增任务。"
+    if (snapshot.manager?.ongoing !== true) return "仅持续团队可新增任务。"
+    if (this.connection !== "connected" || this.stale) return "连接恢复后才能新增任务。"
+    if (this.loading || this.refreshError) return "请刷新团队状态后再新增任务。"
+    if (snapshot.canAddTask === false) return "团队当前无法新增任务，请检查剩余预算。"
+    if (snapshot.canAddTask !== true || !this.publisher?.canWrite(this.sessionID)) return "当前会话仅可查看团队。"
+    return undefined
+  }
+
+  /** Capture the originating frame. A delayed click or prompt must never target another team. */
+  async addTask(sessionID        , teamID        )                {
+    const publisher = this.publisher
+    const token = this.loadToken
+    const current = () => token === this.loadToken && sessionID === this.sessionID && teamID === this.teamID
+    if (!publisher || this.addingTask || !current() || this.addTaskBlockedReason()) return
+    this.addingTask = true
+    this.touch()
+    let submitted = false
+    const uncertain = "请刷新任务列表，核对后再决定是否重新发布。"
+    try {
+      const input = await publisher.prompt(teamID)
+      if (!current() || input == null) return
+      const title = input.trim()
+      const reason = this.addTaskBlockedReason()
+      if (reason || !title) {
+        publisher.report(false, "未发布任务", reason ?? "任务标题不能为空。")
+        return
+      }
+      submitted = true
+      const response = await publisher.publish({ sessionID, teamID, title })
+      if (!current()) return
+      const result = response
+      if (result?.ok !== true || result.teamID !== teamID || typeof result.taskID !== "string" || !result.taskID) {
+        const code = result?.error?.code
+        const message = typeof code === "string" && Object.hasOwn(taskErrors, code) ? taskErrors[code] : undefined
+        publisher.report(false, message ? "未发布任务" : "暂无法确认发布结果", message ?? uncertain)
+        return
+      }
+      const taskID = result.taskID
+      // Invalidate any earlier reads started by the task.created event. Retry reads only.
+      try {
+        await this.refresh()
+      } catch {
+        if (current()) this.loading = false
+      }
+      if (!current()) return
+      if (this.snapshot?.tasks.some((task) => task.id === taskID)) {
+        this.openTask(taskID)
+        this.clearTaskFilters()
+        publisher.report(true, "任务已发布", "已加入原团队，由成员自主认领。")
+      } else {
+        publisher.report(true, "任务已发布", "暂未同步任务详情，请刷新查看，无需重复发布。")
+      }
+    } catch {
+      if (current()) publisher.report(false, submitted ? "暂无法确认发布结果" : "未发布任务",
+        submitted ? uncertain : "无法打开输入框，请稍后再试。")
+    } finally {
+      if (current()) {
+        this.addingTask = false
+        this.touch()
+      }
+    }
+  }
+
   async switchTeam(teamID        )                {
     if (!teamID || teamID === this.teamID) return
     if (!this.scopeTeams.some((team) => team.teamID === teamID)) return
+    this.manuallySelected = true
     await this.loadTeam(teamID)
   }
 
           pushScreen(next            )       {
     if (this.screen === next) return
-    this.stack.push(this.screen)
+    this.stack.push(this.navigationState())
     this.screen = next
   }
 
@@ -5730,19 +6314,16 @@ class PanelController {
     this.stack = []
     this.selectedMemberID = null
     this.taskDetailOpen = false
+    this.taskFromLink = false
     this.touch()
   }
 
   /** Pops one drilldown screen; the home screen is the floor. */
   back()       {
-    const prev = this.stack.pop() ?? "home"
-    this.screen = prev
-    if (prev === "home") {
-      this.selectedMemberID = null
-      this.taskDetailOpen = false
-    } else if (prev !== "tasks") {
-      this.taskDetailOpen = false
-    }
+    const prev = this.stack.pop()
+    if (!prev) return this.goHome()
+    Object.assign(this, prev)
+    this.recompute()
     this.touch()
   }
 
@@ -5751,12 +6332,14 @@ class PanelController {
     if (this.selectedTaskID === taskID && this.taskDetailOpen === (taskID !== null)) return
     this.selectedTaskID = taskID
     this.taskDetailOpen = taskID !== null
+    this.taskFromLink = false
     this.touch()
   }
 
-  /** Leaves the task detail on narrow layouts while keeping the selected task highlighted. */
+  /** Linked details return to their source; list selections stay highlighted on narrow layouts. */
   closeTaskDetail()       {
     if (!this.taskDetailOpen) return
+    if (this.taskFromLink) return this.back()
     this.taskDetailOpen = false
     this.touch()
   }
@@ -5764,20 +6347,24 @@ class PanelController {
   /** Opens a task's detail screen from anywhere (member, activity, attention item). */
   openTask(taskID        )       {
     if (this.snapshot && !this.snapshot.tasks.some((task) => task.id === taskID)) return
+    // Home task cards lead into the list. Following dependencies keeps the original entry point.
+    const fromLink = this.screen === "tasks" ? this.taskFromLink : this.screen !== "home"
+    this.pushScreen("tasks")
+    this.taskFromLink = fromLink
     this.selectedTaskID = taskID
     this.taskDetailOpen = true
-    this.pushScreen("tasks")
     this.touch()
   }
 
   /** Opens the full task list from home/footer with filters reset (member links set their own). */
   openTasks()       {
+    this.pushScreen("tasks")
+    this.taskFromLink = false
     this.selectedTaskID = null
     this.taskDetailOpen = false
     this.taskOwnerFilter = "all"
     this.taskStatusFilter = "all"
     this.taskHintsOnly = false
-    this.pushScreen("tasks")
     this.touch()
   }
 
@@ -5785,44 +6372,52 @@ class PanelController {
   openMember(memberID        )       {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
     if (this.screen === "member" && this.selectedMemberID === memberID) return
+    if (this.screen === "member") this.stack.push(this.navigationState())
+    else this.pushScreen("member")
     this.selectedMemberID = memberID
-    if (this.screen !== "member") this.stack.push(this.screen)
-    this.screen = "member"
     this.touch()
   }
 
   /** Opens the task list filtered to one member's tasks. */
   openMemberTasks(memberID        )       {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.pushScreen("tasks")
+    this.taskFromLink = false
     this.taskOwnerFilter = memberID
     this.taskStatusFilter = "all"
     this.taskHintsOnly = false
     this.selectedTaskID = null
     this.taskDetailOpen = false
-    this.pushScreen("tasks")
     this.touch()
   }
 
   /** Opens the full activity screen with no filters. */
   openActivity()       {
+    this.openActivityItem("")
+  }
+
+  /** A link opens the full feed with the target expanded and brought to the top. */
+  openActivityItem(key        )       {
+    if (this.screen === "activity" && key) this.stack.push(this.navigationState())
+    this.pushScreen("activity")
     this.activityMember = "all"
     this.activityKind = "all"
     this.activityTaskID = null
-    this.expandedActivityKey = null
+    this.focusedActivityKey = this.expandedActivityKey = key || null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 
   /** Opens the activity feed filtered to messages this member sent or received. */
   openMemberActivity(memberID        )       {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.pushScreen("activity")
     this.activityMember = memberID
     this.activityKind = "all"
     this.activityTaskID = null
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 
@@ -5855,6 +6450,7 @@ class PanelController {
     const next = this.expandedActivityKey === key ? null : key
     if (next === this.expandedActivityKey) return
     this.expandedActivityKey = next
+    this.focusedActivityKey = null
     this.touch()
   }
 
@@ -5897,6 +6493,7 @@ class PanelController {
 
   setActivityMember(memberID        )       {
     if (this.activityMember === memberID) return
+    this.focusedActivityKey = null
     this.activityMember = memberID
     this.recompute()
     this.touch()
@@ -5904,6 +6501,7 @@ class PanelController {
 
   setActivityKind(kind                      )       {
     if (this.activityKind === kind) return
+    this.focusedActivityKey = null
     this.activityKind = kind
     this.recompute()
     this.touch()
@@ -5911,12 +6509,14 @@ class PanelController {
 
   setActivityTask(taskID               )       {
     if (this.activityTaskID === taskID) return
+    this.focusedActivityKey = null
     this.activityTaskID = taskID
     this.recompute()
     this.touch()
   }
 
   toggleUsageSamples()       {
+    this.focusedActivityKey = null
     this.showUsageSamples = !this.showUsageSamples
     this.recompute()
     this.touch()
@@ -5924,7 +6524,8 @@ class PanelController {
 
   /** Clears member/kind/task filters on the activity screen. */
   clearActivityFilters()       {
-    if (this.activityMember === "all" && this.activityKind === "all" && this.activityTaskID === null) return
+    if (!this.focusedActivityKey && this.activityMember === "all" && this.activityKind === "all" && this.activityTaskID === null) return
+    this.focusedActivityKey = null
     this.activityMember = "all"
     this.activityKind = "all"
     this.activityTaskID = null
@@ -5945,12 +6546,13 @@ class PanelController {
         else this.openTasks()
         return
       case "activity":
+        this.pushScreen("activity")
         this.activityMember = "all"
         this.activityKind = "all"
         this.activityTaskID = target.id && target.id !== "budget" ? target.id : null
         this.expandedActivityKey = null
+        this.focusedActivityKey = null
         this.recompute()
-        this.pushScreen("activity")
         this.touch()
         return
       case "resources":
@@ -5974,12 +6576,13 @@ class PanelController {
 
   /** Opens the activity timeline filtered to one task (from the task detail). */
   showTaskActivity(taskID        )       {
+    this.pushScreen("activity")
     this.activityTaskID = taskID
     this.activityMember = "all"
     this.activityKind = "all"
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 
@@ -5991,6 +6594,8 @@ class PanelController {
 return { PanelController }
 })
 __define("views/types", () => {
+
+
 
 
 
@@ -6287,10 +6892,21 @@ function issueSubtitle(item               , memberCount        , offlineCount   
   }
 }
 
+function memberUsageLabel(used                    , cap        )         {
+  return `新用量 ${used === undefined ? "暂无记录" : formatInt(used)} / ${formatInt(cap)}`
+}
+
+function teamTotalLabel(tokens        )         {
+  return `全队总量（含缓存读取）${formatInt(tokens)} tokens`
+}
+
 /** Budget numbers used in the footer and resource summaries. */
 function budgetHeadline(ctx               )         {
   const budget = ctx.state.view?.overview.budget
   if (!budget) return "—"
+  if (budget.memberTokenBudget !== undefined) {
+    return `单人最高${memberUsageLabel(budget.memberTokensUsed, budget.memberTokenBudget)} · ${budget.percentLabel}`
+  }
   return `${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}`
 }
 
@@ -6312,7 +6928,37 @@ function percentText(share                           )         {
   return formatPercent(share)
 }
 
-return { DETAIL_STACK_BELOW, badge, bodyText, budgetHeadline, chevron, divider, emptyLine, inlinePress, issueSubtitle, keyValue, metaText, navRow, percentText, sectionLabel, severityLabel, softBlock, splitHeadline, statusDot, toneBadgeVariant, toneColor, truncate }
+return { DETAIL_STACK_BELOW, badge, bodyText, budgetHeadline, chevron, divider, emptyLine, inlinePress, issueSubtitle, keyValue, memberUsageLabel, metaText, navRow, percentText, sectionLabel, severityLabel, softBlock, splitHeadline, statusDot, teamTotalLabel, toneBadgeVariant, toneColor, truncate }
+})
+__define("views/add-task", () => {
+
+
+
+function canAddTask(ctx               , snapshot               )          {
+  const { state, requestedSessionID, actions } = ctx
+  return !!actions.addTask && state.teamID === snapshot.teamID && state.sessionID === requestedSessionID &&
+    !state.demo && snapshot.canAddTask === true && !state.addTaskBlockedReason && !state.addingTask
+}
+
+/** Only an authorized, connected manager gets an actionable control. */
+function renderAddTask(ctx               , snapshot               )           {
+  const { state, view, ui, actions } = ctx
+  if (state.demo) return []
+  if (!canAddTask(ctx, snapshot)) {
+    const text = state.addingTask ? "正在新增任务…" : state.addTaskBlockedReason
+    return text ? [ui.text(text, { size: 12, color: "text-weak", wrap: true })] : []
+  }
+  return [ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
+    ui.button({
+      text: "新增任务", variant: "primary", label: "新增任务",
+      help: "向当前团队发布开放任务，由成员自主认领。",
+      onPress: view.Handler(() => actions.addTask?.(state.sessionID, snapshot.teamID)),
+    }),
+    ui.text("由团队成员自主认领", { size: 12, color: "text-weak", wrap: true }),
+  ])]
+}
+
+return { canAddTask, renderAddTask }
 })
 __define("views/budget", () => {
 /**
@@ -6322,19 +6968,23 @@ __define("views/budget", () => {
  */
 
 const { formatInt, formatPercent } = __require("model")
-const { badge, divider, emptyLine, keyValue, metaText, sectionLabel, toneColor } = __require("views/shared")
+const { badge, divider, emptyLine, keyValue, metaText, sectionLabel, teamTotalLabel, toneColor } = __require("views/shared")
 function renderBudgetDetails(ctx               , budget            , _options                        = {})           {
   const { ui } = ctx
   const narrow = ctx.width < 480
   const budgetTone = budget.tone === "accent" ? "accent" : budget.tone === "neutral" ? "neutral" : budget.tone
   const nodes           = []
+  const perMember = budget.memberTokenBudget !== undefined
+  const label = perMember ? "单人最高新用量 / 每人上限" : "Token 预算"
+  const amount = `${formatInt(budget.memberTokensUsed ?? budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}`
+  if (perMember) nodes.push(sectionLabel(ui, label))
 
   // Headline numbers + bar. When over budget the bar fills, but the label keeps 200,308 / 200,000.
   nodes.push(
     ui.row(
       { w: "full", align: "center", gap: 8, wrap: true },
       [
-        ui.text(`${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens`, {
+        ui.text(`${amount} tokens`, {
           size: 14,
           weight: "semibold",
           color: toneColor(budgetTone),
@@ -6352,14 +7002,14 @@ function renderBudgetDetails(ctx               , budget            , _options   
       max: budget.barMax,
       tone: budget.tone,
       height: 6,
-      label: `Token 预算 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}`,
+      label: `${label} ${amount}`,
     }),
   )
   if (budget.overBy > 0) {
     nodes.push(
       emptyLine(
         ui,
-        `进度条在 100% 处填满，真实用量为 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}（${budget.percentLabel}），超额 ${formatInt(budget.overBy)}。`,
+        `进度条在 100% 处填满，真实用量为 ${amount}（${budget.percentLabel}），超额 ${formatInt(budget.overBy)}。`,
       ),
     )
   }
@@ -6378,6 +7028,10 @@ function renderBudgetDetails(ctx               , budget            , _options   
     nodes.push(keyValue(ui, "耗尽触发", budget.exhaustion.label))
   }
   nodes.push(keyValue(ui, "消息条数", messagesText))
+  if (perMember) {
+    nodes.push(metaText(ui, "每人独立计量。新用量扣除已知的缓存读取，包含缓存写入和推理。", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(budget.tokensObserved), { wrap: true }))
+  }
 
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "用量拆分（观测增长）"))
@@ -6465,17 +7119,11 @@ __define("views/home", () => {
  */
 
 const { activityPlainText, formatClock, formatCompactTokens, formatDuration, formatInt, formatPercent, formatRelativeTime, isActiveTask, statusView, taskStatusView } = __require("model")
-const { chevron, divider, emptyLine, inlinePress, issueSubtitle, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
+const { canAddTask, renderAddTask } = __require("views/add-task")
+const { memberTaskLine } = __require("views/member")
+const { chevron, divider, emptyLine, inlinePress, issueSubtitle, memberUsageLabel, metaText, navRow, sectionLabel, teamTotalLabel, toneColor, truncate } = __require("views/shared")
 function statusText(status        , statusLabel        )         {
   return status === "running" ? "正在运行" : statusLabel
-}
-
-function memberTaskLine(member            )         {
-  const task = member.currentTaskTitle || member.currentTask
-  if (member.status === "working") return task ? `正在${task}` : "正在工作"
-  if (member.offline) return task ? `离线 · ${task}` : "离线"
-  if (task) return `当前任务：${task}`
-  return "等待任务"
 }
 
 function objectiveHeader(ctx               , overview              , meta        )         {
@@ -6631,7 +7279,7 @@ function terminalMeta(ctx               , snapshot               )         {
 
 function renderHome(ctx               , snapshot               , overview              , result            )           {
   const status = overview.terminal ? terminalMeta(ctx, snapshot) : statusText(overview.status, overview.statusLabel)
-  const meta = `${overview.members.length} 名成员 · ${status} · 只读`
+  const meta = `${overview.members.length} 名成员 · ${status}${canAddTask(ctx, snapshot) ? "" : " · 只读"}`
   const head = [objectiveHeader(ctx, overview, meta)]
   const switcher = teamSwitcher(ctx, overview)
   if (switcher) head.push(switcher)
@@ -6655,7 +7303,7 @@ function progressHeading(ctx               , { tasks }              )         {
 
 function renderActiveHome(ctx               , snapshot               , overview              , head          )           {
   const { ui, actions, state } = ctx
-  const nodes           = [...head]
+  const nodes           = [...head, ...renderAddTask(ctx, snapshot)]
 
   if (overview.status === "finalizing") {
     nodes.push(...settlementRows(ctx))
@@ -6674,15 +7322,20 @@ function renderActiveHome(ctx               , snapshot               , overview 
   }
 
   nodes.push(...issuesSection(ctx, overview, false))
+  const cap = overview.budget.memberTokenBudget
   nodes.push(sectionLabel(ui, "成员"))
+  if (cap !== undefined) {
+    nodes.push(metaText(ui, "每人新用量 / 上限（不计缓存读取）", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(overview.budget.tokensObserved), { wrap: true }))
+  }
   if (overview.members.length === 0) {
     nodes.push(emptyLine(ui, "团队尚未创建成员。"))
   } else {
     for (const member of overview.members) {
-      const taskLine = memberTaskLine(member)
+      const taskLine = memberTaskLine(member, snapshot)
       nodes.push(
         navRow(ctx, {
-          label: `${member.name}，${member.statusLabel}，${taskLine}`,
+          label: `${member.name}，${taskLine}`,
           onPress: () => actions.openMember(member.id),
           align: "start",
           py: 6,
@@ -6690,9 +7343,10 @@ function renderActiveHome(ctx               , snapshot               , overview 
             ui.row({ align: "center", minW: 10, pt: 3 }, [
               ui.text("●", { size: 9, color: toneColor(member.statusTone), noWrap: true }),
             ]),
-            ui.col({ grow: 1, gap: 1 }, [
+            ui.col({ grow: 1, minW: 0, gap: 1 }, [
               ui.text(member.name, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
-              ui.text(taskLine, { size: 12, color: "text-weak", wrap: true, maxLines: 1 }),
+              ui.text(taskLine, { size: 12, color: "text-weak", wrap: true, maxLines: 2 }),
+              cap !== undefined ? metaText(ui, memberUsageLabel(member.newTokens, cap), { wrap: true }) : null,
             ]),
             member.unread > 0 ? metaText(ui, `未读 ${member.unread}`, { noWrap: true }) : null,
           ].filter((node)                 => node !== null),
@@ -6708,16 +7362,20 @@ function renderActiveHome(ctx               , snapshot               , overview 
     nodes.push(emptyLine(ui, "暂无活动。"))
   } else {
     for (const item of recent) {
+      const text = activityPlainText(item, snapshot)
       nodes.push(
-        ui.row(
-          { w: "full", align: "start", gap: 8, py: 4 },
-          [
-            ui.text(activityPlainText(item, snapshot), {
+        navRow(ctx, {
+          label: `查看活动：${text}`,
+          onPress: () => actions.openActivityItem(item.key),
+          py: 4,
+          children: [
+            ui.text(text, {
               size: 13,
               color: "text-base",
               grow: 1,
               wrap: true,
-              maxLines: 2,
+              minW: 0,
+              maxLines: 3,
             }),
             ui.text(formatRelativeTime(item.at, state.clock), {
               size: 12,
@@ -6727,7 +7385,7 @@ function renderActiveHome(ctx               , snapshot               , overview 
               textAlign: "end",
             }),
           ],
-        ),
+        }),
       )
     }
   }
@@ -6828,21 +7486,24 @@ function renderTerminalHome(
 
   const hasBudget = budget.tokenBudget > 0
   const over = hasBudget && budget.overBy > 0
-  const used = formatInt(budget.tokensObserved)
+  const perMember = budget.memberTokenBudget !== undefined
+  const budgetLabel = perMember ? "单人最高新用量 / 每人上限" : "Token 预算"
+  const used = formatInt(budget.memberTokensUsed ?? budget.tokensObserved)
   const limit = formatInt(budget.tokenBudget)
   const percent = over ? `超出 ${formatPercent(budget.overBy / budget.tokenBudget)}` : budget.percentLabel
   const cacheShare = budget.breakdown.cacheReadShare
   nodes.push(ui.col({ w: "full", gap: 6, pt: 5 }, [
-    ui.row({ w: "full", align: "center", justify: "between" }, [
-      ui.text("Token 预算", { size: 14, weight: "semibold", color: "text-strong" }),
-      cacheShare !== null ? metaText(ui, "含缓存读取") : null,
+    ui.row({ w: "full", align: "center", justify: "between", wrap: true }, [
+      ui.text(budgetLabel, { size: 14, weight: "semibold", color: "text-strong" }),
+      perMember ? metaText(ui, "不计缓存读取") : cacheShare !== null ? metaText(ui, "含缓存读取") : null,
     ]),
     ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
       ui.text(used, { size: 22, tabular: true, weight: "semibold", color: "text-strong" }),
       ui.text(hasBudget ? `/ ${limit}` : "未提供预算上限", { size: 13, tabular: true, color: "text-weak" }),
       hasBudget ? ui.text(percent, { size: 13, grow: 1, textAlign: "end", color: over ? "status-danger" : "text-weak", tabular: true }) : null,
     ]),
-    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `Token 预算 ${used} / ${limit}` }) : null,
+    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `${budgetLabel} ${used} / ${limit}` }) : null,
+    perMember ? metaText(ui, teamTotalLabel(budget.tokensObserved), { wrap: true }) : null,
     over ? ui.row({ w: "full", justify: "between", wrap: true }, [
       metaText(ui, `预算内 ${limit}`),
       ui.text(`超出 ${formatInt(budget.overBy)}`, { size: 12, color: "status-danger", tabular: true }),
@@ -6851,6 +7512,10 @@ function renderTerminalHome(
   ]), divider(ui))
   nodes.push(link("验收证据", () => actions.openAcceptance(), `${deliverables.total} 条记录`))
   nodes.push(link("协作记录", () => actions.openActivity(), `${budget.messagesSpent}${budget.maxMessages > 0 ? ` / ${budget.maxMessages}` : ""} 条消息`))
+  if (overview.members.length) {
+    nodes.push(sectionLabel(ui, "成员交付与收件记录"))
+    for (const member of overview.members) nodes.push(link(member.name, () => actions.openMember(member.id)))
+  }
   nodes.push(link("运行分析", () => actions.openAnalysis(), "成本与效率"))
   nodes.push(link("团队信息", () => actions.openGoal()))
 
@@ -6869,7 +7534,9 @@ function renderTerminalHome(
 function renderHomeFooter(ctx               , overview              )         {
   const { ui, actions } = ctx
   const budget = overview.budget
-  const summary = `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
+  const summary = budget.memberTokensUsed !== undefined
+    ? `单人最高 ${formatCompactTokens(budget.memberTokensUsed)} · ${budget.percentLabel}`
+    : `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
   const tokenColor =
     budget.tone === "danger" ? "status-danger" : budget.tone === "warning" ? "status-warning" : "text-weak"
   const pad = ctx.width < 480 ? 12 : 16
@@ -6901,53 +7568,206 @@ return { renderHome, renderHomeFooter }
 __define("views/member", () => {
 /** Member detail screen: what this agent is doing, its files, collaboration and usage. */
 
-const { breakdownTotal, formatInt, formatPercent } = __require("model")
-const { divider, emptyLine, keyValue, metaText, navRow, sectionLabel, toneColor } = __require("views/shared")
+const { breakdownTotal, buildActivity, formatClock, formatInt, formatPercent, isTerminalStatus } = __require("model")
+const { renderAddTask } = __require("views/add-task")
+const { divider, emptyLine, keyValue, memberUsageLabel, metaText, navRow, sectionLabel, toneColor, truncate } = __require("views/shared")
 function statusText(member            )         {
   return member.status === "working" ? "正在工作" : member.statusLabel
 }
 
-function clip(text        , max        )         {
-  const clean = text.replace(/\s+/g, " ").trim()
-  if (clean.length <= max) return clean
-  return clean.slice(0, Math.max(1, max - 1)) + "…"
+function workOf(member            , snapshot               ) {
+  const claimed = snapshot.tasks.find((task) => task.owner === member.id && task.status === "claimed")
+  const stale = snapshot.tasks.some((task) => task.id === member.currentTask && (task.status !== "claimed" || task.owner !== member.id))
+  const title = claimed?.title || (!stale ? member.currentTaskTitle : undefined)
+  const intent = member.intent
+  // The runtime also writes an automatic English intent at claim time. The task row covers it.
+  const text = intent?.text.trim()
+  const automatic = intent?.taskID && text?.startsWith(`Working on ${intent.taskID}: `)
+  const note = !automatic && text !== title ? text : undefined
+  return { claimed, title, note, intent }
+}
+
+function memberTaskLine(member            , snapshot               )         {
+  const { title, note } = workOf(member, snapshot)
+  if (member.status === "unavailable") return member.statusLabel
+  if (member.offline) return title ? `离线 · ${title}` : "离线"
+  if (member.status === "working") {
+    if (note) return note
+    if (!title) return "正在工作"
+    return /^(正在|当前|工作中|进行中)/.test(title) ? title : `正在${title}`
+  }
+  if (title) return `当前任务：${title}`
+  return note ? `${member.statusLabel} · ${note}` : "等待任务"
+}
+
+function taskLink(ctx               , task           , label        , ...details          )         {
+  const { ui, actions } = ctx
+  return navRow(ctx, {
+    label: `${label}：${task.title}`,
+    onPress: () => actions.openTask(task.id), py: 4,
+    children: [ui.col({ grow: 1, minW: 0, gap: 3 }, [
+      ui.text(task.title, { size: 13, weight: "medium", color: "text-strong", wrap: true, maxLines: 3 }),
+      ...details.map((line) => metaText(ui, line, { color: "text-base", wrap: true, maxLines: 3 })),
+    ])],
+  })
+}
+
+function recentWork(ctx               , snapshot               , member            , items                )           {
+  const { ui } = ctx
+  // Snapshot order is creation order, not submission order. Prefer the actual event when available.
+  function latest(type        , tasks             ) {
+    const byID = new Map(tasks.map((task) => [task.id, task]))
+    const event = items.find((item) => item.type === type && item.taskID && byID.has(item.taskID))
+    return { task: event?.taskID ? byID.get(event.taskID) : tasks.at(-1), dated: !!event }
+  }
+  const delivery = latest("task.completed", snapshot.tasks.filter((task) =>
+    task.owner === member.id && (task.status === "done" || task.status === "verified")))
+  const review = latest("task.verified", snapshot.tasks.filter((task) =>
+    task.status === "verified" && task.verifiedBy === member.id))
+  const nodes           = []
+  if (delivery.task) {
+    const task = delivery.task
+    const verifier = snapshot.members.find((m) => m.id === task.verifiedBy)?.name ?? task.verifiedBy
+    const status = task.status === "done" ? "等待互验" : verifier ? `${verifier} 已互验` : "已互验 · 未记录验证人"
+    nodes.push(sectionLabel(ui, delivery.dated ? "最近交付" : "已交付任务"),
+      taskLink(ctx, task, "查看交付", task.summary?.trim() || task.evidence?.trim() || "未记录交付摘要或证据", status))
+  } else {
+    nodes.push(emptyLine(ui, "暂无交付记录。"))
+  }
+  if (review.task) {
+    nodes.push(sectionLabel(ui, review.dated ? "最近为队友互验" : "为队友互验"),
+      taskLink(ctx, review.task, "查看互验", review.task.verifyEvidence?.trim() || "未记录互验证据"))
+  }
+  return nodes
+}
+
+function messageRows(ctx               , snapshot               , member            , items                )           {
+  const { ui, actions } = ctx
+  const name = (id        ) => snapshot.members.find((m) => m.id === id)?.name ?? id
+  const nodes           = []
+  for (const incoming of [true, false]) {
+    const list = items.filter(({ message }) => message && !message.missing &&
+      (incoming ? message.to.includes(member.id) : message.from === member.id))
+    if (!incoming && !list.length) continue
+    const label = incoming ? "收到的消息" : "发出的消息"
+    nodes.push(sectionLabel(ui, label, metaText(ui, `可见 ${list.length} 条`)))
+    if (!list.length) nodes.push(emptyLine(ui, "当前会话没有可显示的收件记录。"))
+    const key = `member:${member.id}:${incoming ? "received" : "sent"}`
+    const expanded = ctx.state.expandedActivityKey === key
+    const limit = incoming ? 4 : 2
+    for (const item of expanded ? list : list.slice(0, limit)) {
+      const message = item.message
+      const recipient = message.recipients.find((entry) => entry.memberID === member.id)
+      const peer = incoming ? `来自 ${name(message.from)}` : `→ ${message.to.map(name).join("、") || "团队"}`
+      const status = incoming ? recipient?.label || "没有回执记录" : `${message.delivery.label} · ${message.read.label}`
+      const text = truncate(message.text, 160)
+      nodes.push(navRow(ctx, {
+        label: `查看消息全文：${peer}，${text}`,
+        onPress: () => actions.openActivityItem(item.key), py: 4,
+        children: [ui.col({ grow: 1, minW: 0, gap: 3 }, [
+          metaText(ui, `${peer} · ${message.label}`, { color: "accent", weight: "medium", wrap: true }),
+          ui.text(text, { size: 13, color: "text-strong", wrap: true, maxLines: 3 }),
+          metaText(ui, `${status}${item.at ? ` · ${formatClock(item.at)}` : ""}`, {
+            color: incoming && recipient?.delivery === "failed" ? "status-warning" : "text-weak", wrap: true,
+          }),
+        ])],
+      }))
+    }
+    if (list.length > limit) nodes.push(ui.button({
+      text: expanded ? `收起${label}` : `查看全部${label}（${list.length}）`,
+      variant: "outline", size: "small", onPress: ctx.view.Handler(() => actions.toggleActivityItem(key)),
+    }))
+  }
+  return nodes
+}
+
+function notices(ctx               , snapshot               , member            , items                )           {
+  const { ui, actions } = ctx
+  const inbox = member.inbox ?? []
+  const nodes = [sectionLabel(ui, "团队简报与通知")]
+  if (!inbox.length) {
+    // Older teams can have notification events but no inbox projection. Keep the original evidence level.
+    const history = items.filter((item) => /^(brief|notice)\./.test(item.type) &&
+      (item.memberID === member.id || item.memberIDs?.includes(member.id)))
+    if (!history.length) nodes.push(emptyLine(ui, "暂无可见的简报或通知记录。"))
+    for (const item of history.slice(0, 3)) {
+      const text = item.plainText || item.detail || item.title
+      nodes.push(navRow(ctx, {
+        label: `查看通知详情：${text}`, onPress: () => actions.openActivityItem(item.key),
+        children: [ui.text(text, { grow: 1, minW: 0, wrap: true, maxLines: 3, color: "text-base", size: 13 })],
+      }))
+    }
+    return nodes
+  }
+  const entries = [...inbox].sort((a, b) => b.at - a.at)
+  const key = `member:${member.id}:inbox`
+  const expanded = ctx.state.expandedActivityKey === key
+  const brief = entries.find((entry) => entry.kind === "brief")
+  const notice = entries.find((entry) => entry.kind === "notice")
+  const visible = expanded ? entries : entries.filter((entry) => entry === brief || entry === notice)
+  for (const entry of visible) {
+    const title = entry.kind === "brief" ? "团队简报" : "团队通知"
+    const status = entry.ok ? "已送达" : "投递失败"
+    nodes.push(metaText(ui, `${title}摘要 · ${status}${entry.at ? ` · ${formatClock(entry.at)}` : ""}`, {
+      wrap: true, color: entry.ok ? "text-weak" : "status-warning",
+    }), ui.text(entry.text, { size: 13, color: "text-base", wrap: true, selectable: true }))
+    for (const id of entry.taskIDs) {
+      const task = snapshot.tasks.find((candidate) => candidate.id === id)
+      if (task) nodes.push(taskLink(ctx, task, "查看通知关联任务"))
+    }
+  }
+  if (expanded || entries.length > visible.length) nodes.push(ui.button({
+    text: expanded ? "收起简报与通知" : `查看全部简报与通知（${entries.length}）`,
+    variant: "outline", size: "small", onPress: ctx.view.Handler(() => actions.toggleActivityItem(key)),
+  }))
+  return nodes
 }
 
 function renderMember(ctx               , snapshot               , member            )           {
   const { ui, actions, state } = ctx
   const nodes           = []
-  const nameOf = (id        )         => snapshot.members.find((item) => item.id === id)?.name ?? id
+  // The activity pane's filters may still describe a different member or a single task.
+  const items = buildActivity(snapshot, state.events).items.reverse()
+  const { claimed, title, note, intent } = workOf(member, snapshot)
+  const ended = isTerminalStatus(snapshot.status)
 
   nodes.push(
     ui.row(
       { w: "full", align: "center", gap: 6, py: 2 },
       [
         ui.text("●", { size: 9, color: toneColor(member.statusTone), noWrap: true }),
-        ui.text(statusText(member), { size: 13, weight: "medium", color: toneColor(member.statusTone) }),
+        ui.text(ended ? "团队已结束" : statusText(member), { size: 13, weight: "medium", color: toneColor(member.statusTone) }),
         member.unread > 0 ? metaText(ui, `· ${member.unread} 条未读`) : null,
       ].filter((node)                 => node !== null),
     ),
   )
 
-  nodes.push(sectionLabel(ui, "当前任务"))
-  if (member.currentTask) {
-    const title = member.currentTaskTitle || member.currentTask
-    nodes.push(
-      navRow(ctx, {
-        label: `当前任务：${title}`,
-        onPress: () => actions.openTask(member.currentTask ),
-        py: 5,
-        children: [
-          ui.col({ grow: 1, gap: 1 }, [
-            ui.text(title, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
-            metaText(ui, member.status === "working" ? "进行中" : statusText(member)),
-          ]),
-        ],
-      }),
-    )
-  } else {
-    nodes.push(emptyLine(ui, member.offline ? "已离线，没有进行中的任务。" : "等待任务，暂无进行中的任务。"))
+  if (note) {
+    const label = !ended && member.status === "working" ? "当前意图" : "最近意图"
+    nodes.push(sectionLabel(ui, label, intent?.at ? metaText(ui, formatClock(intent.at)) : null),
+      ui.text(note, { size: 13, color: "text-base", wrap: true, selectable: true }))
+    const linked = snapshot.tasks.find((task) => task.id === intent?.taskID && task.id !== claimed?.id)
+    if (linked) nodes.push(taskLink(ctx, linked, "意图关联任务"))
   }
+  const taskLabel = ended ? "结束时的任务" : "当前任务"
+  nodes.push(sectionLabel(ui, taskLabel))
+  if (claimed) {
+    nodes.push(taskLink(ctx, claimed, taskLabel))
+  } else if (title) {
+    nodes.push(ui.text(title, { size: 13, color: "text-base", wrap: true, selectable: true }))
+  } else if (ended) {
+    nodes.push(emptyLine(ui, "没有待提交的任务。"))
+  } else if (member.status === "unavailable") {
+    nodes.push(emptyLine(ui, "成员暂时无法认领任务。"))
+  } else {
+    nodes.push(emptyLine(ui, "暂无已认领的任务。"))
+  }
+  nodes.push(...renderAddTask(ctx, snapshot), ...recentWork(ctx, snapshot, member, items))
+  nodes.push(divider(ui, { my: 4 }), ...messageRows(ctx, snapshot, member, items), ...notices(ctx, snapshot, member, items))
+  nodes.push(navRow(ctx, {
+    label: "查看全部协作记录", onPress: () => actions.openMemberActivity(member.id), py: 5,
+    children: [ui.text("查看全部协作记录", { size: 13, color: "text-base", grow: 1 })],
+  }))
 
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "工作文件"))
@@ -6960,48 +7780,13 @@ function renderMember(ctx               , snapshot               , member       
   }
 
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "协作记录"))
-  const messages = snapshot.recentMessages
-    .filter((message) => message.from === member.id || message.to.includes(member.id))
-    .sort((a, b) => b.at - a.at)
-    .slice(0, 4)
-  if (messages.length === 0) {
-    nodes.push(emptyLine(ui, "暂无协作记录。"))
-  } else {
-    for (const message of messages) {
-      const outgoing = message.from === member.id
-      const peerNames = outgoing
-        ? message.to.map((id) => nameOf(id)).join("、") || "团队"
-        : nameOf(message.from)
-      nodes.push(
-        ui.row(
-          { w: "full", align: "start", gap: 8, py: 4 },
-          [
-            ui.text(outgoing ? "→" : "←", { size: 13, color: "text-weaker", noWrap: true, minW: 12 }),
-            ui.col({ grow: 1, gap: 1 }, [
-              ui.text(peerNames, { size: 12, weight: "medium", color: "text-base", wrap: true }),
-              ui.text(clip(message.text, 64), { size: 12, color: "text-weak", wrap: true, maxLines: 2 }),
-            ]),
-          ],
-        ),
-      )
-    }
-  }
-  nodes.push(
-    navRow(ctx, {
-      label: "查看全部协作记录",
-      onPress: () => actions.openMemberActivity(member.id),
-      py: 5,
-      children: [ui.text("查看全部协作记录", { size: 12, color: "text-weak", grow: 1 })],
-    }),
-  )
-
-  nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "资源消耗"))
+  const cap = snapshot.budget.memberTokenBudget
+  if (cap !== undefined) nodes.push(metaText(ui, `${memberUsageLabel(member.newTokens, cap)}（不计缓存读取）`, { wrap: true }))
   if (member.tokensObserved <= 0 && !member.breakdown) {
     nodes.push(emptyLine(ui, "暂无用量记录。"))
   } else {
-    const processed = member.breakdown ? breakdownTotal(member.breakdown) : member.tokensObserved
+    const processed = cap === undefined && member.breakdown ? breakdownTotal(member.breakdown) : member.tokensObserved
     const cacheRead = member.breakdown?.cacheRead
     nodes.push(keyValue(ui, "总处理量", formatInt(processed)))
     nodes.push(keyValue(ui, "缓存读取", cacheRead !== undefined ? formatInt(cacheRead) : "暂无拆分"))
@@ -7025,7 +7810,7 @@ function renderMember(ctx               , snapshot               , member       
   return nodes
 }
 
-return { renderMember }
+return { memberTaskLine, renderMember }
 })
 __define("views/tasks", () => {
 /**
@@ -7500,8 +8285,15 @@ function buildDetailNodes(ctx               , snapshot               , card     
       ],
     }),
   )
+  // Older manager teams used the first member as a placeholder for initial tasks.
+  const initial = ctx.state.events.some((event) =>
+    event.type === "task.created" && event.taskID === card.id && typeof event.data === "object" &&
+      event.data !== null && "initial" in event.data && event.data.initial === true,
+  )
+  const creator = card.createdBy === "manager" ? "管理器" : snapshot.members.find((m) => m.id === card.createdBy)?.name
+  const source = initial ? "建队时的初始任务" : `创建者 ${creator || "未记录"}`
   nodes.push(
-    metaText(ui, `创建者 ${card.createdBy || "未记录"} · 团队只读：验证需要由其他成员在会话中调用 team_verify 完成；面板不会修改任务状态。`, {
+    metaText(ui, `${source} · 此页仅供查看。验证需由其他成员在会话中调用 team_verify 完成。`, {
       wrap: true,
     }),
   )
@@ -7552,12 +8344,13 @@ return { renderTasks }
 __define("views/activity", () => {
 /**
  * Full activity screen: natural-language summaries in a flat timeline; expanding a row reveals
- * the raw event, full message text and per-recipient delivery/read state. High-frequency usage
+ * the original message, source and per-recipient delivery/read state. High-frequency usage
  * samples are collapsed by default. Viewing or expanding never marks messages as read.
  */
 
 const { TERMINAL_NOTICE_NOTE, activityPlainText, activityTaskIDs, formatClock, formatRelativeTime } = __require("model")
-const { divider, emptyLine, metaText, navRow, toneColor } = __require("views/shared")
+const { isNarrow } = __require("views/types")
+const { divider, emptyLine, metaText, navRow, softBlock } = __require("views/shared")
 function plainToneColor(item              )         {
   if (item.tone === "danger") return "status-danger"
   if (item.tone === "success") return "status-success"
@@ -7565,53 +8358,84 @@ function plainToneColor(item              )         {
   return "text-base"
 }
 
+/** Delivery, observation and explicit acknowledgement are independent signals. */
+function receiptSummary(message                     )         {
+  const recipients = message.recipients
+  if (recipients.length === 1) return recipients[0].label
+  const failed = recipients.filter((r) => r.delivery === "failed").length
+  const delivered = recipients.filter((r) => r.delivery === "ok").length
+  const read = recipients.filter((r) => r.read).length
+  const observed = recipients.filter((r) => r.observed && !r.read).length
+  return [
+    failed ? `${failed} 人投递失败` : "",
+    delivered ? `${delivered} 人已送达` : "",
+    read ? `${read} 人确认已读` : "",
+    observed ? `${observed} 人已获取正文，未确认阅读` : "",
+  ].filter(Boolean).join(" · ") || "暂无投递或阅读记录"
+}
+
 function renderExpanded(ctx               , snapshot               , item              )         {
   const { ui, actions } = ctx
-  const nameOf = (id        )         => snapshot.members.find((member) => member.id === id)?.name ?? id
   const nodes           = []
-  if (item.message) {
-    const message = item.message
-    // A short, unmodified body may already be visible in the row summary.
-    if (!activityPlainText(item, snapshot).endsWith(`：${message.text}`)) {
-      nodes.push(ui.text(`正文：${message.text}`, { size: 12, color: "text-base", wrap: true, selectable: true }))
-    }
-    const recipients = message.recipients.map((recipient) => {
-      const delivery =
-        recipient.delivery === "ok" ? "已送达" : recipient.delivery === "failed" ? "投递失败" : "投递未知"
-      const read = recipient.read ? "有已读回执" : "无回执"
-      return `${nameOf(recipient.memberID)}（${delivery}，${read}）`
+  const plain = activityPlainText(item, snapshot)
+  const memberRow = (id        , prefix        , suffix = "", failed = false)         => {
+    const member = snapshot.members.find((candidate) => candidate.id === id)
+    const name = member?.name || (id === "user" ? "用户" : id && id !== "?" ? id : "未记录")
+    const text = ui.text(`${prefix}${name}${suffix}`, {
+      size: 13, color: failed ? "status-danger" : "text-base", grow: 1, minW: 0, wrap: true,
     })
-    if (recipients.length > 0) {
-      nodes.push(ui.text(`收件人：${recipients.join("、")}`, { size: 12, color: "text-weak", wrap: true }))
+    if (!member) return text
+    return navRow(ctx, {
+      label: `查看 ${name} 的工作与收件${suffix}`,
+      onPress: () => actions.openMember(id),
+      py: 3,
+      children: [text],
+    })
+  }
+  const message = item.message
+  if (message) {
+    // Preserve the original formatting when the summary elided or rewrote any part of it.
+    if (!message.missing && !plain.endsWith(`：${message.text}`)) {
+      nodes.push(ui.text(`正文：${message.text}`, { size: 13, color: "text-base", wrap: true, selectable: true }))
     }
-    const receipt = message.read.readBy.length ? message.read.label : "无回执"
-    nodes.push(ui.text(`消息类型 ${message.performative} · 投递：${message.delivery.label} · ${receipt}`, {
-      size: 12,
-      color: "text-weaker",
-      wrap: true,
-    }))
+    nodes.push(metaText(ui, `消息类型：${message.label}`, { wrap: true }))
+    nodes.push(memberRow(message.from, "发件人："))
+    nodes.push(metaText(ui, message.recipients.length ? "收件人：" : "收件人：未记录", { wrap: true }))
+    for (const recipient of message.recipients) {
+      nodes.push(memberRow(recipient.memberID, "", `（${recipient.label}）`, recipient.delivery === "failed"))
+    }
     if (message.refs.length > 0) {
-      nodes.push(ui.text(`引用：${message.refs.join("、")}`, { size: 12, color: "text-weaker", wrap: true }))
+      nodes.push(ui.text(`引用：${message.refs.join("、")}`, { size: 12, color: "text-weak", wrap: true, selectable: true }))
     }
     if (message.evidence) {
-      nodes.push(ui.text(`证据：${message.evidence}`, { size: 12, color: "text-weaker", mono: true, wrap: true, selectable: true }))
+      nodes.push(ui.text(`证据：${message.evidence}`, { size: 12, color: "text-weak", wrap: true, selectable: true }))
     }
   } else {
-    nodes.push(ui.text(item.detail, { size: 12, color: "text-weak", wrap: true, selectable: true }))
+    if (item.detail && item.detail !== plain) {
+      nodes.push(ui.text(item.detail, { size: 13, color: "text-base", wrap: true, selectable: true }))
+    }
+    const members = item.memberIDs ?? (item.memberID ? [item.memberID] : [])
+    for (const id of new Set(members)) nodes.push(memberRow(id, "相关成员："))
   }
-  nodes.push(ui.text(`#${item.seq} · ${item.raw.type} · ${formatClock(item.at)}`, { size: 12, color: "text-weaker", mono: true, wrap: true }))
   for (const taskID of activityTaskIDs(item, snapshot)) {
     const label = `查看任务 ${taskID}`
+    const title = snapshot.tasks.find((task) => task.id === taskID)?.title
     nodes.push(
       navRow(ctx, {
-        label,
+        label: title ? `${label}：${title}` : label,
         onPress: () => actions.openTask(taskID),
         py: 4,
-        children: [ui.text(label, { size: 12, color: "text-weak", grow: 1, wrap: true })],
+        children: [ui.col({ grow: 1, minW: 0, gap: 2 }, [
+          ui.text(label, { size: 12, color: "accent", wrap: true }),
+          title ? ui.text(title, { size: 13, color: "text-base", wrap: true }) : null,
+        ])],
       }),
     )
   }
-  return ui.col({ w: "full", gap: 3, pl: 14, pb: 4 }, nodes)
+  const source = message?.source ?? "团队活动"
+  const number = item.seq > 0 ? ` · #${item.seq}` : ""
+  nodes.push(metaText(ui, `来源：${source}${number} · ${formatClock(item.at)}`, { wrap: true }))
+  return softBlock(ui, nodes, { gap: 4, pad: 8 })
 }
 
 function renderActivityRow(ctx               , snapshot               , item              )         {
@@ -7619,34 +8443,41 @@ function renderActivityRow(ctx               , snapshot               , item    
   const expanded = state.expandedActivityKey === item.key
   const toggle = expanded ? "收起" : "展开"
   const plain = activityPlainText(item, snapshot)
+  const summary = item.message && !expanded ? receiptSummary(item.message) : ""
+  const time = formatRelativeTime(item.at, state.clock)
+  const stacked = isNarrow(ctx) || !!item.message
+  const controls = ui.row({ align: "center", gap: 8, ...(stacked ? { w: "full" } : { shrink: false }) }, [
+    ui.text(time, { size: 12, color: "text-weak", noWrap: true, shrink: false }),
+    stacked ? ui.text(summary, {
+      size: 12, grow: 1, minW: 0, wrap: true,
+      color: item.message?.delivery.failed.length ? "status-danger" : "text-weak",
+    }) : null,
+    ui.row({ px: 7, py: 3, radius: 5, border: "border-strong", borderWidth: 1, fill: "bg-weak", shrink: false }, [
+      ui.text(toggle, { size: 12, weight: "medium", color: "accent", noWrap: true }),
+    ]),
+  ])
   const header = ui.frame(
     {
       w: "full",
-      direction: "row",
-      gap: 8,
-      align: "start",
+      direction: stacked ? "col" : "row",
+      gap: stacked ? 3 : 8,
+      align: stacked ? "start" : "center",
       py: 5,
       px: 4,
       radius: 6,
       hover: "surface-hover",
       focusable: true,
       role: "button",
-      label: `${formatRelativeTime(item.at, state.clock)} ${plain}，${toggle}`,
+      label: [time, plain, summary, toggle].filter(Boolean).join("，"),
       onPress: view.Handler(() => actions.toggleActivityItem(item.key)),
       ...(expanded ? { selected: true } : {}),
     },
     [
-      ui.col({ grow: 1, gap: 1 }, [
-        ui.text(plain, { size: 13, color: plainToneColor(item), wrap: true }),
-      ]),
-      ui.text(formatRelativeTime(item.at, state.clock), {
-        size: 12,
-        color: "text-weaker",
-        noWrap: true,
-        minW: 44,
-        textAlign: "end",
+      ui.text(plain, {
+        size: 13, color: plainToneColor(item), wrap: true,
+        ...(stacked ? { w: "full" } : { minW: 0, grow: 1 }),
       }),
-      ui.text(toggle, { size: 12, weight: "medium", color: "accent", noWrap: true, shrink: false }),
+      controls,
     ],
   )
   if (!expanded) return header
@@ -7658,6 +8489,17 @@ function renderActivity(ctx               , snapshot               )           {
   const activity               = ctx.state.view .activity
   const nodes           = []
   const filtersActive = state.activityMember !== "all" || state.activityKind !== "all" || state.activityTaskID !== null
+  const focused = state.focusedActivityKey
+    ? activity.items.find((item) => item.key === state.focusedActivityKey)
+    : undefined
+  // A virtualized list may not materialize the target. Render it once, before the other rows.
+  const items = focused ? activity.items.filter((item) => item !== focused) : activity.items
+  if (focused) {
+    nodes.push(metaText(ui, "已定位到这条活动", { color: "accent", wrap: true }))
+    nodes.push(renderActivityRow(ctx, snapshot, focused), divider(ui))
+  } else if (state.focusedActivityKey) {
+    nodes.push(emptyLine(ui, "当前活动记录中找不到这条内容，可返回查看来源。"))
+  }
 
   nodes.push(
     ui.row(
@@ -7705,7 +8547,7 @@ function renderActivity(ctx               , snapshot               )           {
       [
         ui.text(countText, { size: 12, color: "text-weak", grow: 1 }),
         state.activityTaskID
-          ? ui.text(`按任务 ${state.activityTaskID} 筛选`, { size: 12, color: "text-weaker" })
+          ? ui.text(`按任务 ${state.activityTaskID} 筛选`, { size: 12, color: "text-weak", wrap: true })
           : null,
         filtersActive
           ? ui.button({ text: "清除筛选", variant: "ghost", size: "small", onPress: view.Handler(() => actions.clearActivityFilters()) })
@@ -7716,6 +8558,9 @@ function renderActivity(ctx               , snapshot               )           {
   if (state.eventsTruncated) {
     nodes.push(metaText(ui, `事件历史已截断，仅保留最近窗口（从 #${state.historyFloor} 起）。`, { wrap: true }))
   }
+  if (activity.missingMessages > 0 && (state.activityKind === "all" || state.activityKind === "message")) {
+    nodes.push(metaText(ui, `当前历史中有 ${activity.missingMessages} 条消息缺少原文，单独的回执已隐藏。`, { wrap: true }))
+  }
   nodes.push(metaText(ui, TERMINAL_NOTICE_NOTE, { wrap: true }))
 
   if (activity.items.length === 0) {
@@ -7723,21 +8568,21 @@ function renderActivity(ctx               , snapshot               )           {
     return nodes
   }
 
-  if (activity.items.length > 60) {
+  if (items.length > 60) {
     nodes.push(
       ui.virtualList({
         w: "full",
-        count: activity.items.length,
-        estimatedRowHeight: 44,
+        count: items.length,
+        estimatedRowHeight: isNarrow(ctx) ? 62 : 44,
         version: `${state.revision}:${state.expandedActivityKey ?? ""}:${ctx.width}`,
-        rowKey: (index) => activity.items[index].key,
-        renderRow: (index) => renderActivityRow(ctx, snapshot, activity.items[index]),
+        rowKey: (index) => items[index].key,
+        renderRow: (index) => renderActivityRow(ctx, snapshot, items[index]),
       }),
     )
     return nodes
   }
 
-  activity.items.forEach((item, index) => {
+  items.forEach((item, index) => {
     if (index > 0) nodes.push(divider(ui))
     nodes.push(renderActivityRow(ctx, snapshot, item))
   })
@@ -7863,7 +8708,7 @@ __define("views/resources", () => {
 
 const { formatInt, formatPercent } = __require("model")
 const { renderBudgetDetails } = __require("views/budget")
-const { divider, emptyLine, keyValue, metaText, navRow, sectionLabel } = __require("views/shared")
+const { divider, emptyLine, keyValue, memberUsageLabel, metaText, navRow, sectionLabel } = __require("views/shared")
 function renderResources(ctx               , overview              , result            )           {
   const { ui, actions } = ctx
   const nodes           = []
@@ -7884,14 +8729,23 @@ function renderResources(ctx               , overview              , result     
   if (overview.members.length === 0) {
     nodes.push(emptyLine(ui, "团队尚未创建成员。"))
   } else {
-    const members = [...overview.members].sort((a, b) => b.tokensObserved - a.tokensObserved)
+    const cap = overview.budget.memberTokenBudget
+    const members = [...overview.members].sort((a, b) => cap === undefined
+      ? b.tokensObserved - a.tokensObserved
+      : (b.newTokens ?? -1) - (a.newTokens ?? -1))
     for (const member of members) {
       nodes.push(
         navRow(ctx, {
           label: `查看 ${member.name} 的用量详情`,
           onPress: () => actions.openMember(member.id),
           py: 5,
-          children: [
+          children: cap !== undefined ? [
+            ui.col({ grow: 1, gap: 2 }, [
+              ui.text(member.name, { size: 13, color: "text-base", wrap: true }),
+              metaText(ui, memberUsageLabel(member.newTokens, cap), { wrap: true, tabular: true }),
+              metaText(ui, `含缓存读取 ${formatInt(member.tokensObserved)}${member.usageShare !== null ? ` · 占全队 ${formatPercent(member.usageShare)}` : ""}`, { wrap: true }),
+            ]),
+          ] : [
             ui.text(member.name, { size: 13, color: "text-base", grow: 1, wrap: true }),
             ui.text(formatInt(member.tokensObserved), { size: 12, color: "text-base", tabular: true, noWrap: true }),
             ui.text(member.usageShare !== null ? ` · ${formatPercent(member.usageShare)}` : "", {
@@ -7922,7 +8776,7 @@ __define("views/analysis", () => {
  */
 
 const { formatClock, formatDuration, formatInt, formatPercent } = __require("model")
-const { badge, divider, emptyLine, metaText, sectionLabel, truncate } = __require("views/shared")
+const { badge, divider, emptyLine, memberUsageLabel, metaText, sectionLabel, teamTotalLabel, truncate } = __require("views/shared")
 function statusBadge(ui           , status                   )                {
   if (status === "unavailable") return badge(ui, "不可获得", "warning")
   if (status === "estimated") return badge(ui, "估算", "info")
@@ -8054,13 +8908,20 @@ function renderAnalysis(ctx               , analysis                 )          
   // ---- totals
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "总量"))
+  const cap = totals.memberTokenBudget
   const budgetText =
     totals.tokenBudget > 0
-      ? `${formatInt(totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
+      ? `${formatInt(totals.memberTokensUsed ?? totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
       : `${formatInt(totals.tokensObserved)} tokens`
   const hasLateUsage = totals.lateTokens != null || totals.lifetimeTokens != null
   const totalLabel = hasLateUsage ? "结算消耗" : "总消耗"
-  nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  if (cap !== undefined) {
+    nodes.push(valueRow(ui, "单人最高新用量 / 每人上限", budgetText, { color: "text-strong" }))
+    nodes.push(metaText(ui, "每人新用量不计缓存读取。分项、占比和阶段消耗均按全队总量统计。", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(totals.tokensObserved), { wrap: true }))
+  } else {
+    nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  }
   if (hasLateUsage) {
     nodes.push(valueRow(ui, "迟到消耗", totals.lateTokens == null ? "不可获得" : `${formatInt(totals.lateTokens)} tokens`))
     nodes.push(valueRow(ui, "累计消耗", totals.lifetimeTokens == null ? "不可获得" : `${formatInt(totals.lifetimeTokens)} tokens`))
@@ -8118,13 +8979,14 @@ function renderAnalysis(ctx               , analysis                 )          
                 ui.text(member.name, { size: 13, weight: "medium", color: "text-strong", grow: 1, wrap: true }),
                 member.tokensObserved !== null
                   ? ui.text(
-                      `${formatInt(member.tokensObserved)}${member.share !== null ? ` · ${formatPercent(member.share)}` : ""}`,
+                      `${cap !== undefined ? "含缓存读取 " : ""}${formatInt(member.tokensObserved)}${member.share !== null ? ` · ${formatPercent(member.share)}` : ""}`,
                       { size: 12, color: "text-base", tabular: true, noWrap: true },
                     )
                   : null,
                 statusBadge(ui, member.status),
               ].filter((node)                 => node !== null),
             ),
+            cap !== undefined ? metaText(ui, memberUsageLabel(member.newTokens, cap), { wrap: true }) : null,
             member.breakdown
               ? ui.col(
                   { w: "full", gap: 1 },
@@ -8369,9 +9231,9 @@ function renderTeamInfo(ctx               , overview              , result      
   nodes.push(metaText(ui, "摘要会先对疑似凭据做脱敏；复制不会修改团队状态。", { wrap: true }))
 
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "连接与只读"))
+  nodes.push(sectionLabel(ui, "连接与权限"))
   nodes.push(keyValue(ui, "连接", connectionText(state.connection, state.stale || state.refreshError !== undefined)))
-  nodes.push(metaText(ui, "只读面板：不启动模型、不改变团队状态、不替成员标记已读；查看与展开都不会写回。", { wrap: true }))
+  nodes.push(metaText(ui, "查看与展开不会改变团队状态，也不会替成员标记已读。仅持续团队的管理器可确认新增任务，发布后可能唤醒成员或补充人手。", { wrap: true }))
 
   const issueCount = overview.attention.length
   if (issueCount > 0 || overview.diagnostics.length > 0) {

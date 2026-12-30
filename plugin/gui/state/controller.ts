@@ -1,15 +1,16 @@
 /**
- * Harmes panel controller — host-agnostic state machine behind the read-only panel.
+ * Harmes panel controller — host-agnostic state machine behind the team panel.
  *
  * The controller owns one session's view of the data source (real RPC adapter or fixture
  * adapter), the snapshot + incremental event sync, terminal-notice dedupe and the small amount
- * of UI state (tab, filters, selection). It never calls a model, never mutates a team and never
- * polls: every refresh is either triggered by a live event that exposed a gap/unknown type, by
- * a reconnect, or by an explicit user action.
+ * of UI state (screen, filters, selection). Only addTask can publish work, after explicit
+ * confirmation in the manager session. Reads, navigation and reconnects never issue writes.
  */
 
 import {
   EventStreamSync,
+  isTerminalStatus,
+  normalizeEvent,
   TerminalNoticeTracker,
   buildPanelView,
 } from "../model.ts"
@@ -64,6 +65,7 @@ export interface PanelUiState {
   /** True when the user expanded the truncated team objective on the home header. */
   objectiveExpanded: boolean
   expandedActivityKey: string | null
+  focusedActivityKey: string | null
   activityMember: string
   activityKind: ActivityKind | "all"
   activityTaskID: string | null
@@ -73,10 +75,34 @@ export interface PanelUiState {
   eventsTruncated: boolean
   historyFloor: number
   revision: number
+  addingTask: boolean
+  addTaskBlockedReason?: string
+}
+
+/** Kept separate from the read adapter so fixtures and the status indicator have no writer. */
+export interface TaskPublisher {
+  canWrite(sessionID: string): boolean
+  prompt(teamID: string): Promise<string | null | undefined>
+  publish(input: { sessionID: string; teamID: string; title: string }): Promise<unknown>
+  report(success: boolean, title: string, description: string): void
+}
+
+const taskErrors: Record<string, string> = {
+  invalid_task: "请检查任务标题。",
+  invalid_input: "请检查任务标题。",
+  team_not_found: "找不到这个团队，请刷新面板。",
+  team_not_running: "团队已暂停或结束，请刷新面板。",
+  team_not_ongoing: "仅持续团队可以追加任务。",
+  not_team_manager: "请在创建团队的管理器会话操作。",
+  panel_forbidden: "当前会话无权发布任务。",
+  verification_task_not_needed: "已有任务等待互验，请让队友直接验证。",
+  budget_exhausted: "团队预算已用尽。",
+  budget_wrap_up: "剩余预算仅用于收尾，不能发布新任务。",
 }
 
 export interface PanelControllerOptions {
   source: PanelDataSource
+  publisher?: TaskPublisher
   demo?: boolean
   now?: () => number
   onChange?: () => void
@@ -92,6 +118,8 @@ export interface PanelControllerOptions {
 
 export class PanelController {
   private source: PanelDataSource
+  private publisher?: TaskPublisher
+  private addingTask = false
   private demo: boolean
   private now: () => number
   private onChange?: () => void
@@ -107,6 +135,7 @@ export class PanelController {
   private phase: Phase = "idle"
   private scopeTeams: PanelTeamSummary[] = []
   private teamID: string | null = null
+  private manuallySelected = false
   private snapshot: PanelSnapshot | null = null
   private view: PanelView | null = null
   private sync: EventStreamSync | null = null
@@ -122,9 +151,10 @@ export class PanelController {
   private refreshError?: string
   private probeForbidden?: string
   private screen: ScreenName = "home"
-  private stack: ScreenName[] = []
+  private stack: ReturnType<PanelController["navigationState"]>[] = []
   private selectedTaskID: string | null = null
   private taskDetailOpen = false
+  private taskFromLink = false
   private selectedMemberID: string | null = null
   private taskOwnerFilter = "all"
   private taskHintsOnly = false
@@ -132,11 +162,13 @@ export class PanelController {
   private showDependencyGraph = false
   private objectiveExpanded = false
   private expandedActivityKey: string | null = null
+  private focusedActivityKey: string | null = null
   private activityMember = "all"
   private activityKind: ActivityKind | "all" = "all"
   private activityTaskID: string | null = null
   private showUsageSamples = false
   private notice: TerminalNotice | null = null
+  private noticeTimer?: ReturnType<typeof setTimeout>
   private lastRefreshAt = 0
   private eventsTruncated = false
   private historyFloor = 0
@@ -147,6 +179,7 @@ export class PanelController {
 
   constructor(options: PanelControllerOptions) {
     this.source = options.source
+    this.publisher = options.publisher
     this.demo = options.demo === true
     this.now = options.now ?? (() => Date.now())
     this.onChange = options.onChange
@@ -191,11 +224,26 @@ export class PanelController {
       ...(this.errorMessage !== undefined ? { errorMessage: this.errorMessage } : {}),
       ...(this.refreshError !== undefined ? { refreshError: this.refreshError } : {}),
       ...(this.probeForbidden !== undefined ? { probeForbidden: this.probeForbidden } : {}),
-      screen: this.screen,
-      stack: [...this.stack],
+      ...this.navigationState(),
+      stack: this.stack.map((frame) => frame.screen),
       clock,
+      notice: this.notice,
+      lastRefreshAt: this.lastRefreshAt,
+      eventsTruncated: this.eventsTruncated,
+      historyFloor: this.historyFloor,
+      revision: this.revision,
+      addingTask: this.addingTask,
+      addTaskBlockedReason: this.addTaskBlockedReason(),
+    }
+  }
+
+  /** Only navigation fields travel back in time; team data stays live. */
+  private navigationState() {
+    return {
+      screen: this.screen,
       selectedTaskID: this.selectedTaskID,
       taskDetailOpen: this.taskDetailOpen,
+      taskFromLink: this.taskFromLink,
       selectedMemberID: this.selectedMemberID,
       taskOwnerFilter: this.taskOwnerFilter,
       taskHintsOnly: this.taskHintsOnly,
@@ -203,15 +251,11 @@ export class PanelController {
       showDependencyGraph: this.showDependencyGraph,
       objectiveExpanded: this.objectiveExpanded,
       expandedActivityKey: this.expandedActivityKey,
+      focusedActivityKey: this.focusedActivityKey,
       activityMember: this.activityMember,
       activityKind: this.activityKind,
       activityTaskID: this.activityTaskID,
       showUsageSamples: this.showUsageSamples,
-      notice: this.notice,
-      lastRefreshAt: this.lastRefreshAt,
-      eventsTruncated: this.eventsTruncated,
-      historyFloor: this.historyFloor,
-      revision: this.revision,
     }
   }
 
@@ -226,11 +270,20 @@ export class PanelController {
     this.onChange?.()
   }
 
+  /** A pending history read may still own a batch when the user changes team or session. */
+  private nextLoad(): number {
+    this.addingTask = false
+    this.batch = 0
+    this.dirty = false
+    return ++this.loadToken
+  }
+
   private beginBatch(): void {
     this.batch += 1
   }
 
-  private endBatch(): void {
+  private endBatch(token: number): void {
+    if (token !== this.loadToken) return
     this.batch = Math.max(0, this.batch - 1)
     if (this.batch === 0 && this.dirty) {
       this.dirty = false
@@ -253,7 +306,8 @@ export class PanelController {
   }
 
   private resetForSession(sessionID: string): void {
-    this.loadToken += 1
+    this.nextLoad()
+    this.manuallySelected = false
     this.sessionID = sessionID
     this.phase = "idle"
     this.scopeTeams = []
@@ -282,7 +336,7 @@ export class PanelController {
     this.activityKind = "all"
     this.activityTaskID = null
     this.showUsageSamples = false
-    this.notice = null
+    this.clearNotice()
     this.lastRefreshAt = 0
     this.eventsTruncated = false
     this.historyFloor = 0
@@ -292,36 +346,22 @@ export class PanelController {
   private clearSelectionState(): void {
     this.selectedTaskID = null
     this.taskDetailOpen = false
+    this.taskFromLink = false
     this.selectedMemberID = null
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.objectiveExpanded = false
   }
 
   /** Releases data when the panel closes; a later open reloads from scratch. */
   release(): void {
-    this.loadToken += 1
-    this.snapshot = null
-    this.view = null
-    this.sync = null
-    this.historyEvents = []
-    this.liveEvents = []
-    this.notice = null
-    this.teamID = null
-    this.phase = "idle"
-    this.loading = false
-    this.refreshing = false
-    this.refreshQueued = false
-    this.screen = "home"
-    this.stack = []
-    this.clearSelectionState()
-    this.activityTaskID = null
-    this.eventsTruncated = false
+    this.resetForSession("")
   }
 
   // ------------------------------------------------------------------ loading
 
   private async loadScope(preferredTeamID?: string): Promise<void> {
-    const token = ++this.loadToken
+    const token = this.nextLoad()
     const result = await this.source.scope()
     if (result.status === "stale" || token !== this.loadToken) return
     if (result.status === "forbidden") {
@@ -338,6 +378,7 @@ export class PanelController {
       this.touch()
       return
     }
+    this.errorMessage = undefined
     this.scopeTeams = result.data.teams
     if (this.probeTeamID) void this.probePermission(token, this.probeTeamID)
     if (result.data.teams.length === 0) {
@@ -372,7 +413,7 @@ export class PanelController {
   }
 
   async loadTeam(teamID: string): Promise<void> {
-    const token = ++this.loadToken
+    const token = this.nextLoad()
     this.teamID = teamID
     this.snapshot = null
     this.view = null
@@ -390,7 +431,7 @@ export class PanelController {
     this.taskStatusFilter = "all"
     this.showDependencyGraph = false
     this.showUsageSamples = false
-    this.notice = null
+    this.clearNotice()
     this.eventsTruncated = false
     this.historyFloor = 0
     this.forbiddenMessage = undefined
@@ -424,12 +465,19 @@ export class PanelController {
     this.phase = "ready"
     this.loading = false
     this.lastRefreshAt = this.now()
-    this.observeTerminal(snapshot)
+    // A member's own session opens their work directly. Back still leads to team home.
+    const access = this.scopeTeams.find((team) => team.teamID === teamID)
+    if (access?.role === "member" && access.memberID && snapshot.members.some((m) => m.id === access.memberID)) {
+      this.pushScreen("member")
+      this.selectedMemberID = access.memberID
+    }
+    // Opening an already finished team is a history read. Only fixtures preview the alert.
+    if (this.demo) this.observeTerminal(snapshot)
     this.beginBatch()
     try {
       await this.loadHistory(token, teamID, snapshot.eventSeq)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token !== this.loadToken) return
     this.recompute()
@@ -484,29 +532,50 @@ export class PanelController {
     this.view = buildPanelView(this.snapshot, this.allEvents(), filter)
   }
 
-  /** Applies one live event envelope (`rpc.harmes.team.event`). Ignores other teams. */
+  /** Discover new teams through session scope before loading any of their data. */
   receiveEvent(raw: unknown): void {
+    const event = !this.demo && this.phase !== "idle" ? normalizeEvent(raw) : null
+    if (event && (event.type === "team.created" || event.type === "team.bootstrapped") &&
+        event.teamID !== this.teamID && !this.scopeTeams.some((team) => team.teamID === event.teamID)) {
+      const token = this.loadToken
+      void this.source.scope().then((result) => {
+        if (token !== this.loadToken || result.status !== "ok" || result.data.sessionID !== this.sessionID) return
+        if (!result.data.teams.some((team) => team.teamID === event.teamID)) return
+        this.scopeTeams = result.data.teams
+        if (this.phase === "empty" || (this.phase === "error" && !this.teamID) ||
+            (!this.manuallySelected && this.screen === "home" && this.snapshot && isTerminalStatus(this.snapshot.status))) {
+          return this.loadTeam(event.teamID)
+        }
+        this.touch()
+      })
+      return
+    }
     if (!this.sync) return
     const res = this.sync.receive(raw)
+    // A pending gap can keep needsRefresh true even for duplicates replayed by loadHistory.
+    if (!res.accepted.length && !res.outOfOrder) return
     if (res.accepted.length > 0) {
       this.liveEvents.push(...res.accepted)
       if (this.liveEvents.length > this.historyLimit * 2) this.liveEvents = this.liveEvents.slice(-this.historyLimit)
       this.recompute()
       this.touch()
     }
-    if (res.needsRefresh) this.scheduleRefresh()
+    if (res.needsRefresh || (!this.demo && res.accepted.length > 0)) this.scheduleRefresh()
   }
 
-  /** Coalesces gap / unknown-event / reconnect refreshes into one snapshot fetch at a time. */
+  /** Coalesce live changes into one snapshot fetch at a time, with at most one queued follow-up. */
   private scheduleRefresh(): void {
-    if (!this.sync || !this.snapshot) return
+    const sync = this.sync
+    if (!sync || !this.snapshot) return
     if (this.refreshing) {
       this.refreshQueued = true
       return
     }
-    if (!this.sync.requestRefresh()) return
+    if (!sync.requestRefresh()) return
     this.refreshing = true
     void this.refreshSnapshot().finally(() => {
+      if (this.sync !== sync) return
+      sync.refreshRequested = false
       this.refreshing = false
       if (this.refreshQueued) {
         this.refreshQueued = false
@@ -524,9 +593,12 @@ export class PanelController {
     if (res.status === "forbidden") {
       this.phase = "forbidden"
       this.forbiddenMessage = res.message
+      this.clearNotice()
       this.snapshot = null
       this.view = null
       this.sync = null
+      this.refreshing = false
+      this.refreshQueued = false
       this.touch()
       return
     }
@@ -535,6 +607,7 @@ export class PanelController {
       this.touch()
       return
     }
+    const previous = this.snapshot
     const snapshot = res.data.snapshot
     this.snapshot = snapshot
     const drained = this.sync.applySnapshot(snapshot)
@@ -544,12 +617,12 @@ export class PanelController {
     this.liveEvents = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
     this.lastRefreshAt = this.now()
     this.refreshError = undefined
-    this.observeTerminal(snapshot)
+    if (previous?.status !== snapshot.status) this.observeTerminal(snapshot)
     this.beginBatch()
     try {
       await this.loadHistory(token, teamID, snapshot.eventSeq)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token !== this.loadToken || this.teamID !== teamID) return
     this.recompute()
@@ -581,7 +654,9 @@ export class PanelController {
     if (this.sync) this.sync.markStale(!connected)
     this.stale = !connected && this.snapshot !== null
     this.touch()
-    if (connected && wasOffline && this.teamID && this.phase === "ready") void this.resync()
+    if (!connected || !wasOffline) return
+    if (this.teamID && this.phase === "ready") void this.resync()
+    else if (!this.loading && (this.phase === "error" || this.phase === "empty")) void this.refresh()
   }
 
   async resync(): Promise<void> {
@@ -593,18 +668,18 @@ export class PanelController {
       await this.refreshSnapshot()
       if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
     if (token === this.loadToken && this.teamID === teamID) {
       this.recompute()
       this.touch()
+      void this.refreshScopeQuietly(token)
     }
-    void this.refreshScopeQuietly()
   }
 
-  private async refreshScopeQuietly(): Promise<void> {
+  private async refreshScopeQuietly(token: number): Promise<void> {
     const result: LoadState<{ sessionID: string; teams: PanelTeamSummary[] }> = await this.source.scope()
-    if (result.status !== "ok" || result.data.sessionID !== this.sessionID) return
+    if (token !== this.loadToken || result.status !== "ok" || result.data.sessionID !== this.sessionID) return
     this.scopeTeams = result.data.teams
     this.touch()
   }
@@ -623,15 +698,16 @@ export class PanelController {
     this.loading = true
     this.refreshError = undefined
     this.touch()
-    void this.refreshScopeQuietly()
+    void this.refreshScopeQuietly(token)
     this.beginBatch()
     try {
       await this.refreshSnapshot()
       if (token === this.loadToken && this.teamID === teamID) await this.catchUp(token, teamID)
     } finally {
-      this.endBatch()
+      this.endBatch(token)
     }
-    if (token === this.loadToken && this.teamID === teamID) this.recompute()
+    if (token !== this.loadToken || this.teamID !== teamID) return
+    this.recompute()
     this.loading = false
     this.touch()
   }
@@ -639,35 +715,115 @@ export class PanelController {
   // ------------------------------------------------------------------ terminal notice
 
   private observeTerminal(snapshot: PanelSnapshot): void {
+    this.clearNotice()
     const fresh = this.notices.observe(snapshot)
-    if (fresh) {
-      this.notice = fresh
-      this.notify?.(fresh)
-      this.onNoticeKeys?.(this.notices.keys())
-      return
-    }
-    if (this.notice && this.notice.teamID !== snapshot.teamID) this.notice = null
+    if (!fresh) return
+    this.notice = fresh
+    this.noticeTimer = setTimeout(() => {
+      // A callback already queued before cancellation must not dismiss a newer team's notice.
+      if (this.notice === fresh) this.dismissNotice()
+    }, 2000)
+    this.notify?.(fresh)
+    this.onNoticeKeys?.(this.notices.keys())
+  }
+
+  private clearNotice(): void {
+    if (this.noticeTimer !== undefined) clearTimeout(this.noticeTimer)
+    this.noticeTimer = undefined
+    this.notice = null
   }
 
   dismissNotice(): void {
     if (!this.notice) return
     this.notices.dismiss(this.notice.key)
-    this.notice = null
-    this.onNoticeKeys?.(this.notices.keys())
+    this.clearNotice()
     this.touch()
   }
 
   // ------------------------------------------------------------------ user actions
 
+  private addTaskBlockedReason(): string | undefined {
+    const snapshot = this.snapshot
+    if (this.demo) return "演示数据仅供查看。"
+    if (this.phase !== "ready" || !snapshot || !this.teamID || this.teamID !== snapshot.teamID ||
+        !this.sessionID || this.source.sessionID() !== this.sessionID) return "请等待团队数据载入。"
+    const access = this.scopeTeams.find((team) => team.teamID === this.teamID)
+    if (access?.role !== "manager") return "仅创建团队的管理器会话可新增任务。"
+    if (snapshot.status === "paused") return "团队已暂停，恢复后可新增任务。"
+    if (snapshot.status !== "running") return "团队未在运行，无法新增任务。"
+    if (snapshot.manager?.ongoing !== true) return "仅持续团队可新增任务。"
+    if (this.connection !== "connected" || this.stale) return "连接恢复后才能新增任务。"
+    if (this.loading || this.refreshError) return "请刷新团队状态后再新增任务。"
+    if (snapshot.canAddTask === false) return "团队当前无法新增任务，请检查剩余预算。"
+    if (snapshot.canAddTask !== true || !this.publisher?.canWrite(this.sessionID)) return "当前会话仅可查看团队。"
+    return undefined
+  }
+
+  /** Capture the originating frame. A delayed click or prompt must never target another team. */
+  async addTask(sessionID: string, teamID: string): Promise<void> {
+    const publisher = this.publisher
+    const token = this.loadToken
+    const current = () => token === this.loadToken && sessionID === this.sessionID && teamID === this.teamID
+    if (!publisher || this.addingTask || !current() || this.addTaskBlockedReason()) return
+    this.addingTask = true
+    this.touch()
+    let submitted = false
+    const uncertain = "请刷新任务列表，核对后再决定是否重新发布。"
+    try {
+      const input = await publisher.prompt(teamID)
+      if (!current() || input == null) return
+      const title = input.trim()
+      const reason = this.addTaskBlockedReason()
+      if (reason || !title) {
+        publisher.report(false, "未发布任务", reason ?? "任务标题不能为空。")
+        return
+      }
+      submitted = true
+      const response = await publisher.publish({ sessionID, teamID, title })
+      if (!current()) return
+      const result = response as { ok?: unknown; teamID?: unknown; taskID?: unknown; error?: { code?: unknown } } | null
+      if (result?.ok !== true || result.teamID !== teamID || typeof result.taskID !== "string" || !result.taskID) {
+        const code = result?.error?.code
+        const message = typeof code === "string" && Object.hasOwn(taskErrors, code) ? taskErrors[code] : undefined
+        publisher.report(false, message ? "未发布任务" : "暂无法确认发布结果", message ?? uncertain)
+        return
+      }
+      const taskID = result.taskID
+      // Invalidate any earlier reads started by the task.created event. Retry reads only.
+      try {
+        await this.refresh()
+      } catch {
+        if (current()) this.loading = false
+      }
+      if (!current()) return
+      if (this.snapshot?.tasks.some((task) => task.id === taskID)) {
+        this.openTask(taskID)
+        this.clearTaskFilters()
+        publisher.report(true, "任务已发布", "已加入原团队，由成员自主认领。")
+      } else {
+        publisher.report(true, "任务已发布", "暂未同步任务详情，请刷新查看，无需重复发布。")
+      }
+    } catch {
+      if (current()) publisher.report(false, submitted ? "暂无法确认发布结果" : "未发布任务",
+        submitted ? uncertain : "无法打开输入框，请稍后再试。")
+    } finally {
+      if (current()) {
+        this.addingTask = false
+        this.touch()
+      }
+    }
+  }
+
   async switchTeam(teamID: string): Promise<void> {
     if (!teamID || teamID === this.teamID) return
     if (!this.scopeTeams.some((team) => team.teamID === teamID)) return
+    this.manuallySelected = true
     await this.loadTeam(teamID)
   }
 
   private pushScreen(next: ScreenName): void {
     if (this.screen === next) return
-    this.stack.push(this.screen)
+    this.stack.push(this.navigationState())
     this.screen = next
   }
 
@@ -678,19 +834,16 @@ export class PanelController {
     this.stack = []
     this.selectedMemberID = null
     this.taskDetailOpen = false
+    this.taskFromLink = false
     this.touch()
   }
 
   /** Pops one drilldown screen; the home screen is the floor. */
   back(): void {
-    const prev = this.stack.pop() ?? "home"
-    this.screen = prev
-    if (prev === "home") {
-      this.selectedMemberID = null
-      this.taskDetailOpen = false
-    } else if (prev !== "tasks") {
-      this.taskDetailOpen = false
-    }
+    const prev = this.stack.pop()
+    if (!prev) return this.goHome()
+    Object.assign(this, prev)
+    this.recompute()
     this.touch()
   }
 
@@ -699,12 +852,14 @@ export class PanelController {
     if (this.selectedTaskID === taskID && this.taskDetailOpen === (taskID !== null)) return
     this.selectedTaskID = taskID
     this.taskDetailOpen = taskID !== null
+    this.taskFromLink = false
     this.touch()
   }
 
-  /** Leaves the task detail on narrow layouts while keeping the selected task highlighted. */
+  /** Linked details return to their source; list selections stay highlighted on narrow layouts. */
   closeTaskDetail(): void {
     if (!this.taskDetailOpen) return
+    if (this.taskFromLink) return this.back()
     this.taskDetailOpen = false
     this.touch()
   }
@@ -712,20 +867,24 @@ export class PanelController {
   /** Opens a task's detail screen from anywhere (member, activity, attention item). */
   openTask(taskID: string): void {
     if (this.snapshot && !this.snapshot.tasks.some((task) => task.id === taskID)) return
+    // Home task cards lead into the list. Following dependencies keeps the original entry point.
+    const fromLink = this.screen === "tasks" ? this.taskFromLink : this.screen !== "home"
+    this.pushScreen("tasks")
+    this.taskFromLink = fromLink
     this.selectedTaskID = taskID
     this.taskDetailOpen = true
-    this.pushScreen("tasks")
     this.touch()
   }
 
   /** Opens the full task list from home/footer with filters reset (member links set their own). */
   openTasks(): void {
+    this.pushScreen("tasks")
+    this.taskFromLink = false
     this.selectedTaskID = null
     this.taskDetailOpen = false
     this.taskOwnerFilter = "all"
     this.taskStatusFilter = "all"
     this.taskHintsOnly = false
-    this.pushScreen("tasks")
     this.touch()
   }
 
@@ -733,44 +892,52 @@ export class PanelController {
   openMember(memberID: string): void {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
     if (this.screen === "member" && this.selectedMemberID === memberID) return
+    if (this.screen === "member") this.stack.push(this.navigationState())
+    else this.pushScreen("member")
     this.selectedMemberID = memberID
-    if (this.screen !== "member") this.stack.push(this.screen)
-    this.screen = "member"
     this.touch()
   }
 
   /** Opens the task list filtered to one member's tasks. */
   openMemberTasks(memberID: string): void {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.pushScreen("tasks")
+    this.taskFromLink = false
     this.taskOwnerFilter = memberID
     this.taskStatusFilter = "all"
     this.taskHintsOnly = false
     this.selectedTaskID = null
     this.taskDetailOpen = false
-    this.pushScreen("tasks")
     this.touch()
   }
 
   /** Opens the full activity screen with no filters. */
   openActivity(): void {
+    this.openActivityItem("")
+  }
+
+  /** A link opens the full feed with the target expanded and brought to the top. */
+  openActivityItem(key: string): void {
+    if (this.screen === "activity" && key) this.stack.push(this.navigationState())
+    this.pushScreen("activity")
     this.activityMember = "all"
     this.activityKind = "all"
     this.activityTaskID = null
-    this.expandedActivityKey = null
+    this.focusedActivityKey = this.expandedActivityKey = key || null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 
   /** Opens the activity feed filtered to messages this member sent or received. */
   openMemberActivity(memberID: string): void {
     if (this.snapshot && !this.snapshot.members.some((member) => member.id === memberID)) return
+    this.pushScreen("activity")
     this.activityMember = memberID
     this.activityKind = "all"
     this.activityTaskID = null
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 
@@ -803,6 +970,7 @@ export class PanelController {
     const next = this.expandedActivityKey === key ? null : key
     if (next === this.expandedActivityKey) return
     this.expandedActivityKey = next
+    this.focusedActivityKey = null
     this.touch()
   }
 
@@ -845,6 +1013,7 @@ export class PanelController {
 
   setActivityMember(memberID: string): void {
     if (this.activityMember === memberID) return
+    this.focusedActivityKey = null
     this.activityMember = memberID
     this.recompute()
     this.touch()
@@ -852,6 +1021,7 @@ export class PanelController {
 
   setActivityKind(kind: ActivityKind | "all"): void {
     if (this.activityKind === kind) return
+    this.focusedActivityKey = null
     this.activityKind = kind
     this.recompute()
     this.touch()
@@ -859,12 +1029,14 @@ export class PanelController {
 
   setActivityTask(taskID: string | null): void {
     if (this.activityTaskID === taskID) return
+    this.focusedActivityKey = null
     this.activityTaskID = taskID
     this.recompute()
     this.touch()
   }
 
   toggleUsageSamples(): void {
+    this.focusedActivityKey = null
     this.showUsageSamples = !this.showUsageSamples
     this.recompute()
     this.touch()
@@ -872,7 +1044,8 @@ export class PanelController {
 
   /** Clears member/kind/task filters on the activity screen. */
   clearActivityFilters(): void {
-    if (this.activityMember === "all" && this.activityKind === "all" && this.activityTaskID === null) return
+    if (!this.focusedActivityKey && this.activityMember === "all" && this.activityKind === "all" && this.activityTaskID === null) return
+    this.focusedActivityKey = null
     this.activityMember = "all"
     this.activityKind = "all"
     this.activityTaskID = null
@@ -893,12 +1066,13 @@ export class PanelController {
         else this.openTasks()
         return
       case "activity":
+        this.pushScreen("activity")
         this.activityMember = "all"
         this.activityKind = "all"
         this.activityTaskID = target.id && target.id !== "budget" ? target.id : null
         this.expandedActivityKey = null
+        this.focusedActivityKey = null
         this.recompute()
-        this.pushScreen("activity")
         this.touch()
         return
       case "resources":
@@ -922,12 +1096,13 @@ export class PanelController {
 
   /** Opens the activity timeline filtered to one task (from the task detail). */
   showTaskActivity(taskID: string): void {
+    this.pushScreen("activity")
     this.activityTaskID = taskID
     this.activityMember = "all"
     this.activityKind = "all"
     this.expandedActivityKey = null
+    this.focusedActivityKey = null
     this.recompute()
-    this.pushScreen("activity")
     this.touch()
   }
 

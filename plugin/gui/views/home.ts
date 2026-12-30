@@ -15,35 +15,30 @@ import {
   isActiveTask,
   statusView,
   taskStatusView,
-  type MemberView,
   type OverviewView,
   type PanelSnapshot,
   type ResultView,
 } from "../model.ts"
 import type { RenderContext } from "./types.ts"
+import { canAddTask, renderAddTask } from "./add-task.ts"
+import { memberTaskLine } from "./member.ts"
 import {
   chevron,
   divider,
   emptyLine,
   inlinePress,
   issueSubtitle,
+  memberUsageLabel,
   metaText,
   navRow,
   sectionLabel,
+  teamTotalLabel,
   toneColor,
   truncate,
 } from "./shared.ts"
 
 function statusText(status: string, statusLabel: string): string {
   return status === "running" ? "正在运行" : statusLabel
-}
-
-function memberTaskLine(member: MemberView): string {
-  const task = member.currentTaskTitle || member.currentTask
-  if (member.status === "working") return task ? `正在${task}` : "正在工作"
-  if (member.offline) return task ? `离线 · ${task}` : "离线"
-  if (task) return `当前任务：${task}`
-  return "等待任务"
 }
 
 function objectiveHeader(ctx: RenderContext, overview: OverviewView, meta: string): UiNode {
@@ -199,7 +194,7 @@ function terminalMeta(ctx: RenderContext, snapshot: PanelSnapshot): string {
 
 export function renderHome(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, result: ResultView): UiNode[] {
   const status = overview.terminal ? terminalMeta(ctx, snapshot) : statusText(overview.status, overview.statusLabel)
-  const meta = `${overview.members.length} 名成员 · ${status} · 只读`
+  const meta = `${overview.members.length} 名成员 · ${status}${canAddTask(ctx, snapshot) ? "" : " · 只读"}`
   const head = [objectiveHeader(ctx, overview, meta)]
   const switcher = teamSwitcher(ctx, overview)
   if (switcher) head.push(switcher)
@@ -223,7 +218,7 @@ function progressHeading(ctx: RenderContext, { tasks }: OverviewView): UiNode {
 
 function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview: OverviewView, head: UiNode[]): UiNode[] {
   const { ui, actions, state } = ctx
-  const nodes: UiNode[] = [...head]
+  const nodes: UiNode[] = [...head, ...renderAddTask(ctx, snapshot)]
 
   if (overview.status === "finalizing") {
     nodes.push(...settlementRows(ctx))
@@ -242,15 +237,20 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
   }
 
   nodes.push(...issuesSection(ctx, overview, false))
+  const cap = overview.budget.memberTokenBudget
   nodes.push(sectionLabel(ui, "成员"))
+  if (cap !== undefined) {
+    nodes.push(metaText(ui, "每人新用量 / 上限（不计缓存读取）", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(overview.budget.tokensObserved), { wrap: true }))
+  }
   if (overview.members.length === 0) {
     nodes.push(emptyLine(ui, "团队尚未创建成员。"))
   } else {
     for (const member of overview.members) {
-      const taskLine = memberTaskLine(member)
+      const taskLine = memberTaskLine(member, snapshot)
       nodes.push(
         navRow(ctx, {
-          label: `${member.name}，${member.statusLabel}，${taskLine}`,
+          label: `${member.name}，${taskLine}`,
           onPress: () => actions.openMember(member.id),
           align: "start",
           py: 6,
@@ -258,9 +258,10 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
             ui.row({ align: "center", minW: 10, pt: 3 }, [
               ui.text("●", { size: 9, color: toneColor(member.statusTone), noWrap: true }),
             ]),
-            ui.col({ grow: 1, gap: 1 }, [
+            ui.col({ grow: 1, minW: 0, gap: 1 }, [
               ui.text(member.name, { size: 13, weight: "medium", color: "text-strong", wrap: true }),
-              ui.text(taskLine, { size: 12, color: "text-weak", wrap: true, maxLines: 1 }),
+              ui.text(taskLine, { size: 12, color: "text-weak", wrap: true, maxLines: 2 }),
+              cap !== undefined ? metaText(ui, memberUsageLabel(member.newTokens, cap), { wrap: true }) : null,
             ]),
             member.unread > 0 ? metaText(ui, `未读 ${member.unread}`, { noWrap: true }) : null,
           ].filter((node): node is UiNode => node !== null),
@@ -276,16 +277,20 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
     nodes.push(emptyLine(ui, "暂无活动。"))
   } else {
     for (const item of recent) {
+      const text = activityPlainText(item, snapshot)
       nodes.push(
-        ui.row(
-          { w: "full", align: "start", gap: 8, py: 4 },
-          [
-            ui.text(activityPlainText(item, snapshot), {
+        navRow(ctx, {
+          label: `查看活动：${text}`,
+          onPress: () => actions.openActivityItem(item.key),
+          py: 4,
+          children: [
+            ui.text(text, {
               size: 13,
               color: "text-base",
               grow: 1,
               wrap: true,
-              maxLines: 2,
+              minW: 0,
+              maxLines: 3,
             }),
             ui.text(formatRelativeTime(item.at, state.clock), {
               size: 12,
@@ -295,7 +300,7 @@ function renderActiveHome(ctx: RenderContext, snapshot: PanelSnapshot, overview:
               textAlign: "end",
             }),
           ],
-        ),
+        }),
       )
     }
   }
@@ -396,21 +401,24 @@ function renderTerminalHome(
 
   const hasBudget = budget.tokenBudget > 0
   const over = hasBudget && budget.overBy > 0
-  const used = formatInt(budget.tokensObserved)
+  const perMember = budget.memberTokenBudget !== undefined
+  const budgetLabel = perMember ? "单人最高新用量 / 每人上限" : "Token 预算"
+  const used = formatInt(budget.memberTokensUsed ?? budget.tokensObserved)
   const limit = formatInt(budget.tokenBudget)
   const percent = over ? `超出 ${formatPercent(budget.overBy / budget.tokenBudget)}` : budget.percentLabel
   const cacheShare = budget.breakdown.cacheReadShare
   nodes.push(ui.col({ w: "full", gap: 6, pt: 5 }, [
-    ui.row({ w: "full", align: "center", justify: "between" }, [
-      ui.text("Token 预算", { size: 14, weight: "semibold", color: "text-strong" }),
-      cacheShare !== null ? metaText(ui, "含缓存读取") : null,
+    ui.row({ w: "full", align: "center", justify: "between", wrap: true }, [
+      ui.text(budgetLabel, { size: 14, weight: "semibold", color: "text-strong" }),
+      perMember ? metaText(ui, "不计缓存读取") : cacheShare !== null ? metaText(ui, "含缓存读取") : null,
     ]),
     ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
       ui.text(used, { size: 22, tabular: true, weight: "semibold", color: "text-strong" }),
       ui.text(hasBudget ? `/ ${limit}` : "未提供预算上限", { size: 13, tabular: true, color: "text-weak" }),
       hasBudget ? ui.text(percent, { size: 13, grow: 1, textAlign: "end", color: over ? "status-danger" : "text-weak", tabular: true }) : null,
     ]),
-    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `Token 预算 ${used} / ${limit}` }) : null,
+    hasBudget ? ui.progressBar({ w: "full", value: budget.barValue, max: budget.barMax, height: 6, tone: budget.tone, label: `${budgetLabel} ${used} / ${limit}` }) : null,
+    perMember ? metaText(ui, teamTotalLabel(budget.tokensObserved), { wrap: true }) : null,
     over ? ui.row({ w: "full", justify: "between", wrap: true }, [
       metaText(ui, `预算内 ${limit}`),
       ui.text(`超出 ${formatInt(budget.overBy)}`, { size: 12, color: "status-danger", tabular: true }),
@@ -419,6 +427,10 @@ function renderTerminalHome(
   ]), divider(ui))
   nodes.push(link("验收证据", () => actions.openAcceptance(), `${deliverables.total} 条记录`))
   nodes.push(link("协作记录", () => actions.openActivity(), `${budget.messagesSpent}${budget.maxMessages > 0 ? ` / ${budget.maxMessages}` : ""} 条消息`))
+  if (overview.members.length) {
+    nodes.push(sectionLabel(ui, "成员交付与收件记录"))
+    for (const member of overview.members) nodes.push(link(member.name, () => actions.openMember(member.id)))
+  }
   nodes.push(link("运行分析", () => actions.openAnalysis(), "成本与效率"))
   nodes.push(link("团队信息", () => actions.openGoal()))
 
@@ -437,7 +449,9 @@ function renderTerminalHome(
 export function renderHomeFooter(ctx: RenderContext, overview: OverviewView): UiNode {
   const { ui, actions } = ctx
   const budget = overview.budget
-  const summary = `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
+  const summary = budget.memberTokensUsed !== undefined
+    ? `单人最高 ${formatCompactTokens(budget.memberTokensUsed)} · ${budget.percentLabel}`
+    : `${formatCompactTokens(budget.tokensObserved)} tokens` + (budget.tokenBudget > 0 ? ` · ${budget.percentLabel}` : "")
   const tokenColor =
     budget.tone === "danger" ? "status-danger" : budget.tone === "warning" ? "status-warning" : "text-weak"
   const pad = ctx.width < 480 ? 12 : 16

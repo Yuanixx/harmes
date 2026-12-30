@@ -63,6 +63,10 @@ async function setup(
     openMember: (memberID) => record("openMember", memberID),
     openMemberActivity: (memberID) => record("openMemberActivity", memberID),
     openActivity: () => record("openActivity"),
+    openActivityItem: (key) => {
+      record("openActivityItem", key)
+      controller.openActivityItem(key)
+    },
     showTaskActivity: (taskID) => record("showTaskActivity", taskID),
     openAcceptance: () => record("openAcceptance"),
     openResources: () => record("openResources"),
@@ -262,6 +266,7 @@ test("gui: manifest, package exports, icon and entry are wired for contract 1.23
 test("gui: every TypeScript file uses erasable syntax only (host strips types, no build step)", () => {
   const files = [
     "init.ts",
+    "activity-context.ts",
     "model.ts",
     "scope.ts",
     "fixtures.ts",
@@ -269,6 +274,7 @@ test("gui: every TypeScript file uses erasable syntax only (host strips types, n
     "state/indicator.ts",
     "views/types.ts",
     "views/shared.ts",
+    "views/add-task.ts",
     "views/budget.ts",
     "views/home.ts",
     "views/member.ts",
@@ -300,7 +306,7 @@ test("gui: every fixture renders every screen at every width without cards, erro
       const setupResult = await setup(fixture, { screen })
       for (const width of WIDTHS) {
         for (const dark of [false, true]) {
-          if (screen !== "home" && dark) continue
+          if (screen !== "home" && screen !== "activity" && screen !== "member" && dark) continue
           const { node, text } = setupResult.render(width, dark)
           const label = `${fixture.id}/${screen}/${width}/${dark ? "dark" : "light"}`
           assertCleanText(text, label)
@@ -693,6 +699,27 @@ test("gui: resources screen keeps split totals, overage, missing cost and per-me
   assert.match(legacyText, /未提供金额来源，不显示估算/)
 })
 
+test("gui: independent caps show each member's charge and keep the gross team total separate", async () => {
+  const base = getFixture("normal")!
+  const snapshot = normalizeSnapshot(base.snapshot)
+  const budget = { ...snapshot.budget, memberTokenBudget: 20_000, tokenBudget: 20_000, memberTokensUsed: 9_500 }
+  const fixture = { ...base, snapshot: { ...snapshot, budget } }
+  for (const screen of ["home", "resources", "analysis"] as const) {
+    const view = await setup(fixture, { screen })
+    const { text } = view.render(320)
+    assert.match(text, /全队总量（含缓存读取）84,000 tokens/)
+    for (const usage of ["9,500", "8,200", "4,000"]) assert.ok(text.includes(`新用量 ${usage} / 20,000`))
+    assert.doesNotMatch(text, /84,000 \/ 20,000|超额 64,000/)
+    assert.match(text, /47\.5%/)
+  }
+  const member = await setup(fixture, { screen: "member", member: "A" })
+  assert.match(member.render(360).text, /新用量 9,500 \/ 20,000（不计缓存读取）/)
+  const closed = await setup({ ...fixture, snapshot: { ...fixture.snapshot, status: "completed" } })
+  const text = closed.render(360).text
+  assert.match(text, /单人最高新用量 \/ 每人上限\n不计缓存读取\n9,500\n\/ 20,000\n47\.5%/)
+  assert.match(text, /全队总量（含缓存读取）84,000 tokens/)
+})
+
 test("gui: analysis screen shows totals, members, phases, metrics, event coverage and unavailable labels (flat, 360px)", async () => {
   const analysis = await setup(getFixture("freetier")!, { screen: "analysis" })
   const { node, text } = analysis.render(360)
@@ -842,7 +869,8 @@ test("gui: team info exposes goal criteria, manager, delivery history and the re
   assert.match(text, /复制脱敏摘要/)
   assert.match(text, /Harmes 团队摘要/)
   assert.match(text, /未连接真实团队（离线夹具）/)
-  assert.match(text, /只读面板：不启动模型、不改变团队状态、不替成员标记已读/)
+  assert.match(text, /查看与展开不会改变团队状态，也不会替成员标记已读/)
+  assert.match(text, /仅持续团队的管理器可确认新增任务/)
   assert.equal(clickText(node, "复制脱敏摘要"), true)
   assert.ok(info.calls.includes("copy"))
 
@@ -857,10 +885,69 @@ test("gui: team info exposes goal criteria, manager, delivery history and the re
   assert.match(legacyText, /没有关联的管理器会话/)
 })
 
-test("gui: activity defaults to natural language, expands to raw events, and collapses usage samples", async () => {
+test("gui: member work, deliveries, notices and incoming messages stay linked across navigation", async () => {
+  const fixture = getFixture("normal")!
+  const snapshot = normalizeSnapshot(fixture.snapshot)
+  const member = snapshot.members.find((item) => item.id === "B")!
+  member.intent = { text: "正在核对测试覆盖范围", taskID: "t2", at: snapshot.updatedAt }
+  member.inbox = [
+    { kind: "brief", text: "交付前请复查转义规则。", taskIDs: ["t0"], ok: true, at: snapshot.createdAt },
+    { kind: "notice", text: "已开放文档复查任务。", taskIDs: ["t4"], ok: false, at: snapshot.updatedAt },
+  ]
+  const panel = await setup({ ...fixture, snapshot })
+  const home = panel.render(320, true)
+  assert.match(home.text, /Agent B\n正在核对测试覆盖范围/)
+  assert.doesNotMatch(home.text, /正在正在/)
+  panel.controller.openMember("B")
+  const { text, node } = panel.render(320, true)
+  assert.match(text, /当前意图[\s\S]*正在核对测试覆盖范围/)
+  assert.match(text, /当前任务\n编写解析器测试/)
+  assert.match(text, /最近交付\n补充 README 使用说明\n补充安装与用法示例\n等待互验/)
+  assert.match(text, /收到的消息[\s\S]*来自 Agent A[\s\S]*分工：A 做解析器[\s\S]*已送达 · 已读/)
+  assert.match(text, /团队通知摘要 · 投递失败[^\n]*\n已开放文档复查任务。/)
+  assert.match(text, /团队简报摘要 · 已送达[^\n]*\n交付前请复查转义规则。/)
+  assert.equal(clickText(node, "确定输入格式与边界"), true)
+  assert.ok(panel.calls.includes("openTask:t0"))
+  assert.equal(clickText(node, "分工：A 做解析器"), true)
+  assert.match(panel.render(320, true).text, /已定位到这条活动[\s\S]*发件人：Agent A/)
+  panel.controller.back()
+  assert.equal(panel.controller.state().selectedMemberID, "B")
+  assert.match(panel.render(320, true).text, /收到的消息/)
+  panel.controller.openMember("A")
+  assert.match(panel.render(320, false).text, /最近为队友互验[\s\S]*复核格式说明：边界用例齐全/)
+})
+
+test("gui: C opens B's full m9 after five outgoing messages, with distinct per-person states and no write action", async () => {
+  for (const dark of [false, true]) {
+    const fixture = structuredClone(getFixture("receipts")!)
+    const panel = await setup(fixture, { screen: "member", member: "C" })
+    const inbox = panel.render(320, dark)
+    assert.match(inbox.text, /正在核对中文文件名/)
+    assert.ok(clickText(inbox.node, "请复核中文文件名"))
+    const expanded = panel.render(320, dark)
+    assert.match(expanded.text, /最后附上导入结果截图。/)
+    assert.match(expanded.text, /Agent A（已送达 · 已返回给成员，未确认阅读）/)
+    assert.match(expanded.text, /Agent C（已送达 · 已读）/)
+    assert.match(expanded.text, /Agent D（投递失败/)
+    assert.doesNotMatch(expanded.text, /已读消息|标记已读 m|message\.(observed|read)|notice\.coalesced|member\.intent/)
+    assert.ok(clickText(expanded.node, "查看任务 t3"))
+    assert.ok(panel.calls.includes("openTask:t3"))
+    panel.controller.back()
+    assert.match(panel.render(320, dark).text, /收到的消息/)
+    fixture.events = fixture.events!.filter(event => event.messageID !== "m9" || event.type !== "message")
+    fixture.snapshot!.recentMessages = fixture.snapshot!.recentMessages.filter(message => message.id !== "m9")
+    const partial = await setup(fixture, { screen: "activity" })
+    assert.match(partial.render(320, dark).text, /1 条消息缺少原文/)
+  }
+})
+
+test("gui: activity merges receipts, expands to Chinese details, and collapses usage samples", async () => {
   const activity = await setup(getFixture("normal")!, { screen: "activity" })
   const collapsed = activity.render(360)
-  assert.match(collapsed.text, /共 19 条活动/)
+  const itemsShown = activity.controller.state().view!.activity.items
+  assert.ok(itemsShown.length < 19 && itemsShown.length > 0)
+  assert.equal(itemsShown.some((item) => item.type === "message.read"), false)
+  assert.ok(collapsed.text.includes(`共 ${itemsShown.length} 条活动`))
   assert.match(collapsed.text, /显示用量采样 \(2\)/)
   assert.match(collapsed.text, /Agent B 交接给 Agent C/)
   assert.match(collapsed.text, /Agent A 通知 Agent B、Agent C/)
@@ -874,13 +961,14 @@ test("gui: activity defaults to natural language, expands to raw events, and col
   closedRow.props.onPress()
   assert.deepEqual(activity.calls, [`toggleActivityItem:${expandedKey}`])
   const expanded = activity.render(360)
-  assert.match(expanded.text, /消息类型 handoff/)
-  assert.match(expanded.text, /投递：/)
+  assert.match(expanded.text, /消息类型：.*交接/)
+  assert.match(expanded.text, /发件人：Agent B/)
   assert.match(expanded.text, /收件人：/)
-  assert.match(expanded.text, /#19 · message ·/)
-  assert.match(expanded.text, /正文：README 已补完，测试写好后请 C 一起复核 t3。/)
+  assert.match(expanded.text, /来源：团队消息记录 · #19 ·/)
+  assert.match(expanded.text, /README 已补完，测试写好后请 C 一起复核 t3。/)
+  assert.doesNotMatch(expanded.text, /message\.(observed|read)|#19 · message|handoff|broadcast/)
   assert.equal(expanded.text.split(message.message!.text).length - 1, 1)
-  assert.match(expanded.text, /Agent C（已送达，无回执）/)
+  assert.match(expanded.text, /Agent C（已送达 · 未收到已读回执）/)
   assert.doesNotMatch(expanded.text, /未读|未看到/)
   assert.match(expanded.text, /引用：t4/)
   assert.doesNotMatch(expanded.text, /查看任务 t3/)
@@ -889,12 +977,12 @@ test("gui: activity defaults to natural language, expands to raw events, and col
   const toggleRow = actionRow(expanded.node, "Agent B 交接给 Agent C")
   assert.match(visibleText(toggleRow), /收起/)
   toggleRow.props.onPress()
-  assert.doesNotMatch(activity.render(360).text, /消息类型 handoff/)
+  assert.doesNotMatch(activity.render(360).text, /消息类型：.*交接/)
 
   // Filters: member filter and restore path.
   activity.controller.setActivityMember("B")
   const filtered = activity.render(360)
-  assert.match(filtered.text, /显示 \d+ \/ 全部 19 条/)
+  assert.match(filtered.text, new RegExp(`显示 \\d+ / 全部 ${itemsShown.length} 条`))
   assert.match(filtered.text, /清除筛选/)
   assert.equal(clickText(filtered.node, "清除筛选"), true)
   assert.ok(activity.calls.includes("clearActivityFilters"))

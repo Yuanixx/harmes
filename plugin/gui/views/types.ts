@@ -8,11 +8,13 @@ export interface RenderActions {
   selectTask(taskID: string | null): void
   closeTaskDetail(): void
   openTask(taskID: string): void
+  addTask?(sessionID: string, teamID: string): void
   openTasks(): void
   openMemberTasks(memberID: string): void
   openMember(memberID: string): void
   openMemberActivity(memberID: string): void
   openActivity(): void
+  openActivityItem(key: string): void
   showTaskActivity(taskID: string): void
   openAcceptance(): void
   openResources(): void

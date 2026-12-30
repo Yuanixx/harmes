@@ -32,6 +32,7 @@ export const createTeamSchema = object({
   members: array(memberSpec),
   tasks: optional(array(taskSpec)),
   tokenBudget: optional(S.positiveInt()),
+  memberTokenBudget: optional(S.positiveInt()),
   maxMessages: optional(S.positiveInt()),
 })
 
@@ -95,6 +96,13 @@ export const panelEventsSchema = object({
   limit: optional(S.positiveInt()),
 })
 
+/** No actor, assignee, task id, or budget override can come from the panel. */
+export const panelAddTaskSchema = object({
+  sessionID: S.nonEmptyString(),
+  teamID: S.nonEmptyString(),
+  title: S.nonEmptyString(),
+}, { strict: true })
+
 export const eventEnvelopeSchema = object({
   teamID: S.nonEmptyString(),
   seq: S.number(),
@@ -123,6 +131,7 @@ export function buildRpcDefinition() {
       panelScope: { input: panelScopeSchema, output: S.any() },
       panelSnapshot: { input: panelSnapshotSchema, output: S.any() },
       panelEvents: { input: panelEventsSchema, output: S.any() },
+      panelAddTask: { input: panelAddTaskSchema, output: S.any() },
     },
     events: {
       event: { schema: eventEnvelopeSchema },

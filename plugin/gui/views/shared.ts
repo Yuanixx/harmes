@@ -235,10 +235,21 @@ export function issueSubtitle(item: AttentionItem, memberCount: number, offlineC
   }
 }
 
+export function memberUsageLabel(used: number | undefined, cap: number): string {
+  return `新用量 ${used === undefined ? "暂无记录" : formatInt(used)} / ${formatInt(cap)}`
+}
+
+export function teamTotalLabel(tokens: number): string {
+  return `全队总量（含缓存读取）${formatInt(tokens)} tokens`
+}
+
 /** Budget numbers used in the footer and resource summaries. */
 export function budgetHeadline(ctx: RenderContext): string {
   const budget = ctx.state.view?.overview.budget
   if (!budget) return "—"
+  if (budget.memberTokenBudget !== undefined) {
+    return `单人最高${memberUsageLabel(budget.memberTokensUsed, budget.memberTokenBudget)} · ${budget.percentLabel}`
+  }
   return `${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens · ${budget.percentLabel}`
 }
 

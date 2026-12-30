@@ -8,7 +8,7 @@
 // Assumes the server is already running (see tools/preflight-stub/run.mjs for orchestration).
 import fs from "node:fs"
 import path from "node:path"
-import { messageQueryParams } from "./message-query.mjs"
+import { messageQueryParams, taskCreationNotice } from "./message-query.mjs"
 
 const BASE = process.env.HARMES_BASE || "http://127.0.0.1:4198"
 const PASS = process.env.HARMES_PASS || "stub-pass"
@@ -243,14 +243,7 @@ const s1 = await rpc("get", { teamID: closureID })
 check("tasks t1 and t2 exist, created by A", s1.tasks.length === 2 && s1.tasks[0].id === "t1" && s1.tasks[1].id === "t2" && s1.tasks.every((task) => task.createdBy === "A"), JSON.stringify(s1.tasks.map((task) => [task.id, task.status, task.deps])))
 check("task-created notices are not charged to the message budget", s1.budget.messagesSpent === 0 && s1.messages.length === 0, `messagesSpent=${s1.budget.messagesSpent} messages=${s1.messages.length}`)
 
-const syntheticA1 = await syntheticMessages(cSession("A"))
-const notice = (items, taskID) =>
-  items.find(
-    (item) =>
-      item.metadata?.harmes?.kind === "notice" &&
-      item.metadata?.harmes?.taskID === taskID &&
-      item.metadata?.harmes?.teamID === closureID,
-  )
+const notice = (items, taskID) => taskCreationNotice(items, closureID, taskID, "Ada (A)")
 // Notices are coalesced and rate limited (30ms window / 500ms minimum interval by default), so a
 // second notice created shortly after the first may arrive slightly later as one synthetic item.
 await waitFor(async () => {
@@ -258,6 +251,7 @@ await waitFor(async () => {
   const c = await syntheticMessages(cSession("C"))
   return notice(b, "t2") && notice(c, "t2") ? true : undefined
 }, "task-created notices for t2 after coalescing/rate limiting")
+const syntheticA1 = await syntheticMessages(cSession("A"))
 const syntheticB1 = await syntheticMessages(cSession("B"))
 const syntheticC1 = await syntheticMessages(cSession("C"))
 const noticeText = (items, taskID) => (notice(items, taskID)?.text ?? "").slice(0, 80)

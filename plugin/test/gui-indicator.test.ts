@@ -354,7 +354,16 @@ test("indicator controller: forbidden hides permanently; a transient error retri
   failed.source.setStatus("error")
   failed.runNext()
   await flush()
-  assert.equal(failed.controller.observe("ses_a"), null)
+  const warning = failed.controller.observe("ses_a")
+  assert.deepEqual(warning, {
+    label: "读取失败",
+    shortLabel: "重试",
+    icon: "harmes:team",
+    tone: "warning",
+    title: "Harmes 团队读取失败，点击打开面板重试",
+  })
+  assert.deepEqual(failed.changes, [warning])
+  assert.equal(failed.scheduled.length, 0, "showing the warning must not start polling")
   assert.equal(failed.controller.state().phase, "error")
 
   failed.source.setStatus("none")
@@ -364,6 +373,49 @@ test("indicator controller: forbidden hides permanently; a transient error retri
   await flush()
   assert.equal(failed.controller.observe("ses_a")?.label, "3人 · 2/5")
   assert.equal(failed.controller.state().phase, "ready")
+})
+
+test("indicator controller: a thrown HTTP 400 replaces cached data; reconnect restores fresh status", async () => {
+  const h = harness({ teams: [summary({ objective: "旧团队目标" })] })
+  h.controller.observe("ses_a")
+  h.runNext()
+  await flush()
+  assert.match(h.controller.observe("ses_a")!.title, /旧团队目标/)
+
+  const scope = h.source.scope
+  h.source.scope = async () => { throw new Error("HTTP 400: team_1") }
+  h.controller.receiveEvent(event("team_1", 11, "task.verified"))
+  h.runNext()
+  await flush()
+  const warning = h.controller.observe("ses_a")
+  assert.equal(warning?.label, "读取失败")
+  assert.doesNotMatch(JSON.stringify(warning), /旧团队目标|team_1|HTTP 400|3人|2\/5/)
+
+  h.controller.setConnected(false)
+  assert.equal(h.controller.observe("ses_a"), null)
+  h.source.scope = scope
+  h.source.setTeams([summary({ objective: "新团队目标", verified: 4 })])
+  h.controller.setConnected(true)
+  assert.equal(h.scheduled.length, 1)
+  h.runNext()
+  await flush()
+  assert.equal(h.controller.observe("ses_a")?.label, "3人 · 4/5")
+  assert.match(h.controller.observe("ses_a")!.title, /新团队目标/)
+})
+
+test("indicator controller: stale or mismatched scope results never show a retry warning", async () => {
+  for (const result of [
+    { status: "stale" },
+    { status: "ok", data: { sessionID: "ses_other", teams: [summary()] } },
+  ] satisfies LoadState<PanelScopePayload>[]) {
+    const h = harness()
+    h.source.scope = async () => result
+    h.controller.observe("ses_a")
+    h.runNext()
+    await flush()
+    assert.equal(h.controller.observe("ses_a"), null)
+    assert.deepEqual(h.changes, [])
+  }
 })
 
 test("indicator controller: session switch hides the old team immediately and drops late responses", async () => {
@@ -562,6 +614,16 @@ test("indicator controller: indicator stays live and updates after a separate pa
 })
 
 // ------------------------------------------------------------------ wiring
+
+test("indicator wiring: only unavailable panel reads get a single delayed retry while connected", () => {
+  const init = readFileSync(join(process.cwd(), "gui", "init.ts"), "utf8")
+  const transport = init.slice(init.indexOf("const transport ="), init.indexOf("source = createRpcDataSource"))
+  assert.match(transport, /const panelRead = method === "panelScope" \|\| method === "panelSnapshot" \|\| method === "panelEvents"/)
+  assert.match(transport, /if \(panelRead && res\.status === 400 && res\.json\?\.type === "rpc\.unavailable"\) \{\s*await task\.wait\(1\)\s*if \(!Server\.IsLive\(\)\) return offline\s*res = await Server\.RpcAsync/)
+  assert.equal((transport.match(/await Server\.RpcAsync\("harmes\.team", method, input\)/g) ?? []).length, 2)
+  assert.equal((transport.match(/await task\.wait/g) ?? []).length, 1)
+  assert.doesNotMatch(transport, /\b(?:for|while)\s*\(|setInterval\(/)
+})
 
 test("indicator wiring: init registers one session.header entry and one shared event/connection fan-out", () => {
   const init = readFileSync(join(process.cwd(), "gui", "init.ts"), "utf8")

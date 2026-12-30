@@ -4,7 +4,7 @@ name = "Harmes"
 version = "0.4.1-dev"
 contract = "1.23"
 entry = "init.ts"
-description = "Observe a Harmes agent team in real time: overview, tasks, activity and results (read-only; never starts a model)."
+description = "查看 Harmes 团队的成员、任务、消息与交付记录。持续团队的管理器可确认新增任务，供成员自主认领。"
 capabilities = ["server-rpc"]
 
 [[stores]]

@@ -21,7 +21,7 @@
  * local tests; `entry.ts` binds it to the real `@opencode/plugin` Promise API.
  */
 
-import { HarmesRuntime, TeamError } from "./core/runtime.ts"
+import { HarmesRuntime, TeamError, panelEvent, resolveTokenBudget } from "./core/runtime.ts"
 import type { CreateTeamInput, DeliveryClaim, StateStore, TeamHost } from "./core/runtime.ts"
 import type { TeamEvent, TeamState, TokenBreakdown } from "./core/types.ts"
 import { buildToolSpecs } from "./core/tools.ts"
@@ -80,7 +80,7 @@ export interface HarmesPluginContext {
 export interface HarmesInstallOptions {
   defaultTokenBudget?: number
   defaultMaxMessages?: number
-  /** Default member count for `team_create` (default 3). */
+  /** Initial member count for `team_create` without tasks (default 3). */
   defaultTeamMembers?: number
   /** Hard caps for teams created through `team_create` (defaults: 1,000,000 tokens, 1000 messages, 1 active team per session). */
   maxTokenBudgetPerTeam?: number
@@ -103,7 +103,7 @@ export interface HarmesInstallOptions {
   finalizationInterruptTimeoutMs?: number
   /** Minimum settlement assurance accepted for reward=1 (`confirmed` needs host support). */
   requiredSettlementAssurance?: "confirmed" | "best_effort"
-  /** Maximum time in finalizing before settlement fails as unconfirmed (ms, default 10000). */
+  /** Fixed settlement limit in ms. If omitted: 10 s idle or 40 s with active execution, measured from finalizing. */
   finalizationTimeoutMs?: number
   /** Replanning grace after all tasks were cancelled before failing explicitly (ms, default 30000). */
   emptyTasksGraceMs?: number
@@ -348,14 +348,14 @@ function toolFailure(code: string, message: string) {
   }
 }
 
-/** Structured error for the read-only panel RPCs (never leaks stack traces or host internals). */
+/** Structured panel errors. Do not forward arbitrary host exceptions to the UI. */
 function panelError(error: unknown) {
   if (error instanceof TeamError) {
     return { ok: false as const, error: { code: error.code, message: error.message } }
   }
   return {
     ok: false as const,
-    error: { code: "internal", message: error instanceof Error ? error.message : String(error) },
+    error: { code: "internal", message: "团队服务未能完成操作，请刷新后核对团队状态。" },
   }
 }
 
@@ -371,7 +371,7 @@ export async function installHarmes(
     newID: (prefix) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`,
     async deliver(input) {
       await ctx.session.synthetic({
-        // Deterministic id for the final result, already `msg_*`-shaped: the real host rejects any
+        // Deterministic id for a brief or final result, already `msg_*`-shaped: the host rejects any
         // synthetic id that does not start with `msg_` (SchemaError). A same-id replay resolves
         // to the same inbox item, so concurrent or replayed deliveries stay single.
         ...(input.id ? { id: input.id } : {}),
@@ -453,12 +453,6 @@ export async function installHarmes(
       : {}),
     ...(effective.emptyTasksGraceMs !== undefined ? { emptyTasksGraceMs: effective.emptyTasksGraceMs } : {}),
   })
-  try {
-    await runtime.restoreWatchdogs()
-  } catch {
-    // watchdog restoration must never prevent the plugin from loading
-  }
-
   // Stop finalizing members before the runner starts their next model request. OpenCode exposes
   // experimental.step before each provider request; if missing, event-driven settlement remains.
   let stepHookRegistration: { dispose?: () => Promise<void> | void } | undefined
@@ -506,6 +500,7 @@ export async function installHarmes(
     })()
   }
   const createTeam = async (input: any) => {
+    const cap = resolveTokenBudget(input, effective.defaultTokenBudget)
     const teamID = host.newID("team") as string
     const members: CreateTeamInput["members"] = []
     for (let index = 0; index < input.members.length; index++) {
@@ -529,7 +524,7 @@ export async function installHarmes(
       },
       members,
       tasks: input.tasks,
-      tokenBudget: input.tokenBudget ?? effective.defaultTokenBudget ?? 200_000,
+      ...cap,
       maxMessages: input.maxMessages ?? effective.defaultMaxMessages ?? 400,
     })
     await runtime.bootstrap(teamID)
@@ -580,7 +575,7 @@ export async function installHarmes(
       const state = await runtime.resume(input.teamID, input.actor)
       return { teamID: state.id, status: state.status }
     },
-    // Read-only panel surface. Errors are returned as structured `{ ok: false, error }` values so
+    // Scoped panel surface. Errors are returned as structured `{ ok: false, error }` values so
     // the panel can tell "permission denied" apart from "empty list" and from transport failures.
     panelScope: async (input) => {
       try {
@@ -609,6 +604,27 @@ export async function installHarmes(
         return panelError(error)
       }
     },
+    panelAddTask: async ({ teamID, sessionID, title }) => {
+      try {
+        await runtime.checkTaskPublisher(teamID, sessionID)
+        // Match team_create({ teamID, tasks }) without holding the team lock across a host prompt.
+        const denied = () => panelError(new TeamError("panel_forbidden", "未获得新增任务所需的团队管理权限。"))
+        if (typeof ctx.permission?.assert !== "function") return denied()
+        try {
+          const info = await host.sessionInfo?.(sessionID)
+          await ctx.permission.assert({
+            sessionID, agent: info?.agent, action: "harmes_team_manage", resources: ["create"], save: ["*"],
+            metadata: { input: { teamID, tasks: [{ title }] } },
+          })
+        } catch {
+          return denied()
+        }
+        const { tasks } = await runtime.managerAddTasks(teamID, sessionID, [{ title }])
+        return { ok: true as const, teamID, taskID: tasks[0].id }
+      } catch (error) {
+        return panelError(error)
+      }
+    },
   }
 
   let registration: Awaited<ReturnType<NonNullable<HarmesPluginContext["rpc"]>["register"]>> | undefined
@@ -617,7 +633,7 @@ export async function installHarmes(
     if (definition.id !== RPC_ID) throw new Error("unreachable: rpc id mismatch")
     registration = await ctx.rpc.register(definition, rpcHandlers)
     sinks.push((event) => {
-      const pending = registration?.events?.emit("event", event)
+      const pending = registration?.events?.emit("event", panelEvent(event))
       if (pending && typeof (pending as Promise<void>).catch === "function") {
         ;(pending as Promise<void>).catch(() => undefined)
       }
@@ -743,13 +759,23 @@ export async function installHarmes(
               const hint = await runtime.budgetHintForSession(context.sessionID)
               if (hint && !failureContent.includes(hint)) failureContent = `${failureContent}\n${hint}`
             }
-            await runtime.noteToolOutput(context.sessionID, failureContent.length, hintTeamID)
+            // A failed create/continuation has no confirmed owning team. In particular,
+            // don't attribute it to a previous (possibly already settled) team.
+            if (spec.name !== "create") await runtime.noteToolOutput(context.sessionID, failureContent.length, hintTeamID)
             return { ...failure, content: failureContent }
           }
         },
       })
     }
   })
+
+  // Recovery may wake a member whose brief was pending at shutdown. Register the tools,
+  // permissions and session event listener before that member can start working.
+  try {
+    await runtime.restoreWatchdogs()
+  } catch {
+    // watchdog restoration must never prevent the plugin from loading
+  }
 
   return {
     runtime,

@@ -75,6 +75,8 @@ export interface TeamSettlement {
   attempts: number
   quietMs: number
   timeoutMs: number
+  /** Optional default cap from startedAt if execution is first observed during settlement. */
+  activeTimeoutMs?: number
   lastSyncedAt?: number
   lastObservedTokens?: number
   interruptedMembers?: string[]
@@ -120,7 +122,7 @@ export interface TeamUsageIntegrity {
     lateTokens: number
     lateEventCount: number
     lastObservedAt?: number
-    members?: Record<string, { tokensObserved: number; lateTokens: number; lastObserved?: number }>
+    members?: Record<string, { tokensObserved: number; lateTokens: number; lastObserved?: number; breakdown?: MemberUsageBreakdown }>
   }
   integrity: {
     lateUsageDetected: boolean
@@ -148,6 +150,8 @@ export interface TeamOutcome {
   }
   budget: {
     limit: number
+    /** When present, observed is the highest individual charge; breakdown is still team-wide. */
+    memberTokenBudget?: number
     observed: number
     compliant: boolean | null
     compliance: BudgetCompliance
@@ -204,7 +208,7 @@ export interface TeamGoal {
  */
 /**
  * Token usage split reported by the host (`Session.Info.tokens`), as session-lifetime cumulative
- * counts. `cacheRead` is included in `tokensObserved` (ADR-0006); the split is diagnostic only.
+ * counts. `cacheRead` is included in `tokensObserved` (ADR-0006) but excluded from per-member charges.
  */
 export interface TokenBreakdown {
   input: number
@@ -229,7 +233,7 @@ export interface MemberUsage {
   lastObserved: number | null
   /** Team-attributable tokens counted for this member: sum of positive deltas since baseline. */
   tokensObserved: number
-  /** Optional diagnostic split of the observed tokens (input / output / reasoning / cache read/write). */
+  /** Optional split of the observed tokens (input / output / reasoning / cache read/write). */
   breakdown?: MemberUsageBreakdown
   /** Successful usage readings applied to this ledger. */
   samples?: number
@@ -264,6 +268,10 @@ export interface TeamMember {
   role: string
   status: MemberStatus
   joinedAt: number
+  /** A dynamically spawned session must be durably registered before its first wake. */
+  pendingBrief?: true
+  /** Actual runtime delivery attempts, never raw synthetic prompts or message bodies. */
+  inbox?: MemberInboxEntry[]
   /** Host session execution state; absent in legacy/fake states without lifecycle events. */
   hostExecution?: MemberHostExecution
   /** Present when the host reports session usage (OpenCode does). Absent in legacy states. */
@@ -274,6 +282,14 @@ export interface TeamMember {
   intent?: MemberIntent
   /** Last execution failure classification; cleared after a successful execution. */
   failure?: MemberFailure
+}
+
+export interface MemberInboxEntry {
+  kind: "brief" | "notice"
+  at: number
+  ok: boolean
+  text: string
+  taskIDs: string[]
 }
 
 export interface MemberIntent {
@@ -357,6 +373,8 @@ export interface TeamMessage {
   at: number
   from: string
   to: string[]
+  /** Preserve the sender's audience: with two members, a broadcast and a DM have the same recipients. */
+  audience?: "team" | "direct"
   performative: Performative
   text: string
   refs: string[]
@@ -384,19 +402,20 @@ export interface TeamUsageLedger {
   syncs?: number
   /** Team-wide observed split (sum of member breakdowns), present when the host reports a split. */
   breakdown?: TokenBreakdown
-  /** Recent positive per-reading deltas (most recent last, capped), used for advisory reserve estimates. */
+  /** Recent positive charged deltas (most recent last, capped), used for advisory reserve estimates. */
   recentDeltas?: number[]
   /** Team-attributable cost reported by the host, when the host exposes a numeric cost. */
   costObserved?: number
 }
 
 export interface TeamBudget {
-  /** Hard cap on real observed token usage (team-attributable deltas, see MemberUsage). */
+  /** Hard cap applied to budgetUsed(state). */
   tokenBudget: number
+  /** When present, each member has this cap, excluding known cache reads. */
+  memberTokenBudget?: number
   /**
    * Real token usage observed from member sessions and attributed to this team run
-   * (sum of per-member positive deltas above baseline). This is the only quantity compared
-   * against tokenBudget. It is a token count, NOT a currency amount.
+   * (sum of per-member positive deltas above baseline). Shared budgets charge this total.
    */
   tokensObserved: number
   /**
@@ -422,6 +441,15 @@ export interface TeamBudget {
  */
 export interface TeamManager {
   sessionID: string
+  /** Opt-in only: a verified round stays in this team until its creator adds work or finishes. */
+  ongoing?: boolean
+  awaitingManagerSince?: number
+  /** Tasks are append-only. This prefix (including cancellations) belongs to reviewed rounds. */
+  reviewedTaskCount?: number
+  /** Bounded, read-only handover explicitly selected at creation. Never a session binding. */
+  previousWork?: string
+  /** Present only for managed teams created with task-driven growth. Includes offline seats. */
+  maxMembers?: number
   /** Agent/model inherited by the member sessions at creation time (best effort). */
   agent?: string
   model?: unknown

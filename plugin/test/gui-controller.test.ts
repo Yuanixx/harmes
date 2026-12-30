@@ -44,6 +44,53 @@ async function open(fixture: PanelFixture | null, options: OpenOptions = {}) {
   return { controller, source }
 }
 
+test("controller: an open empty panel follows a newly created team in scope", async () => {
+  const f = getFixture("normal")!
+  const fixtures: PanelFixture[] = []
+  const { controller } = await open(null, { fixtures, session: f.viewerSessionID, demo: false })
+  fixtures.push(f)
+  controller.receiveEvent({ teamID: f.teamID, type: "team.created", seq: 1, at: NOW })
+  await flush()
+  assert.equal(controller.state().teamID, f.teamID)
+})
+
+test("controller: a failed initial scope recovers only for an authorized new team", async () => {
+  const f = getFixture("normal")!
+  const source = createFixtureDataSource([f])
+  const controller = new PanelController({ source })
+  source.failNextCalls(1)
+  await controller.openSession(f.viewerSessionID)
+  assert.equal(controller.state().phase, "error")
+  controller.receiveEvent({ teamID: "team_foreign", type: "team.created", seq: 1, at: NOW })
+  await flush()
+  assert.equal(controller.state().phase, "error")
+  assert.equal(controller.state().teamID, null)
+  controller.receiveEvent({ teamID: f.teamID, type: "team.bootstrapped", seq: 2, at: NOW })
+  await flush()
+  assert.equal(controller.state().phase, "ready")
+  assert.equal(controller.state().teamID, f.teamID)
+  assert.equal(controller.state().errorMessage, undefined)
+})
+
+test("controller: reconnect discovers a team missed while the scope was empty or unavailable", async () => {
+  const f = getFixture("normal")!
+  for (const phase of ["error", "empty"]) {
+    const fixtures: PanelFixture[] = []
+    const source = createFixtureDataSource(fixtures)
+    const controller = new PanelController({ source })
+    if (phase === "error") source.failNextCalls(1)
+    await controller.openSession(f.viewerSessionID)
+    assert.equal(controller.state().phase, phase)
+    controller.setConnected(false)
+    fixtures.push(f)
+    controller.setConnected(true)
+    await flush()
+    assert.equal(controller.state().phase, "ready")
+    assert.equal(controller.state().teamID, f.teamID)
+    assert.equal(controller.state().errorMessage, undefined)
+  }
+})
+
 test("controller: opens a real fixture team, exposes scope, snapshot, view and events", async () => {
   const fixture = getFixture("normal")!
   const { controller } = await open(fixture)

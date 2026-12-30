@@ -7,20 +7,24 @@
 import { formatInt, formatPercent } from "../model.ts"
 import type { BudgetView } from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, divider, emptyLine, keyValue, metaText, sectionLabel, toneColor } from "./shared.ts"
+import { badge, divider, emptyLine, keyValue, metaText, sectionLabel, teamTotalLabel, toneColor } from "./shared.ts"
 
 export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, _options: { compact?: boolean } = {}): UiNode[] {
   const { ui } = ctx
   const narrow = ctx.width < 480
   const budgetTone = budget.tone === "accent" ? "accent" : budget.tone === "neutral" ? "neutral" : budget.tone
   const nodes: UiNode[] = []
+  const perMember = budget.memberTokenBudget !== undefined
+  const label = perMember ? "单人最高新用量 / 每人上限" : "Token 预算"
+  const amount = `${formatInt(budget.memberTokensUsed ?? budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}`
+  if (perMember) nodes.push(sectionLabel(ui, label))
 
   // Headline numbers + bar. When over budget the bar fills, but the label keeps 200,308 / 200,000.
   nodes.push(
     ui.row(
       { w: "full", align: "center", gap: 8, wrap: true },
       [
-        ui.text(`${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)} tokens`, {
+        ui.text(`${amount} tokens`, {
           size: 14,
           weight: "semibold",
           color: toneColor(budgetTone),
@@ -38,14 +42,14 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, _opt
       max: budget.barMax,
       tone: budget.tone,
       height: 6,
-      label: `Token 预算 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}`,
+      label: `${label} ${amount}`,
     }),
   )
   if (budget.overBy > 0) {
     nodes.push(
       emptyLine(
         ui,
-        `进度条在 100% 处填满，真实用量为 ${formatInt(budget.tokensObserved)} / ${formatInt(budget.tokenBudget)}（${budget.percentLabel}），超额 ${formatInt(budget.overBy)}。`,
+        `进度条在 100% 处填满，真实用量为 ${amount}（${budget.percentLabel}），超额 ${formatInt(budget.overBy)}。`,
       ),
     )
   }
@@ -64,6 +68,10 @@ export function renderBudgetDetails(ctx: RenderContext, budget: BudgetView, _opt
     nodes.push(keyValue(ui, "耗尽触发", budget.exhaustion.label))
   }
   nodes.push(keyValue(ui, "消息条数", messagesText))
+  if (perMember) {
+    nodes.push(metaText(ui, "每人独立计量。新用量扣除已知的缓存读取，包含缓存写入和推理。", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(budget.tokensObserved), { wrap: true }))
+  }
 
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "用量拆分（观测增长）"))

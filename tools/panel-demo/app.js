@@ -131,6 +131,9 @@
       openActivity: function () {
         c.openActivity()
       },
+      openActivityItem: function (key) {
+        c.openActivityItem(key)
+      },
       showTaskActivity: function (taskID) {
         c.showTaskActivity(taskID)
       },
@@ -337,9 +340,6 @@
       probeTeamID: scenario.forbiddenTeamID,
       initialNoticeKeys: [],
       onChange: scheduleRender,
-      notify: function (notice) {
-        showToast(notice.label, "详情见 Harmes 团队面板。每个团队终态只提示一次。")
-      },
     })
     app.controller = controller
     app.replayTimers.push(
@@ -467,7 +467,7 @@
     },
     {
       label: "查看成员详情",
-      hint: "成员详情只保留状态、当前任务、工作文件、自然语言协作记录与总处理量/缓存读取；「查看相关任务」会带着成员筛选进入任务列表。",
+      hint: "查看成员当前工作、最近交付和收件。点消息看原文及各人的状态，点「查看相关任务」进入该成员的任务列表。",
       run: function (c, a) {
         a.openResources()
         var state = c.state()
@@ -489,7 +489,7 @@
     },
     {
       label: "回到协作记录",
-      hint: "「协作记录」默认使用自然语言；展开某行可查看原始事件、完整消息与投递/已读状态。切到「6 · 交付通过但超预算」场景可查看 6 条通过的验收记录。",
+      hint: "展开消息，查看正文和每位收件人的状态。切到「11 · 广播与收件详情」，可对比消息已返回给成员、明确已读、投递失败和已送达的区别。",
       run: function (c, a) {
         a.openActivity()
         scrollMainTop()

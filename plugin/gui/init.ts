@@ -1,15 +1,15 @@
 /**
  * Harmes team panel — OpenCode Desktop GUI plugin (contract 1.23, window half).
  *
- * Read-only observation of a Harmes team: one main screen plus drilldown details, and a native
+ * Observation of a Harmes team: one main screen plus drilldown details, and a native
  * pill in the `session.header` slot (`ctx.AddSlot`) that shows the active session's team status
  * and toggles the panel. Neither entry starts a model, mutates a team or polls. They read
  * through the server's `harmes.team` RPC (`panelScope` / `panelSnapshot` / `panelEvents`), which
  * authorize strictly by the session id the host passes in (manager session or member session of
- * that team).
+ * that team). The separate panelAddTask path requires a confirmed manager action.
  *
  * `plugin.toml` declares only `server-rpc` (needed for `Server.RpcAsync`) and one global store
- * (`terminal-notices`) that remembers dismissed terminal notices across panel reopenings.
+ * (`terminal-notices`) that remembers terminal transitions already announced inline.
  *
  * Demo option (for isolated host verification without a real team):
  *   opencode.jsonc: { "plugins": [{ "id": "harmes", "options": { "demo": true, "scenario": "freetier" } }] }
@@ -21,7 +21,7 @@ import ui from "@opencode/ui"
 import { PANEL_FIXTURES, getScenario } from "./fixtures.ts"
 import { createFixtureDataSource, createRpcDataSource, decodeRpcResponse } from "./model.ts"
 import type { PanelDataSource } from "./model.ts"
-import { PanelController } from "./state/controller.ts"
+import { PanelController, type TaskPublisher } from "./state/controller.ts"
 import { IndicatorController } from "./state/indicator.ts"
 import type { RenderActions } from "./views/types.ts"
 import { renderPanel } from "./views/panel.ts"
@@ -45,7 +45,7 @@ export default plugin.defineWindow((ctx) => {
   const demo = options.demo === true
   const changed = ctx.CreateSignal()
 
-  // Persisted across panel reopenings / reconnects: dismissed terminal notices never re-pop.
+  // Persist on first display so even an immediate panel close keeps the transition deduplicated.
   const noticeStore = Store.Value<string[]>(NOTICE_STORE, [])
   const storedKeys = (): string[] => {
     const raw = noticeStore.Get()
@@ -56,6 +56,9 @@ export default plugin.defineWindow((ctx) => {
   let probeTeamID: string | undefined
   let source: PanelDataSource
   let indicatorSource: PanelDataSource
+  let publisher: TaskPublisher | undefined
+  let activeSession = ""
+  let contextVersion = 0
 
   if (demo) {
     const scenario = getScenario(typeof options.scenario === "string" ? options.scenario : "freetier") ?? getScenario("freetier")!
@@ -67,11 +70,17 @@ export default plugin.defineWindow((ctx) => {
     probeTeamID = scenario.forbiddenTeamID
   } else {
     const transport = async (method: string, input: unknown): Promise<unknown> => {
-      if (!Server.IsLive()) {
-        return { ok: false, error: { code: "server_offline", message: "服务器未连接，无法读取团队状态" } }
-      }
+      const offline = { ok: false, error: { code: "server_offline", message: "服务器未连接，无法读取团队状态" } }
+      if (!Server.IsLive()) return offline
       try {
-        const res = await Server.RpcAsync("harmes.team", method, input)
+        let res = await Server.RpcAsync("harmes.team", method, input)
+        // On first open, the host can be live before the directory's RPC handlers are registered.
+        const panelRead = method === "panelScope" || method === "panelSnapshot" || method === "panelEvents"
+        if (panelRead && res.status === 400 && res.json?.type === "rpc.unavailable") {
+          await task.wait(1)
+          if (!Server.IsLive()) return offline
+          res = await Server.RpcAsync("harmes.team", method, input)
+        }
         return decodeRpcResponse(res)
       } catch (error) {
         return {
@@ -82,23 +91,41 @@ export default plugin.defineWindow((ctx) => {
     }
     source = createRpcDataSource(transport, { server: "local" })
     indicatorSource = createRpcDataSource(transport, { server: "local" })
+    const Sessions = ctx.GetService("Sessions")
+    const Dialog = ctx.GetService("Dialog")
+    Sessions.RoutedChanged.Connect(() => {
+      contextVersion++
+      changed.Fire()
+    })
+    publisher = {
+      canWrite: (sessionID) => !!sessionID && sessionID === activeSession &&
+        Sessions.Routed()?.id === sessionID && Server.IsLive(),
+      prompt: async (teamID) => {
+        const version = contextVersion
+        const title = await Dialog.PromptAsync({
+          title: "新增任务",
+          body: `将任务发布到当前团队（${teamID}），由成员自主认领。可能唤醒成员或补充人手。`,
+          placeholder: "请输入任务标题",
+          confirmLabel: "确认发布",
+          cancelLabel: "取消",
+        })
+        return version === contextVersion ? title : null
+      },
+      publish: (input) => transport("panelAddTask", input),
+      report: (success, title, description) => {
+        if (success) Toast.Info(title, description)
+        else Toast.Error(title, description)
+      },
+    }
   }
 
   const controller = new PanelController({
     source,
+    publisher,
     demo,
     ...(probeTeamID ? { probeTeamID } : {}),
     initialNoticeKeys: storedKeys(),
     onChange: () => changed.Fire(),
-    notify: (notice) => {
-      if (demo) return
-      Toast.Show({
-        title: notice.label,
-        description: "详情见 Harmes 团队面板。每个团队终态只提示一次。",
-        variant: notice.tone === "success" ? "success" : notice.tone === "danger" ? "error" : "default",
-        icon: notice.tone === "success" ? "circle-check" : notice.tone === "danger" ? "warning" : "info",
-      })
-    },
     onNoticeKeys: (keys) => {
       try {
         noticeStore.Set(keys)
@@ -131,6 +158,7 @@ export default plugin.defineWindow((ctx) => {
     controller.setConnected(live)
     indicator.setConnected(live)
     Server.Connected.Connect((connected: boolean) => {
+      if (!connected) contextVersion++
       controller.setConnected(!!connected)
       indicator.setConnected(!!connected)
     })
@@ -151,11 +179,13 @@ export default plugin.defineWindow((ctx) => {
     selectTask: (taskID) => controller.selectTask(taskID),
     closeTaskDetail: () => controller.closeTaskDetail(),
     openTask: (taskID) => controller.openTask(taskID),
+    ...(publisher ? { addTask: (sessionID: string, teamID: string) => { void controller.addTask(sessionID, teamID) } } : {}),
     openTasks: () => controller.openTasks(),
     openMemberTasks: (memberID) => controller.openMemberTasks(memberID),
     openMember: (memberID) => controller.openMember(memberID),
     openMemberActivity: (memberID) => controller.openMemberActivity(memberID),
     openActivity: () => controller.openActivity(),
+    openActivityItem: (key) => controller.openActivityItem(key),
     showTaskActivity: (taskID) => controller.showTaskActivity(taskID),
     openAcceptance: () => controller.openAcceptance(),
     openResources: () => controller.openResources(),
@@ -195,15 +225,21 @@ export default plugin.defineWindow((ctx) => {
   }
 
   // Session loading is deferred to the next frame so a render never mutates state mid-render.
-  let scheduled = ""
+  let scheduled: { sessionID: string } | undefined
   function scheduleSession(sessionID: string): void {
-    if (!sessionID) return
-    if (controller.isOpenFor(sessionID)) return
-    if (scheduled === sessionID) return
-    scheduled = sessionID
+    if (sessionID !== activeSession) contextVersion++
+    activeSession = sessionID
+    if (!sessionID || controller.isOpenFor(sessionID)) {
+      scheduled = undefined
+      return
+    }
+    if (scheduled?.sessionID === sessionID) return
+    const pending = { sessionID }
+    scheduled = pending
     task.spawn(async () => {
       await task.wait(0)
-      scheduled = ""
+      if (scheduled !== pending) return // closed or superseded before the deferred open
+      scheduled = undefined
       if (controller.isOpenFor(sessionID)) return
       try {
         await controller.openSession(sessionID)
@@ -216,7 +252,7 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddCommand({
     id: "open",
     title: "Harmes: 打开团队面板",
-    description: "只读查看 Harmes 团队的目标、成员、任务与协作记录；不会启动模型或改变团队状态。",
+    description: "查看团队工作与消息。持续团队的管理器可新增任务。",
     keywords: "harmes team panel 团队 面板 观察 预算 任务 动态 结果",
     group: "Harmes",
     order: 20,
@@ -229,7 +265,7 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: PANEL_ID,
     title: "Harmes 团队",
-    description: "实时观察 Agent 团队：目标、成员、任务与协作记录（只读，不启动模型）",
+    description: "查看 Agent 的工作、收件和交付记录，向持续团队发布任务。",
     icon: "harmes:team",
     order: 20,
     // Requested width; the host owns the final side-region width (it may clamp to its own
@@ -266,6 +302,9 @@ export default plugin.defineWindow((ctx) => {
     },
     onClose: () => {
       controller.release()
+      activeSession = ""
+      contextVersion++
+      scheduled = undefined
     },
   })
 

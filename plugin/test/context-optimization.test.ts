@@ -100,6 +100,14 @@ test("P0 context optimization: brief, teammate message and task notice keep requ
     "at most 60 messages",
     "team_observe",
     "afterSeq",
+    "ALL_TOOLS",
+    "tool/skill checks",
+    "Start with team_observe, then share work via team_set_intent",
+    "Batch independent calls in one round only when parallelism is allowed",
+    "Finish dependencies before claiming; claim before completing",
+    "Code Mode",
+    "exact name/path",
+    "only matches or a brief absence note",
     "paid only after the final budget settlement",
   ]) {
     assert.ok(brief.includes(required), `brief must include: ${required}`)

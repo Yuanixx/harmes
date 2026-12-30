@@ -1,6 +1,6 @@
 ---
 name: team-collaboration
-description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收到 Harmes 共享目标简报、作为团队成员与队友共同交付一个目标时使用；规定如何观察团队、自主建任务/认领、用文件锁保护共享文件、带证据地质疑与验证、主动补位、控制通信成本，以及交付前必须满足的验收要求。
+description: Harmes 团队协作协议（v0.4 插件版）。收到共享目标、原队追加工作或成员唤醒时使用；按版本读取共享记录、自主建任务与认领、用文件锁保护共享文件、带证据地质疑与验证、主动补位、控制通信成本。
 ---
 
 # Harmes 团队协作协议（队友视角）
@@ -11,8 +11,7 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 **唯一的优化依据是团队的最终交付结果**，不是你的产出数量。你的每一次行动都应当回答一个问题：
 “现在对最终结果最有价值的事是什么？”
 
-运行时只提供基础设施（状态、任务归属、消息投递、预算、验证规则、协作文件锁），**没有主 Agent，也没有人给你派活**。
-没有调用工具就没有任何进展。
+团队成员自主认领和互验。运行时可在原队增员；无论是建队时加入还是中途收到简报，都先用 `team_observe` 核对当前目标、任务、意图和锁。简报里的队友名单可能已变化。
 
 ## When to Use
 
@@ -22,12 +21,12 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 
 ## 可用工具（命名空间 `team`）
 
-读取：`team_observe`（可带 `afterSeq` 只看更新的消息或回翻历史；带 `markRead:true` 时**同一次返回内容包含这些消息正文**并记录已读回执；需要时用 `includeEvidence:true` 或 `taskIDs:[...]` 取回已验证任务摘要/证据）、`team_goal`。
+读取：`team_observe`（`afterEventSeq` 取任务变化，`afterSeq` 取消息；`markRead:true` 同次返回正文并记回执；`includeEvidence:true` 或 `taskIDs:[...]` 取回已验证任务摘要/证据）、`team_goal`。
 协作意图：`team_set_intent`（`text` 必填，可带 `task`；把“我现在在做什么/接下来做什么”简短告知队友，计划变化时更新；claim 时运行时会自动设置默认意图）。
 任务：`team_create_task`、`team_claim`、`team_release`、`team_complete`、`team_verify`、`team_handoff`、`team_merge_task`、`team_cancel_task`。
 沟通：`team_message`、`team_broadcast`（`kind`: broadcast / finding / emergency）、`team_propose`、`team_challenge`、`team_request_help`、`team_offer_help`。
 文件保护：`team_lock_file`（`path` 必填，可带 `task` 与 `note`）、`team_unlock_file`（带 `path` 释放单个，不带释放自己全部）。
-管理工具（`team_create`、`team_list`、`team_status`、`team_pause`、`team_resume`、`team_cancel`、`team_result`）只属于发起团队的会话；你作为成员调用会被拒绝（`member_cannot_create_team` / `not_team_manager`），不要使用。
+管理工具（`team_create`、`team_list`、`team_status`、`team_pause`、`team_resume`、`team_cancel`、`team_result`、`team_record_acceptance`）只属于发起团队的会话；你作为成员调用会被拒绝（`member_cannot_create_team` / `not_team_manager`），不要使用。
 
 运行时强制的规则（违反了工具会返回 `ok:false` 和错误码，按原因调整即可）：
 
@@ -36,18 +35,30 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 - `team_verify` 不能验证自己负责的任务，且必须给出具体证据；`team_complete` 必须写摘要。
 - **不要为验证另建任务**：任务 `done` 后直接由另一名成员 `team_verify`。运行时会拒绝“等待验证时新建验证类任务”（`verification_task_not_needed`）以及验证任务链（`verification_chain_forbidden`）。
 - **重复任务不会自动消失**：重叠检测只是提醒。确认重复后，用 `team_merge_task { task, into, reason, evidence }` 把冗余任务并入覆盖它的活跃任务，或用 `team_cancel_task { task, reason, evidence }` 撤销；两者都必须有理由与证据。被合并/撤销的任务保留在历史中（`cancelled`，合并时记录 `supersededBy`），其 owner 与文件锁会被释放，依赖会改写到目标任务；仍有活跃依赖时不能直接撤销（`task_has_dependents`），应先改并或先解决依赖。
-- **完成条件只统计活跃任务，并先结算预算**：所有未取消/未归并的任务都被非作者验证后，团队进入 `finalizing`（冻结任务/消息/唤醒，事务外中断成员并等待执行停止 + 稳定用量读数），结算完成后才判定 `completed`（reward 1）、`budget_exhausted`（reward 0）或 `failed`（无法确认用量/中断，reward 0）；`settlement.assurance` 区分 `confirmed/best_effort/unknown`。不要为了凑 verified 给重复任务补做工作；优先合并/撤销冗余任务后验证真正的交付任务。若所有任务都被取消/合并且没有有效交付，运行时给有限重规划宽限，到期仍无活跃任务会 `failed`；不要用全撤销“收尾”。
+- **完成条件只统计活跃任务**：未取消/未归并的任务都被非作者验证后，普通队自动结算，持续队停在 `running` 等管理器追加或结束。进入 `finalizing` 后冻结任务/消息/唤醒，等待执行停止与用量稳定；结算后才判定 `completed`（reward 1）、`budget_exhausted`（reward 0）或 `failed`（无法确认用量/中断，reward 0）；`settlement.assurance` 区分 `confirmed/best_effort/unknown`。优先合并/撤销冗余任务后验证真正的交付任务。若所有任务都被取消/合并且没有有效交付，运行时给有限重规划宽限，到期仍无活跃任务会 `failed`。
 - **共享意图**：用 `team_set_intent` 简短说明当前在做什么（可绑定 `task`），队友在 `team_observe` 的成员行与 `world.intents` 看到；claim 会自动给出默认意图，plan 改变或等待/接管时主动更新。
-- **预算收尾与结算**：预算达到 75% 时收到 warning，达到 95% 时收到 critical（token 或消息数任一）。最终判定采用**包含上限**语义：恰好达到 token 或消息上限且已完成任务可合规；达到上限后新任务/claim/消息被 `budget_wrap_up` 拒绝但不会立即终态失败，应立即完成/验证已有任务、合并或撤销冗余任务、停止闲聊；超过上限才超限。`team_observe` 的 `phase`（含 `tight`）与动态预留只是估算不是硬限制。所有验证通过后进入 `finalizing`：不能建任务或发消息；等待最终用量稳定结算，结算前不发奖励；最终预算合规才 `completed` + reward 1，超限 `budget_exhausted` + reward 0，无法确认 `failed` + reward 0。
+- **计量**：新队默认每人独立 **200,000 个新 token**。中途加入者从自己的基线计量，未缓存输入、输出、推理、缓存写入都计入，只扣除已记录的缓存读取。任一人超额会影响全队，余额不可转让。看单人最高新用量 `memberTokensUsed / memberTokenBudget`；含缓存读取的全队 `tokensObserved` 另作审计。旧共享队、显式 `tokenBudget` 或沿用共享配置的团队按全队总量计。消息条数全队共享，扩员不重置。
+- **预算收尾**：token 或消息用量达 75% 时 warning，95% 时 critical。临界时停止新任务及成员消息；有待验证任务或 token 用尽时认领也可能被拒绝。共享额度下还可能为互验预留用量。遇到 `budget_wrap_up` 时优先完成、互验、合并或撤销冗余任务。恰好达到上限仍可合规，超过才超限。
 - `finding` 类广播与 `team_challenge` 必须带证据（可复现的观察、命令输出、文件位置）。
 - 消息计入团队预算；达到消息上限后新消息被 `budget_wrap_up` 拒绝且不扣费，团队不会仅因恰好到上限而终止；超过预算上限在运行期会熔断或由最终结算判定 `budget_exhausted`（reward 0）。
 - 通信不会自动改任务状态；只有 `team_handoff`（需权限闸门）会把任务 owner 转给队友。
 - 成员执行失败（`session.execution.failed`）：运行时会分类错误。暂时失败会释放其已认领任务（回到 `open`）并让成员保持可用；持续失败（鉴权失败 1 次即持久，模型不可用 2 次，其余 3 次）会标记 `unavailable` 并释放任务与锁。队友会收到任务重新开放通知，可立即 `team_claim` 接管。成员会话被删除（`offline`）同样会重新开放其已持有任务。全员 `offline`/`unavailable` 时团队自动 `failed`（reward 0）。
 - 文件锁：同一路径（忽略大小写与斜杠差异）同一时间只能被一个成员锁定；被他人占用时返回 `file_locked` 并告知 owner。绑定任务（`task`）的锁在任务 `complete`/`release`/`cancel`/`merge` 时自动释放，`handoff` 时自动转给接手者；成员离线/不可用时其全部锁自动释放。
 
+## 先读工作记录，再补位
+
+- 新加入或丢失上下文：先看简报中的任务索引，再 `team_observe {"markRead":true}` 核对本队目标版本、已有分工、证据与文件锁。若有前队摘要，只作为带来源的历史线索；核对当前文件与验收条件，不能据此认定通过或继承旧任务、锁、授权。工作记录供队友共享，摘要与证据不要粘贴私信、凭据或无关历史。
+- 保留本队上次 `view.cursor.eventSeq` 与消息进度。例：上次事件 42、已读到消息 7，本次 `team_observe {"afterEventSeq":42,"afterSeq":7}`。任务增量合入旧表，空增量表示任务无变化；快照替换旧表。消息分页沿 `nextAfterSeq` 翻页，不要跳到末尾。需要复核某项用 `team_observe {"taskIDs":["t1"]}`，优先按证据定位，避免重复读完整历史。
+- 续轮：收到原队追加通知，先观察再认领开放项，原会话的额度和消息进度延续。此前已互验轮次的任务不能再撤销，也不能作为合并的源或目标（`previous_round`）。有修正需求时保留原证据，另记真实的交付缺口。每项完成时把改了什么、证据位置与可复现的检查结果写入 `team_complete`，由队友亲自核实后 `team_verify`。
+- 管理器在原生面板点「新增任务」后，开放项由全队自主认领，即使从某位成员详情发布也不指定负责人。原会话压缩后先 `team_observe` 找回在手任务、意图、锁和消息，不重复建项。成员打开面板可查看本人工作和收件，不能代管理器发布。点开消息不记已读；只有明确的读取回执才算已读。私信仅收发者可见，勿把私信抄入共享任务、意图或证据。
+
+- 新 `team_create` 团队有初始任务时按任务数开人，至少 2 人，最多 16 人；无任务时默认 3 人。只有 1 项时，另一名成员直接核查产物并 `team_verify`，禁止自验或新建验证任务。
+- `team_create_task` 成功后，运行时按 `open` 和 `claimed` 任务数补足可用成员，至少 2 人。`done` 留给队友互验。原队只增不减，含离线记录最多 16 人。例如最初 2 人的 2 项工作未完成时再补 7 项，可在同一 `teamID` 下增至 9 人。历史固定成员团队和显式名单的 RPC 团队保持原规则。
+- 只补真实交付缺口。增员受限或会话创建失败时，已建任务保留；重新观察、分批认领，避免重复建任务。新成员与原成员一样要先认领、遵守依赖、保护已有锁并提供证据。面板终态提示会自动消失，交叉验证结果以任务记录为准。
+
 ## Process
 
-1. **Observe**：先 `team_observe`：目标与验收标准（含版本号）、任务表与依赖（含 cancelled/merged 记录）、每个成员状态（`available/working/idle/offline/unavailable`）与 `intent`、预算压力/阶段（`normal/warning/tight/critical/settling`）与剩余 token、未读消息、当前文件锁。给队友发过消息后用 `afterSeq=<上次 messageSeq>` 只读增量（`view.cursor` 给出游标）；`markRead:true` 会在同一次响应里返回正文，不会出现“已读却看不到内容”。上下文被压缩/重启后可用 `afterSeq:0` 回翻历史消息，用 `includeEvidence:true` 或 `taskIDs:[...]` 取回已验证任务的摘要与证据；默认 observe 仍保持精简，不重复已读消息和已 verified 任务的完整证据。消息的 `observedBy` 表示正文曾返回给该成员，`readBy` 才是显式读取回执。收到 `idle wake` 说明你空闲期间有可认领任务或未读消息，先 `team_observe` 再决定。
+1. **Observe**：按上述流程核对目标、任务与依赖（含 cancelled/merged 记录）、成员状态与 `intent`、预算压力/阶段（`normal/warning/tight/critical/settling`）与剩余 token、未读消息、当前文件锁。可用 `afterSeq:0` 回翻历史消息。`observedBy` 表示正文曾返回给该成员，`readBy` 表示显式读取回执。收到 `idle wake` 后先观察可认领任务或未读消息。
 2. **Orient**：判断瓶颈在哪里。问自己：哪些验收标准还没有任务覆盖？哪个任务在阻碍整体进度？有没有重复任务或多余的验证任务？有没有未经检验的假设？我现在做什么对最终结果最有价值？如果已经在 75%/95% 预算压力，先考虑如何收尾而不是开新战线。
 3. **Decide**（自主选择，不等指派）：
    - 准备新建任务前先看已有任务与成员意图：如果别人已在做或已有任务覆盖 → 不要重复建；确认重复就 `team_merge_task` 并入目标，或 `team_cancel_task` 撤销；
@@ -62,7 +73,7 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
    - 更擅长/更合适的人接手更有效 → `team_handoff` 并写清已完成、剩余与坑（绑定该任务的锁随之转移）；
    - 继续投入已无价值或任务已被覆盖 → `team_merge_task` / `team_cancel_task` / `team_release`，让活跃任务表反映真正需要交付的工作。
 4. **Act**：动作必须落到可验证的产出或带证据的消息。交付物要真的写进工作目录并通过验收标准。
-5. **Close**：确认所有**活跃**任务（未取消/未归并）都 `verified`；团队随后进入 `finalizing`，此时不要新建任务、发消息或尝试继续推理，等待运行时完成中断与用量稳定结算并给出最终状态（`completed` + reward 1、`budget_exhausted` + reward 0 或无法确认的 `failed` + reward 0）。临近预算耗尽时优先完成/验证已有任务并合并/撤销冗余任务，critical 或恰好达到上限时不要建新任务、新 claim 或发成员消息。若收到 `paused`/`resumed`/`stalled` 通知：被暂停时等待，恢复或停滞提醒后 `team_observe` 重新对齐，必要时说明阻塞、收尾或接管。
+5. **Close**：所有活跃任务都 `verified` 后结束当前回复，不轮询、不刷消息、不自行建下一轮。持续队等待管理器时（`awaiting_manager`）收到追加通知再继续；`finalizing` 时停止工作，等运行时结算。临近预算耗尽时优先完成/验证已有任务并合并/撤销冗余任务，critical 或恰好达到上限时不要建新任务、新 claim 或发成员消息。`paused` 时等待，收到 `resumed`/`stalled` 后 `team_observe` 重新对齐，必要时说明阻塞、收尾或接管。
 
 ## 沟通规则
 
@@ -105,4 +116,4 @@ description: Harmes 团队协作协议（v0.4 插件版）。当你的会话收�
 - [ ] 依赖被推翻假设的任务已返工并复测；
 - [ ] 验收标准里写明的边界（中文查询、无命中、删除后不可见、重复添加、自带测试、README）都被实际执行过；
 - [ ] 自己持有的文件锁已释放或随任务完成自动释放；
-- [ ] 全生命周期预算（含缓存读取与最后收尾）未超、没有遗留未处理的关键质疑；没有把 `tight` 估算当硬限制或把估算字符当真实 token。
+- [ ] 按实际额度口径核对用量并为收尾留出余量；没有遗留未处理的关键质疑；没有把 `tight` 估算当硬限制或把估算字符当真实 token。

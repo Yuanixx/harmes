@@ -168,7 +168,7 @@ test("activity: member filter covers sent and received messages, per-recipient s
   const normal = getFixture("normal")!
   const all = buildActivity(normal.snapshot!, normal.events!)
   const m1 = all.items.find((item) => item.messageID === "m1")!
-  assert.deepEqual(m1.message!.recipients, [
+  assert.deepEqual(m1.message!.recipients.map(({memberID, delivery, read}) => ({memberID, delivery, read})), [
     { memberID: "B", delivery: "ok", read: true },
     { memberID: "C", delivery: "ok", read: false },
   ])
@@ -194,8 +194,8 @@ test("activity: member filter covers sent and received messages, per-recipient s
   ]
   const deduped = buildActivityItems(normal.snapshot!, dupEvents)
   assert.equal(deduped.filter((item) => item.type === "message" && item.messageID === "m1").length, 1)
-  // The read receipt is a separate event and stays visible.
-  assert.ok(deduped.some((item) => item.type === "message.read" && item.messageID === "m1"))
+  assert.ok(!deduped.some((item) => item.type === "message.read"))
+  assert.deepEqual(deduped.find((item) => item.messageID === "m1")!.message!.read.readBy, ["B"])
 })
 
 test("terminal notice: one slim alert while fresh, none after dismiss, status and numbers stay visible", async () => {
@@ -233,7 +233,8 @@ test("team info: goal, criteria, manager and delivery details live in the drilld
   assert.match(text, /零第三方依赖/)
   assert.match(text, /管理者会话/)
   assert.match(text, /管理器模型\ndemo\/demo-model/)
-  assert.match(text, /只读面板：不启动模型、不改变团队状态、不替成员标记已读/)
+  assert.match(text, /查看与展开不会改变团队状态，也不会替成员标记已读/)
+  assert.match(text, /仅持续团队的管理器可确认新增任务/)
   assert.match(text, /未连接真实团队（离线夹具）/)
 
   const duplicate = await open(getFixture("duplicate-terminal")!)

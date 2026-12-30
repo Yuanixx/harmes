@@ -20,7 +20,6 @@ type UiJustify = "start" | "center" | "end" | "between"
 type UiDirection = "col" | "row" | "box"
 type ButtonVariant = "neutral" | "contrast" | "primary" | "ghost" | "ghost-muted" | "outline" | "danger" | "submit"
 type ControlSize = "small" | "normal" | "large"
-type ToastVariant = "default" | "success" | "error" | "loading"
 type PanelMobileKind = "tab" | "menu" | "drawer"
 
 interface UiNode {
@@ -324,6 +323,21 @@ interface ServerService {
   readonly Connected: Signal<[boolean]>
 }
 
+interface SessionsService {
+  Routed(): { id: string } | null
+  readonly RoutedChanged: Signal<[{ id: string } | undefined]>
+}
+
+interface DialogService {
+  PromptAsync(opts: {
+    title: string
+    body?: string
+    placeholder?: string
+    confirmLabel?: string
+    cancelLabel?: string
+  }): Promise<string | null>
+}
+
 interface LayoutService {
   OpenPanel(panelId: string, options?: { sessionId?: string; background?: boolean; mode?: string }): void
   TogglePanel(panelId: string, options?: { sessionId?: string; background?: boolean; mode?: string }): void
@@ -334,9 +348,7 @@ interface LayoutService {
 
 interface ToastService {
   Info(title: string, description?: string): unknown
-  Success(title: string, description?: string): unknown
   Error(title: string, description?: string): unknown
-  Show(spec: { title: string; description?: string; variant?: ToastVariant; icon?: IconName; duration?: number }): unknown
 }
 
 interface StoreValue<T> {
@@ -438,6 +450,8 @@ interface WindowContext<TOptions = Record<string, unknown>> {
   readonly options: Readonly<TOptions>
   CreateSignal<T extends unknown[] = any[]>(): ScriptSignal<T>
   GetService(name: "Server"): ServerService
+  GetService(name: "Sessions"): SessionsService
+  GetService(name: "Dialog"): DialogService
   GetService(name: "Layout"): LayoutService
   GetService(name: "Toast"): ToastService
   GetService(name: "Store"): StoreService

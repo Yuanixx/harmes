@@ -7,8 +7,11 @@
  */
 
 import { S, array, object, optional, type Schema } from "./schema.ts"
+import { budgetUsed } from "./member-budget.ts"
 import {
   formatOutcomeLine,
+  MAX_MANAGED_MEMBERS,
+  TeamError,
   looksLikeVerificationTask,
   type HarmesRuntime,
   type ManagedLimits,
@@ -36,6 +39,17 @@ export interface ToolSpec {
   run(input: any, callerSessionID: string, context?: ToolCallContext): Promise<ToolResult>
 }
 
+function memberBudgetText(budget: { memberTokenBudget?: number; memberTokensUsed?: number; tokensObserved: number }): string | undefined {
+  if (budget.memberTokenBudget === undefined) return undefined
+  return `highest individual usage ${budget.memberTokensUsed ?? "?"}/${budget.memberTokenBudget} new tokens per member (excludes cache reads) · team total ${budget.tokensObserved} tokens (includes cache reads)`
+}
+
+function memberUsageText(usage: { tokensObserved: number; breakdown?: { cacheRead: number } }, cap?: number): string {
+  if (cap === undefined) return `tokens=${usage.tokensObserved}`
+  const used = Math.max(0, usage.tokensObserved - (usage.breakdown?.cacheRead ?? 0))
+  return `new tokens=${used}/${cap} total=${usage.tokensObserved}`
+}
+
 export function renderView(view: TeamView, teamID: string): string {
   const lines: string[] = []
   lines.push(`Team ${view.teamID} [${view.status}]${view.reason ? ` (${view.reason})` : ""}${view.reward !== undefined ? ` · reward ${view.reward}` : ""}`)
@@ -50,15 +64,19 @@ export function renderView(view: TeamView, teamID: string): string {
           `${m.id}=${m.name} [${m.status}${m.currentTask ? `:${m.currentTask}` : ""}]${
             m.intent ? ` intent="${m.intent.text.replace(/\s+/g, " ").slice(0, 120)}"` : ""
           }${m.failure ? ` failure=${m.failure.kind}x${m.failure.count}` : ""}${
-            m.usage ? ` tokens=${m.usage.tokensObserved}` : ""
+            m.usage ? ` ${memberUsageText(m.usage, view.budget.memberTokenBudget)}` : ""
           }${m.unread > 0 ? ` unread=${m.unread}` : ""}`,
       )
       .join(", ")}`,
   )
+  const delta = view.work?.mode === "delta" ? view.work : undefined
+  if (view.you) lines.push(`Work cursor: afterEventSeq=${view.cursor.eventSeq}`)
   if (view.tasks.length === 0) {
-    lines.push("Tasks: none yet — create one with team_create_task")
+    lines.push(delta
+      ? `Tasks: no changes since event #${delta.afterEventSeq} (${delta.total} total).`
+      : view.you ? "Tasks: none yet — create one with team_create_task" : "Tasks: none yet")
   } else {
-    lines.push("Tasks:")
+    lines.push(delta ? `Tasks changed or requested since event #${delta.afterEventSeq} (${delta.total} total):` : "Tasks:")
     for (const t of view.tasks) {
       const owner = t.owner ? ` owner=${t.owner}` : ""
       const deps = t.deps.length > 0 ? ` deps=[${t.deps.join(",")}]` : ""
@@ -82,6 +100,7 @@ export function renderView(view: TeamView, teamID: string): string {
     }
   }
   const observedNote = view.budget.usage ? "session growth incl. cache reads" : "host reports no usage"
+  const tokenNote = memberBudgetText(view.budget) ?? `observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money)`
   const reserve = view.budget.reservation
   const reserveNote =
     reserve.method === "recent-usage-deltas"
@@ -91,7 +110,7 @@ export function renderView(view: TeamView, teamID: string): string {
     ? ` · closing_only${view.budget.closingOnlyReason ? ` (${view.budget.closingOnlyReason})` : ""}`
     : ""
   lines.push(
-    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · observed tokens ${view.budget.tokensObserved}/${view.budget.tokenBudget} (${observedNote}; not money) · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure}${gateNote}${view.budget.claimsBlocked ? " · new claims blocked" : ""} · message-size ${view.budget.messageUnits} (audit only)`,
+    `Budget: messages ${view.budget.messagesSpent}/${view.budget.maxMessages} · ${tokenNote} · remaining ${view.budget.remainingTokens}${reserveNote} · pressure ${view.budget.pressure}${gateNote}${view.budget.claimsBlocked ? " · new claims blocked" : ""} · message-size ${view.budget.messageUnits} (audit only)`,
   )
   if (view.budget.pressure === "critical") {
     lines.push(
@@ -107,10 +126,10 @@ export function renderView(view: TeamView, teamID: string): string {
     )
   }
   if (view.outcome) lines.push(formatOutcomeLine(view.outcome))
-  const held = view.you ? view.tasks.find((t) => t.owner === view.you!.id && t.status === "claimed") : undefined
+  const held = view.you ? view.members.find((m) => m.id === view.you!.id)?.currentTask : undefined
   if (held) {
     lines.push(
-      `You currently own ${held.id} [${held.status}]. When done, call team_complete with summary and evidence; another member must call team_verify.`,
+      `You currently own ${held} [claimed]. When done, call team_complete with summary and evidence; another member must call team_verify.`,
     )
   }
   if (view.read) {
@@ -164,14 +183,53 @@ export function renderView(view: TeamView, teamID: string): string {
   return lines.join("\n")
 }
 
+function ongoingHint(teamID: string): string {
+  return `Use team_create {teamID:"${teamID}",tasks:[{title:"…"}]} to add work here; after peer verification, team_create {teamID:"${teamID}",finish:true} starts final settlement.`
+}
+
 export function renderManagerStatus(view: ManagerStatusView): string {
   const lines = [renderView(view, view.teamID)]
+  if (view.manager.ongoing && view.status === "running") {
+    const stage = view.manager.awaitingManagerSince !== undefined ? "Awaiting manager" : "Ongoing"
+    lines.push(`${stage}. ${ongoingHint(view.teamID)}`)
+  }
   lines.push(
     `Manager session: ${view.manager.sessionID}${view.manager.agent ? ` (agent ${view.manager.agent})` : ""}${
       view.manager.resultDeliveredAt ? ` · result delivered at ${new Date(view.manager.resultDeliveredAt).toISOString()}` : ""
     }${view.manager.resultDeliveryError ? ` · result delivery failed: ${view.manager.resultDeliveryError}` : ""}`,
   )
   lines.push(`Created ${new Date(view.createdAt).toISOString()} · updated ${new Date(view.updatedAt).toISOString()}`)
+  return lines.join("\n")
+}
+
+function renderHandover(result: TeamResultView): string {
+  const brief = (text: string, limit: number) => {
+    const chars = Array.from(text.replace(/\s+/g, " ").trim())
+    return chars.length > limit ? `${chars.slice(0, limit - 1).join("")}…` : chars.join("")
+  }
+  const acceptance = result.independentAcceptance ?? []
+  const pending = result.tasks.filter((task) => ["open", "claimed", "done"].includes(task.status))
+  const lines = [
+    `Team ${result.teamID} handover: ${result.status}`,
+    `Objective: ${brief(result.goal.objective, 200)}`,
+    `Independent acceptance: ${acceptance.length ? `${acceptance.length} recorded` : "none recorded"}`,
+  ]
+  const recent = acceptance.slice(-3)
+  if (recent.length < acceptance.length) lines.push(`  … ${acceptance.length - recent.length} earlier records omitted`)
+  for (const record of recent) {
+    const task = record.taskID ? ` ${record.taskID}` : ""
+    const evidence = record.evidence ? ` · evidence: ${brief(record.evidence, 100)}` : ""
+    lines.push(`- [${record.status}]${task} ${brief(record.summary, 120)}${evidence}`)
+  }
+  lines.push(`Unresolved tasks (${pending.length}):${pending.length ? "" : " none"}`)
+  const shown = pending.slice(0, 8)
+  for (const task of shown) {
+    const summary = task.summary ? ` · summary: ${brief(task.summary, 80)}` : ""
+    const evidence = task.evidence ? ` · evidence: ${brief(task.evidence, 120)}` : ""
+    lines.push(`- ${task.id} [${task.status}] owner=${task.owner ?? "unassigned"} ${brief(task.title, 80)}${summary}${evidence}`)
+  }
+  if (shown.length < pending.length) lines.push(`  … ${pending.length - shown.length} more tasks; see full team_result`)
+  lines.push("Check the workspace first before starting another team. Unrecorded work may already exist.")
   return lines.join("\n")
 }
 
@@ -203,10 +261,11 @@ export function renderResult(result: TeamResultView): string {
     )
   }
   lines.push(
-    `Members: ${result.members.map((m) => `${m.id}=${m.name} [${m.status}] tokens=${m.tokensObserved}`).join(", ")}`,
+    `Members: ${result.members.map((m) => `${m.id}=${m.name} [${m.status}] ${memberUsageText(m, result.budget.memberTokenBudget)}`).join(", ")}`,
   )
+  const tokenNote = memberBudgetText(result.budget) ?? `observed tokens ${result.budget.tokensObserved}/${result.budget.tokenBudget} (not money)`
   lines.push(
-    `Cost: observed tokens ${result.budget.tokensObserved}/${result.budget.tokenBudget} (not money) · messages ${result.budget.messagesSpent}/${result.budget.maxMessages} · message-size estimate ${result.budget.messageUnits} units (audit only)`,
+    `Cost: ${tokenNote} · messages ${result.budget.messagesSpent}/${result.budget.maxMessages} · message-size estimate ${result.budget.messageUnits} units (audit only)`,
   )
   if (result.outcome) lines.push(formatOutcomeLine(result.outcome))
   if (result.settlement) {
@@ -244,9 +303,10 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "observe",
       description:
-        "Read shared state: goal, members/intents, tasks, budget pressure/remaining, unread, messages. Call first. markRead:true returns+acks unread bodies (not budget); afterSeq=<last seq> fetches newer; includeEvidence/taskIDs re-fetch evidence.",
+        "Call first for goal, members, tasks, budget, messages. afterEventSeq: task changes; afterSeq: newer messages; markRead:true returns+acks bodies; includeEvidence/taskIDs re-fetch evidence.",
       input: object({
         afterSeq: optional(S.number()),
+        afterEventSeq: optional(S.number()),
         markRead: optional(S.boolean()),
         includeEvidence: optional(S.boolean()),
         taskIDs: optional(array(S.string())),
@@ -256,6 +316,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
         const { teamID, memberID } = await caller(sessionID)
         const view = await runtime.observe(teamID, memberID, {
           afterSeq: input.afterSeq,
+          afterEventSeq: input.afterEventSeq,
           markRead: input.markRead,
           includeEvidence: input.includeEvidence,
           taskIDs: input.taskIDs,
@@ -415,12 +476,15 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
       output: S.any(),
       async run(input, sessionID) {
         const { teamID, memberID } = await caller(sessionID)
-        const { task } = await runtime.verify(teamID, memberID, {
+        const { state, task } = await runtime.verify(teamID, memberID, {
           taskID: input.task,
           evidence: input.evidence,
           note: input.note,
         })
-        return { output: { taskID: task.id, status: task.status }, content: `${task.id} verified.` }
+        const wait = state.manager?.awaitingManagerSince !== undefined
+          ? " Round verified. End this turn and wait for the manager; no need to poll."
+          : ""
+        return { output: { taskID: task.id, status: task.status }, content: `${task.id} verified.${wait}` }
       },
     },
     {
@@ -616,10 +680,14 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "create",
       description:
-        "Create a team of independent member sessions sharing one goal (no preset division of labour). Only the creator manages it; members cannot nest teams and inherit your agent/model unless overridden. Returns teamID/members; result arrives here after settlement.",
+        `New: objective+acceptance, ongoing:true for reuse; handoverFrom: ended team ID. Only the creator manages it. Reuse ongoing: teamID+tasks to add, teamID+finish:true to settle. Tasks size team (2–${MAX_MANAGED_MEMBERS}); else 3. 200000 each excluding cache reads or shared tokenBudget.`,
       input: object({
-        objective: S.nonEmptyString(),
-        acceptance: array(S.nonEmptyString()),
+        teamID: optional(S.nonEmptyString()),
+        finish: optional(S.literal(true)),
+        ongoing: optional(S.boolean()),
+        handoverFrom: optional(S.nonEmptyString()),
+        objective: optional(S.nonEmptyString()),
+        acceptance: optional(array(S.nonEmptyString())),
         constraints: optional(array(S.string())),
         members: optional(S.positiveInt()),
         memberNames: optional(array(S.nonEmptyString())),
@@ -628,33 +696,76 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
             object({
               title: S.nonEmptyString(),
               deps: optional(array(S.string())),
-            }),
+            }, { strict: true }),
           ),
         ),
         tokenBudget: optional(S.positiveInt()),
+        memberTokenBudget: optional(S.positiveInt()),
         maxMessages: optional(S.positiveInt()),
         agent: optional(S.nonEmptyString()),
         model: optional(S.any()),
-      }),
+      }, { strict: true }),
       output: S.any(),
       permission: "harmes_team_manage",
       async run(input, sessionID) {
+        // Keep one object schema for tool providers, but never fall through from an
+        // ambiguous continuation to spawning a team, or silently change its limits.
+        if (input.teamID !== undefined) {
+          const action = input.finish === true ? "finish" : "tasks"
+          if (input[action] === undefined || Object.keys(input).some((key) => key !== "teamID" && key !== action)) {
+            throw new TeamError("invalid_input", "Use teamID with either tasks or finish:true, without new-team settings")
+          }
+          if (input.finish === true) {
+            const state = await runtime.managerFinish(input.teamID, sessionID)
+            return {
+              output: { teamID: state.id, status: state.status },
+              content: `Team ${state.id} is ${state.status}. Wait for the settled team_result before reporting the outcome.`,
+            }
+          }
+          const { state, tasks } = await runtime.managerAddTasks(input.teamID, sessionID, input.tasks)
+          return {
+            output: {
+              teamID: state.id,
+              status: state.status,
+              tasks: tasks.map(({ id, title, status, deps }) => ({ id, title, status, deps })),
+              members: state.members.map(({ id, name, sessionID }) => ({ id, name, sessionID })),
+            },
+            content: `Posted ${tasks.map((t) => t.id).join(", ")} for members to claim on ${state.id} (${state.members.length} members). Existing sessions and usage retained. ${ongoingHint(state.id)}`,
+          }
+        }
+        if (input.finish !== undefined || input.objective === undefined || input.acceptance === undefined) {
+          throw new TeamError("invalid_input", "New teams require objective and acceptance. To append tasks or finish, provide the existing teamID.")
+        }
         const state = await runtime.createManagedTeam(sessionID, input, managedLimits)
+        const perMember = state.budget.memberTokenBudget === undefined ? undefined : {
+          memberTokenBudget: state.budget.memberTokenBudget,
+          memberTokensUsed: budgetUsed(state),
+          tokensObserved: state.budget.tokensObserved,
+        }
+        const budget = {
+          tokenBudget: state.budget.tokenBudget,
+          maxMessages: state.budget.maxMessages,
+          ...perMember,
+        }
         return {
           output: {
             teamID: state.id,
             status: state.status,
             members: state.members.map((member) => ({ id: member.id, name: member.name, sessionID: member.sessionID })),
-            budget: {
-              tokenBudget: state.budget.tokenBudget,
-              maxMessages: state.budget.maxMessages,
-            },
+            maxMembers: state.manager?.maxMembers,
+            ...(state.manager?.ongoing ? { ongoing: true } : {}),
+            ...(input.handoverFrom ? { handoverFrom: input.handoverFrom } : {}),
+            budget,
           },
           content:
             `Created Harmes team ${state.id} with ${state.members.length} independent members: ${state.members
               .map((member) => `${member.id}=${member.name} (${member.sessionID})`)
               .join(", ")}.\n` +
-            `Budget: at most ${state.budget.tokenBudget} observed tokens and ${state.budget.maxMessages} messages.\n` +
+            `New tasks can grow this team to ${state.manager?.maxMembers} members.\n` +
+            (state.manager?.ongoing ? `Ongoing: waits after peer verification. ${ongoingHint(state.id)}\n` : "") +
+            (input.handoverFrom ? `Included a work summary from ${input.handoverFrom}.\n` : "") +
+            (perMember ? `Budget: ${memberBudgetText(perMember)} · up to ${budget.maxMessages} messages.\n`
+              : `Budget: at most ${budget.tokenBudget} observed tokens and ${budget.maxMessages} messages.\n`) +
             `The team received the shared goal and will work autonomously. Use team_status ${state.id} to follow progress, ` +
             `team_pause/team_resume/team_cancel to control it, and team_result ${state.id} for the final deliverable, cost and collaboration record. ` +
             `The final result is also delivered to this session automatically when the team ends.`,
@@ -672,16 +783,22 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
         const teams = await runtime.listManaged(sessionID)
         const active: string[] = []
         const ended: string[] = []
-        for (const { teamID, status, reward, tasks, budget, objective } of teams) {
+        for (const { teamID, status, reward, tasks, budget, objective, ongoing, awaitingManagerSince } of teams) {
           const isActive = status === "running" || status === "paused" || status === "finalizing"
           const goal = Array.from(objective.trim().replace(/\s+/g, " "))
           const summary = goal.length > 80 ? `${goal.slice(0, 79).join("")}…` : goal.join("")
           const counts = `未领 ${tasks.open} · 未提交 ${tasks.claimed} · 待验 ${tasks.done}`
+          const handover = !isActive && tasks.open + tasks.claimed + tasks.done > 0
+            ? " · 重开前先查 team_result handover:true"
+            : ""
           const rows = isActive ? active : ended
+          const reuse = ongoing && status === "running"
+            ? ` · 持续团队${awaitingManagerSince !== undefined ? "待管理器确认" : ""}：team_create 使用 teamID + tasks 追加，互验后可用 teamID + finish:true 结算`
+            : ""
           rows.push(
             `- ${teamID} [${status}${reward !== undefined ? ` · reward ${reward}` : ""}] ${summary}` +
               ` · 互验 ${tasks.verified}/${tasks.total} · ${isActive ? "" : "结束时快照："}${counts}` +
-              ` · tokens ${budget.tokensObserved}/${budget.tokenBudget} · messages ${budget.messagesSpent}/${budget.maxMessages}`,
+              ` · ${memberBudgetText(budget) ?? `tokens ${budget.tokensObserved}/${budget.tokenBudget}`} · messages ${budget.messagesSpent}/${budget.maxMessages}${handover}${reuse}`,
           )
         }
         const content =
@@ -694,7 +811,7 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "status",
       description:
-        "Manager-only: show one of your teams: goal, members, tasks/owners/evidence/verifiers, budget, recent messages, locks, result delivery.",
+        "Manager-only: show one team's goal, members, tasks/owners/evidence/verifiers, budget, locks, reuse options and result delivery.",
       input: object({ teamID: S.nonEmptyString() }),
       output: S.any(),
       permission: "harmes_team_manage",
@@ -747,13 +864,13 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
     {
       name: "result",
       description:
-        "Manager-only: get structured result: status/reward, outcome, tasks/evidence/verifiers/closures, independent acceptance, members/usage/cost, contextCost audit, collaboration stats, events.",
-      input: object({ teamID: S.nonEmptyString() }),
+        "Manager-only: get the full structured team result, including task evidence, usage, costs and events. Use handover:true for a read-only summary of acceptance and unresolved tasks.",
+      input: object({ teamID: S.nonEmptyString(), handover: optional(S.boolean()) }),
       output: S.any(),
       permission: "harmes_team_manage",
       async run(input, sessionID) {
         const result = await runtime.managerResult(input.teamID, sessionID)
-        return { output: { result }, content: renderResult(result) }
+        return { output: { result }, content: input.handover === true ? renderHandover(result) : renderResult(result) }
       },
     },
     {

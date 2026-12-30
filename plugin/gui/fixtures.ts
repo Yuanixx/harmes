@@ -585,7 +585,7 @@ function buildDuplicateTerminal(): PanelFixture {
     status: "completed",
     reason: "all tasks verified",
     reward: 1,
-    goal: goal("复现终态结果重复投递", ["同一团队同一终态只弹一次提示", "历史事件保留以便排查"]),
+    goal: goal("复现终态结果重复投递", ["同一团队同一终态只在面板内提示一次", "历史事件保留以便排查"]),
     manager: { sessionID: MANAGER, agent: "build", model: { providerID: "demo", id: "demo-model" }, createdAt: base, resultDeliveredAt: base + 420 },
     members,
     tasks: [{ id: "t1", title: "唯一任务", status: "verified", owner: "A", createdBy: "A", deps: [], summary: "完成", evidence: "out.txt", verifiedBy: "B", verifyEvidence: "复核通过" }],
@@ -602,7 +602,7 @@ function buildDuplicateTerminal(): PanelFixture {
   return {
     id: "duplicate-terminal",
     name: "重复终态投递",
-    description: "同一团队同一结果被投递三次：历史里保留 3 条记录，但用户提示只弹一次；切换页签、重连、重复事件不再弹窗。",
+    description: "同一团队的结果送达三次，历史保留 3 条记录。面板内只提示一次，约 2 秒后自动收起，状态仍可查看。",
     demo: true,
     viewerSessionID: MANAGER,
     teamID,
@@ -1036,6 +1036,82 @@ function buildMergedProgress(): PanelFixture {
   }
 }
 
+// A busy inbox: the last five messages were sent by C. C's earlier incoming requests
+// must remain easy to find, with observations and explicit reads attached to their source.
+function buildReceipts(): PanelFixture {
+  const teamID = "team_demo_receipts"
+  const base = T0 + 1_200_000
+  const ids = ["A", "B", "C", "D", "E"]
+  const tasks: PanelTask[] = ["梳理导入规则", "实现批量导入", "复核中文文件名", "检查重复条目", "整理操作说明"].map((title, i) => ({
+    id: `t${i + 1}`, title, status: "open", createdBy: "manager", deps: [],
+  }))
+  const taskIDs = tasks.map((task) => task.id)
+  const objective = "让用户能一次导入多个文件"
+  const events: PanelEvent[] = []
+  function push(type: string, extra: Partial<PanelEvent> = {}) {
+    const seq = events.length + 1
+    const at = base + seq * 1000
+    events.push(mkEvent(teamID, seq, at, type, extra))
+    return at
+  }
+  push("team.created", { data: { objective, members: ids } })
+  for (const { id, title } of tasks) push("task.created", { taskID: id, data: { initial: true, actor: "manager", title, deps: [] } })
+  const briefAt = push("team.bootstrapped", { data: { members: ids.length } })
+  const texts = tasks.map(({ title }) => `新增任务：${title}`)
+  const members = ids.map((id) => {
+    const at = push("notice.coalesced", { memberID: id, data: { count: tasks.length, taskIDs, texts, reason: "flush" } })
+    return member(id, `Agent ${id}`, "available", {
+      inbox: [
+        { kind: "brief", at: briefAt, text: `共同目标：${objective}`, ok: true, taskIDs: [] },
+        { kind: "notice", at, text: texts.join("；"), ok: true, taskIDs },
+      ],
+    })
+  })
+  Object.assign(tasks[0], { status: "verified", owner: "C", summary: "列出了允许导入的文件类型", evidence: "格式清单第 2 节", verifiedBy: "A", verifyEvidence: "复核了三类示例" })
+  push("task.claimed", { memberID: "C", taskID: "t1" })
+  push("task.completed", { memberID: "C", taskID: "t1", data: { summary: tasks[0].summary, evidence: tasks[0].evidence } })
+  push("task.verified", { memberID: "A", taskID: "t1", data: { evidence: tasks[0].verifyEvidence } })
+  const intent = "正在核对中文文件名在导入前后是否一致"
+  Object.assign(tasks[2], { status: "claimed", owner: "C" })
+  push("task.claimed", { memberID: "C", taskID: "t3" })
+  const at = push("member.intent", { memberID: "C", taskID: "t3", data: { text: intent } })
+  Object.assign(members[2], { status: "working", currentTask: "t3", currentTaskTitle: tasks[2].title, intent: { text: intent, at, taskID: "t3" } })
+
+  const recentMessages: PanelMessage[] = []
+  function broadcast(from: string, text: string, seq: number) {
+    const to = ids.filter((id) => id !== from)
+    const id = `m${seq}`
+    const refs = ["t3"]
+    const at = push("message", { memberID: from, messageID: id, data: { from, to, performative: "broadcast", refs } })
+    recentMessages.push(msg(id, seq, at, from, to, "broadcast", text, {
+      refs, deliveries: to.map((memberID) => ({ memberID, ok: memberID !== "D" })),
+      readBy: from === "B" ? ["C"] : [],
+    }))
+    for (const recipient of members) if (to.includes(recipient.id) && recipient.id !== "C") recipient.unread++
+  }
+  broadcast("B", "导入样例已准备好。", 7)
+  broadcast("B", "请优先检查包含空格的文件名。", 8)
+  broadcast("B", "请复核中文文件名。先一起导入「会议纪要」和「项目计划」，再打开最近导入记录，逐一比对名称与扩展名。\n如果同名文件被跳过，请保留提示原文和发生顺序。最后附上导入结果截图。", 9)
+  for (const { id, seq } of recentMessages) {
+    push("message.read", { memberID: "C", messageID: id, data: { via: "observe", seq, from: "B" } })
+  }
+  for (const memberID of ["C", "A"]) {
+    for (const { id, seq } of recentMessages) push("message.observed", { memberID, messageID: id, data: { seq, from: "B" } })
+  }
+  for (const [i, text] of ["已开始复核。", "两个文件都能导入。", "中文名称匹配。", "空格已保留。", "正在整理截图。"].entries()) broadcast("C", text, 10 + i)
+  const snapshot = finish(teamID, events, {
+    status: "running", goal: goal(objective, ["文件名保持原样", "重复文件给出提示"]),
+    manager: { sessionID: MANAGER, createdAt: base, ongoing: true },
+    members, tasks, recentMessages,
+    budget: { tokenBudget: 200_000, tokensObserved: 0, messagesSpent: 14, maxMessages: 200 },
+    fileLocks: [], overlaps: [], world: { intents: [], overlaps: [] }, independentAcceptance: [], createdAt: base,
+  })
+  return {
+    id: "receipts", name: "广播与收件详情", description: "点 Agent C 查看工作与收件，展开原广播核对每位收件人的状态。",
+    demo: true, viewerSessionID: MANAGER, teamID, snapshot, events,
+  }
+}
+
 // ------------------------------------------------------------------ exports
 
 export const PANEL_FIXTURES: PanelFixture[] = [
@@ -1052,6 +1128,7 @@ export const PANEL_FIXTURES: PanelFixture[] = [
   buildForbidden(),
   buildForeign(),
   buildMergedProgress(),
+  buildReceipts(),
 ]
 
 export interface DemoScenario {
@@ -1100,7 +1177,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: "duplicate-terminal",
     name: "5 · 重复终态投递",
-    description: "同一终态送达三次：历史保留，用户提示只弹一次。",
+    description: "同一终态送达三次：保留全部历史，仅显示一次短暂的行内提示。",
     fixtureIds: ["duplicate-terminal"],
     viewerSessionID: MANAGER,
   },
@@ -1138,6 +1215,13 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
     name: "10 · 重复任务合并后超预算",
     description: "两项交付均已提交，尚未互验。另两项已合并，可在任务页查看合并记录。",
     fixtureIds: ["merged-progress"],
+    viewerSessionID: MANAGER,
+  },
+  {
+    id: "receipts",
+    name: "11 · 广播与收件详情",
+    description: "点 Agent C 查看当前工作、交付与收件。展开「请复核中文文件名」核对全文、关联任务及四人的不同状态。",
+    fixtureIds: ["receipts"],
     viewerSessionID: MANAGER,
   },
 ]

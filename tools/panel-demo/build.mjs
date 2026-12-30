@@ -22,12 +22,14 @@ const guiDir = path.join(repo, "plugin", "gui")
 const outFile = path.join(here, "panel-demo.bundle.js")
 
 const MODULES = [
+  "activity-context",
   "model",
   "scope",
   "fixtures",
   "state/controller",
   "views/types",
   "views/shared",
+  "views/add-task",
   "views/budget",
   "views/home",
   "views/member",

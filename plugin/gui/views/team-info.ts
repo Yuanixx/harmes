@@ -74,9 +74,9 @@ export function renderTeamInfo(ctx: RenderContext, overview: OverviewView, resul
   nodes.push(metaText(ui, "摘要会先对疑似凭据做脱敏；复制不会修改团队状态。", { wrap: true }))
 
   nodes.push(divider(ui, { my: 4 }))
-  nodes.push(sectionLabel(ui, "连接与只读"))
+  nodes.push(sectionLabel(ui, "连接与权限"))
   nodes.push(keyValue(ui, "连接", connectionText(state.connection, state.stale || state.refreshError !== undefined)))
-  nodes.push(metaText(ui, "只读面板：不启动模型、不改变团队状态、不替成员标记已读；查看与展开都不会写回。", { wrap: true }))
+  nodes.push(metaText(ui, "查看与展开不会改变团队状态，也不会替成员标记已读。仅持续团队的管理器可确认新增任务，发布后可能唤醒成员或补充人手。", { wrap: true }))
 
   const issueCount = overview.attention.length
   if (issueCount > 0 || overview.diagnostics.length > 0) {

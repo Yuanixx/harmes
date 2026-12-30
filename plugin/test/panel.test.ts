@@ -60,8 +60,8 @@ function split(input: number, output: number, reasoning: number, cacheRead: numb
   return { input, output, reasoning, cacheRead, cacheWrite }
 }
 
-test("panel fixtures: all ten scenarios exist and every fixture normalises and builds without throwing", () => {
-  assert.equal(DEMO_SCENARIOS.length, 10)
+test("panel fixtures: all eleven scenarios exist and every fixture normalises and builds without throwing", () => {
+  assert.equal(DEMO_SCENARIOS.length, 11)
   const ids = new Set(PANEL_FIXTURES.map((fixture) => fixture.id))
   for (const scenario of DEMO_SCENARIOS) {
     for (const id of scenario.fixtureIds) assert.ok(ids.has(id), `scenario ${scenario.id} references missing fixture ${id}`)
@@ -74,7 +74,8 @@ test("panel fixtures: all ten scenarios exist and every fixture normalises and b
     const view = buildPanelView(snapshot, events)
     assert.ok(view.overview.objective.length > 0)
     assert.equal(view.tasks.counts.total, snapshot.tasks.filter((task) => task.status !== "cancelled").length)
-    assert.ok(view.activity.allCount >= events.length - 1)
+    assert.equal(view.activity.allCount, view.activity.items.length + view.activity.hiddenUsageSamples)
+    assert.ok(!view.activity.items.some((item) => item.type.startsWith("message.")))
     assert.ok(view.result.summaryText.includes(snapshot.teamID))
   }
   // Scenario ids match the order of the demo selector.
@@ -91,6 +92,7 @@ test("panel fixtures: all ten scenarios exist and every fixture normalises and b
       "out-of-order",
       "long-list",
       "merged-progress",
+      "receipts",
     ],
   )
 })
@@ -776,10 +778,55 @@ test("activity: message delivery states (failed / partial / delivered) and read 
   assert.ok(longEvents.length >= 1000)
   const longActivity = buildActivity(longSnapshot, longEvents)
   assert.equal(longActivity.hiddenUsageSamples, 1000)
-  assert.equal(longActivity.allCount, longEvents.length)
-  assert.equal(buildActivity(longSnapshot, longEvents, { showUsageSamples: true }).items.length, longEvents.length)
+  assert.equal(longActivity.allCount, longEvents.length - 1, "one redundant busy event is grouped")
+  assert.equal(buildActivity(longSnapshot, longEvents, { showUsageSamples: true }).items.length, longActivity.allCount)
   assert.equal(buildActivity(longSnapshot, longEvents, { kind: "usage" }).items.length, 0)
   assert.equal(buildActivity(longSnapshot, longEvents, { kind: "usage", showUsageSamples: true }).items.length, 1000)
+})
+
+test("activity: reconcile a truncated, out-of-order history without inferring reads or exposing private placeholders", () => {
+  const base = fixtureSnapshot("normal")
+  const recentMessages = Array.from({ length: 53 }, (_, i) => ({
+    ...base.recentMessages[0], id: `m${i + 1}`, text: `(记录) 原文 ${i + 1}`, seq: i + 1, readBy: [],
+  }))
+  const snapshot = { ...base, recentMessages }
+  const receipt = { teamID: snapshot.teamID, at: 10, memberID: "C", type: "message.observed", messageID: "m1" }
+  const events = [
+    { ...receipt, seq: 55 }, { ...receipt, seq: 51, type: "message.read", memberID: "B" },
+    { ...receipt, seq: 53, messageID: "archived" }, { ...receipt, seq: 52, messageID: "archived" },
+    { ...receipt, seq: 54, type: "message.private", messageID: "hidden" },
+    { ...receipt, seq: 56, type: "message.read", teamID: "different" },
+  ]
+  const activity = buildActivity(snapshot, events, { kind: "message", memberID: "C" })
+  assert.equal(activity.items.length, 53)
+  assert.equal(activity.missingMessages, 1)
+  const first = activity.items[0]
+  assert.match(activityPlainText(first, snapshot), /\(记录\) 原文 1$/)
+  assert.deepEqual(first.message!.read.readBy, ["B"])
+  assert.match(first.message!.recipients[1].label, /未确认阅读/)
+  const withSend = buildActivity(snapshot, [...events, { ...receipt, seq: 10, type: "message", memberID: "A" }])
+  assert.equal(withSend.items.filter((item) => item.key === first.key).length, 1)
+})
+
+test("activity: recipient lists and read receipts never substitute for delivery evidence", () => {
+  const snapshot = fixtureSnapshot("normal")
+  const message = snapshot.recentMessages.find((m) => m.id === "m1")!
+  const events = fixtureEvents("normal")
+  const info = (recentMessages: typeof snapshot.recentMessages, extra: PanelEvent[] = []) =>
+    buildActivity({ ...snapshot, recentMessages }, [...events, ...extra]).items
+      .find((item) => item.type === "message" && item.messageID === message.id)!.message!
+  for (const messages of [[], [{ ...message, deliveries: undefined }], [{ ...message, deliveries: [] }]]) {
+    const result = info(messages)
+    assert.equal(result.delivery.status, "unknown")
+    assert.deepEqual(result.recipients.map((r) => r.delivery), ["unknown", "unknown"])
+  }
+  const partial = info([{ ...message, deliveries: [{ memberID: "B", ok: true }, { memberID: "B", ok: true }] }])
+  assert.equal(partial.delivery.status, "partial")
+  assert.match(partial.delivery.label, /部分送达 1\/2.*未知/)
+  assert.deepEqual(partial.recipients.map((r) => r.delivery), ["ok", "unknown"])
+  const failed = info([], [{ teamID: snapshot.teamID, seq: 100, at: 1, type: "message.delivery_failed", memberID: "B", messageID: "m1" }])
+  assert.equal(failed.delivery.status, "failed")
+  assert.deepEqual(failed.recipients.map((r) => r.delivery), ["failed", "unknown"])
 })
 
 test("activity: only exact task refs link messages, including events outside the recent snapshot", () => {
@@ -813,7 +860,7 @@ test("long list and legacy state: 100 tasks / 1,000+ events render; missing read
   assert.equal(view.tasks.counts.done, 15)
   assert.equal(view.tasks.counts.claimed, 35)
   assert.equal(view.tasks.counts.open, 30)
-  assert.equal(view.activity.items.length, longEvents.length - 1000)
+  assert.equal(view.activity.items.length, longEvents.length - 1000 - 1)
   assert.ok(view.overview.attention.length <= 3)
   assert.equal(view.result.teamExecution.delivery.state, "pending")
   // Filtering by a task and clearing it restores the full list.
@@ -1044,7 +1091,8 @@ test("natural-language helpers: relative time, compact tokens and plain activity
   assert.equal(homeItems.some((item) => item.type === "message.read"), false)
   assert.equal(homeItems.some((item) => item.type === "usage.sampled"), false)
   assert.equal(homeItems.some((item) => item.type === "file.locked"), false)
-  assert.equal(all.items.some((item) => item.type === "message.read"), true, "raw activity still contains receipts")
+  assert.equal(all.items.some((item) => item.type === "message.read"), false, "the original broadcast owns its receipts")
+  assert.deepEqual(broadcast.message?.read.readBy, ["B"])
 
   // Attention targets now point at drilldown screens instead of the old tabs.
   const freetier = fixtureSnapshot("freetier")

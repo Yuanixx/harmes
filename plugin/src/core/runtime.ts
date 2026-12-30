@@ -39,6 +39,8 @@ import type {
   TeamBudget,
   TokenBreakdown,
 } from "./types.ts"
+import { budgetUsed } from "./member-budget.ts"
+import { previousWork, workBrief, workView } from "./work-record.ts"
 
 export class TeamError extends Error {
   code: string
@@ -148,11 +150,14 @@ export interface RuntimeOptions {
   finalizationInterruptTimeoutMs?: number
   /** Minimum assurance accepted for reward=1 in strict runs (`confirmed` needs host support). */
   requiredSettlementAssurance?: "confirmed" | "best_effort"
-  /** Maximum time spent in finalizing before settlement fails as unconfirmed (ms, default 10000). */
+  /** Hard limit from finalizing entry (ms). Defaults to 10000 idle, 40000 with in-flight execution. */
   finalizationTimeoutMs?: number
   /** Replanning grace after all tasks were cancelled before failing explicitly (ms, default 30000). */
   emptyTasksGraceMs?: number
 }
+
+/** Hard ceiling on sessions created for one managed team, including unavailable members. */
+export const MAX_MANAGED_MEMBERS = 16
 
 /** Limits applied to teams created through the `team_create` management tool. */
 export interface ManagedLimits {
@@ -168,20 +173,41 @@ export interface ManagedLimits {
 export interface ManagedCreateInput {
   objective: string
   acceptance: string[]
+  ongoing?: boolean
+  handoverFrom?: string
   constraints?: string[]
   members?: number
   memberNames?: string[]
   tasks?: Array<{ title: string; deps?: string[] }>
   tokenBudget?: number
+  memberTokenBudget?: number
   maxMessages?: number
   /** Optional explicit override; default inherits the manager session's agent/model. */
   agent?: string
   model?: unknown
 }
 
+/** Resolve before spawning sessions. Explicit settings override any configured legacy default. */
+export function resolveTokenBudget(
+  input: Pick<ManagedCreateInput, "memberTokenBudget" | "tokenBudget">,
+  defaultTokenBudget?: number,
+): { tokenBudget: number } | { memberTokenBudget: number } {
+  if (input.tokenBudget !== undefined && input.memberTokenBudget !== undefined) {
+    throw new TeamError("invalid_budget", "memberTokenBudget and tokenBudget are mutually exclusive")
+  }
+  const shared = input.memberTokenBudget === undefined && (input.tokenBudget !== undefined || defaultTokenBudget !== undefined)
+  const limit = input.memberTokenBudget ?? input.tokenBudget ?? defaultTokenBudget ?? 200_000
+  if (!Number.isFinite(limit) || limit < 1) {
+    throw new TeamError("invalid_budget", `${shared ? "tokenBudget" : "memberTokenBudget"} must be >= 1`)
+  }
+  return shared ? { tokenBudget: limit } : { memberTokenBudget: limit }
+}
+
 export interface ManagerStatusView extends TeamView {
   manager: {
     sessionID: string
+    ongoing?: boolean
+    awaitingManagerSince?: number
     agent?: string
     model?: unknown
     createdAt: number
@@ -306,9 +332,7 @@ export interface TeamResultView {
   }>
   /** Independent acceptance records explicitly recorded by the manager. */
   independentAcceptance: AcceptanceRecord[]
-  budget: {
-    tokenBudget: number
-    tokensObserved: number
+  budget: TokenBudgetView & {
     messagesSpent: number
     maxMessages: number
     messageUnits: number
@@ -358,9 +382,7 @@ export interface PanelTeamSummary {
     overlaps: number
     unread?: number
   }
-  budget: {
-    tokenBudget: number
-    tokensObserved: number
+  budget: TokenBudgetView & {
     messagesSpent: number
     maxMessages: number
     breakdown?: TokenBreakdown
@@ -381,7 +403,9 @@ export interface PanelSnapshot {
   settlement?: TeamSettlement
   goal: TeamState["goal"]
   manager?: ManagerStatusView["manager"]
-  members: TeamView["members"]
+  /** Advisory only. The manager write rechecks ownership, status and budget under lock. */
+  canAddTask: boolean
+  members: Array<TeamView["members"][number] & { inbox?: TeamMember["inbox"] }>
   tasks: TeamView["tasks"]
   budget: TeamView["budget"]
   fileLocks: TeamView["fileLocks"]
@@ -389,6 +413,7 @@ export interface PanelSnapshot {
   world: TeamView["world"]
   recentMessages: Array<
     TeamView["recentMessages"][number] & {
+      audience?: TeamMessage["audience"]
       /** Per-recipient host delivery outcome (v0.4.1 panel projection). */
       deliveries?: Array<{ memberID: string; ok: boolean; error?: string }>
     }
@@ -654,6 +679,39 @@ export function classifyMemberFailure(message: string): MemberFailureKind {
   return "unknown"
 }
 
+/** The live bus has no viewer identity. Only scoped history may carry message details. */
+export function panelEvent(event: TeamEvent, visible?: ReadonlySet<string>): TeamEvent {
+  const { teamID, seq, at, type, messageID } = event
+  if (messageID && !visible?.has(messageID)) {
+    return { teamID, seq, at, type: visible ? "message.private" : type }
+  }
+  if (!event.data) return event
+  const data = { ...event.data }
+  delete data.sessionID
+  delete data.previousError
+  if (typeof data.error === "string" && !["auth", "network", "execution_error", "model_unavailable", "rate_limit", "unknown"].includes(data.error)) {
+    data.error = data.kind ?? classifyMemberFailure(data.error)
+  }
+  if (type === "acceptance.recorded" && data.record && typeof data.record === "object") {
+    const { recordedBy, ...record } = data.record as AcceptanceRecord
+    data.record = record
+  }
+  if (Array.isArray(data.members)) {
+    data.members = data.members.map((member) => {
+      if (!member || typeof member !== "object") return member
+      const { sessionID, ...details } = member
+      return details
+    })
+  }
+  // Idle-wake and queue signatures can embed ids of other people's direct messages.
+  if (type === "member.idle_wake") {
+    delete data.signature
+    if (Array.isArray(data.unread)) data.unread = data.unread.filter((id) => visible?.has(id))
+  }
+  if (type === "notice.deduplicated") delete data.dedupeKey
+  return { ...event, data }
+}
+
 /** Auth failures do not self-heal; other failure classes must repeat before the member is unavailable. */
 export function isPersistentFailure(kind: MemberFailureKind, count: number): boolean {
   if (kind === "auth") return true
@@ -690,7 +748,7 @@ const BUDGET_CRITICAL_RATIO = 0.95
 
 /** Token/message pressure derived from the observed budget; never mutates state. */
 export function budgetPressure(state: TeamState): BudgetPressure {
-  const tokenRatio = state.budget.tokenBudget > 0 ? state.budget.tokensObserved / state.budget.tokenBudget : 0
+  const tokenRatio = state.budget.tokenBudget > 0 ? budgetUsed(state) / state.budget.tokenBudget : 0
   const messageRatio = state.budget.maxMessages > 0 ? state.budget.messagesSpent / state.budget.maxMessages : 0
   const ratio = Math.max(tokenRatio, messageRatio)
   if (ratio >= BUDGET_CRITICAL_RATIO) return "critical"
@@ -726,7 +784,7 @@ export function budgetReservation(state: TeamState, now = Date.now()): BudgetRes
     inFlightReserve,
     wrapUpReserve,
     totalReserve,
-    safeRemainingTokens: Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved - totalReserve),
+    safeRemainingTokens: Math.max(0, state.budget.tokenBudget - budgetUsed(state) - totalReserve),
     sampleCount: window.length,
     computedAt: now,
   }
@@ -762,7 +820,7 @@ export interface BudgetReserveGate {
  * the runtime to stop opening new work so the remaining budget can cover pending verifications.
  */
 export function budgetReserveGate(state: TeamState): BudgetReserveGate {
-  const remainingTokens = Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved)
+  const remainingTokens = Math.max(0, state.budget.tokenBudget - budgetUsed(state))
   const reservation = budgetReservation(state)
   const estimatedTurnTokens =
     reservation.method === "recent-usage-deltas" ? reservation.estimatedTurnTokens : 0
@@ -778,16 +836,19 @@ export function budgetReserveGate(state: TeamState): BudgetReserveGate {
   let reason: BudgetReserveGate["reason"]
   if (state.status === "running" || state.status === "paused") {
     if (budgetPressure(state) === "critical") reason = "budget_critical"
-    else if (budgetPhase(state) === "tight") reason = "budget_tight"
-    else if (estimatedTurnTokens > 0 && pendingVerificationTasks.length > 0 && remainingTokens < verificationReserve) {
-      reason = "verification_reserve"
+    // Team-wide reserves cannot be charged to one member's remaining allowance.
+    else if (state.budget.memberTokenBudget === undefined) {
+      if (budgetPhase(state) === "tight") reason = "budget_tight"
+      else if (estimatedTurnTokens > 0 && pendingVerificationTasks.length > 0 && remainingTokens < verificationReserve) {
+        reason = "verification_reserve"
+      }
     }
   }
   const closingOnly = reason !== undefined
   const pressure = budgetPressure(state)
   const critical = pressure === "critical"
   const messagesFull = state.budget.messagesSpent >= state.budget.maxMessages
-  const tokensAtLimit = state.budget.tokenBudget > 0 && state.budget.tokensObserved >= state.budget.tokenBudget
+  const tokensAtLimit = state.budget.tokenBudget > 0 && budgetUsed(state) >= state.budget.tokenBudget
   return {
     mode: closingOnly ? "closing_only" : "open",
     closingOnly,
@@ -905,14 +966,46 @@ export interface CreateTeamInput {
   goal: { objective: string; acceptance: string[]; constraints: string[] }
   members: Array<{ id: string; name: string; sessionID: string; role?: string }>
   tasks?: Array<{ id?: string; title: string; createdBy?: string; deps?: string[] }>
-  tokenBudget: number
+  tokenBudget?: number
+  memberTokenBudget?: number
   maxMessages: number
   /** Present when the team is created through the `team_create` management tool. */
   manager?: TeamManager
 }
 
+/** Raw team totals remain comparable with the breakdown even for independent member caps. */
+interface TokenBudgetView {
+  tokenBudget: number
+  tokensObserved: number
+  memberTokenBudget?: number
+  memberTokensUsed?: number
+}
+
+function tokenBudgetView(state: TeamState): TokenBudgetView {
+  const { tokenBudget, tokensObserved, memberTokenBudget } = state.budget
+  return {
+    tokenBudget,
+    tokensObserved,
+    ...(memberTokenBudget !== undefined ? { memberTokenBudget, memberTokensUsed: budgetUsed(state) } : {}),
+  }
+}
+
+function budgetUsageText(state: TeamState): string {
+  const { tokenBudget, tokensObserved, memberTokenBudget } = state.budget
+  return memberTokenBudget === undefined
+    ? `${tokensObserved}/${tokenBudget}`
+    : `highest member ${budgetUsed(state)}/${memberTokenBudget} per member (cache reads excluded); team total ${tokensObserved} incl. cache reads`
+}
+
+function tokenOverrunReason(state: TeamState): string {
+  return state.budget.memberTokenBudget === undefined
+    ? "observed token usage exceeded the team budget"
+    : `member token budget exceeded: ${budgetUsageText(state)}`
+}
+
 export interface TeamView {
   teamID: string
+  work?: { mode: "delta" | "snapshot"; total: number; afterEventSeq?: number }
   status: TeamState["status"]
   reason?: string
   reward?: number
@@ -954,9 +1047,7 @@ export interface TeamView {
     verifyEvidence?: string
     closure?: TaskClosure
   }>
-  budget: {
-    tokenBudget: number
-    tokensObserved: number
+  budget: TokenBudgetView & {
     remainingTokens: number
     percentUsed: number
     pressure: BudgetPressure
@@ -1027,6 +1118,16 @@ export interface TeamView {
   }
 }
 
+/** Keep user-facing facts separate from synthetic instructions, including during coalescing. */
+interface RuntimeNotice {
+  text: string
+  summary: string
+  taskID?: string
+  taskIDs?: string[]
+  dedupeKey?: string
+  wake?: boolean
+}
+
 export interface MemberIntentView {
   text: string
   at: number
@@ -1046,10 +1147,11 @@ export interface TaskOverlap {
 
 export function formatOutcomeLine(outcome: TeamOutcome): string {
   const budget = outcome.budget
+  const label = budget.memberTokenBudget === undefined ? "observed" : "highest member, cache reads excluded:"
   return (
     `Outcome: delivery=${outcome.delivery.status} (accepted=${outcome.delivery.accepted === null ? "unknown" : outcome.delivery.accepted}) · ` +
     `collaboration=${outcome.collaboration.completed ? "completed" : "incomplete"} (${outcome.collaboration.tasksVerified}/${outcome.collaboration.tasksTotal} active tasks verified) · ` +
-    `budget=${budget.compliance} (observed ${budget.observed}/${budget.limit}, overrun ${budget.overrun}, messages ${budget.messagesObserved}/${budget.messagesLimit}) · reward=${outcome.reward}`
+    `budget=${budget.compliance} (${label} ${budget.observed}/${budget.limit}, overrun ${budget.overrun}, messages ${budget.messagesObserved}/${budget.messagesLimit}) · reward=${outcome.reward}`
   )
 }
 
@@ -1077,7 +1179,7 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
     `[Harmes · team ${state.id} · shared goal]`,
     `Objective: ${goal.objective}`,
     "",
-    "Acceptance criteria (the team's only measure of success):",
+    "Acceptance criteria (sole success measure):",
     ...goal.acceptance.map((item, index) => `${index + 1}. ${item}`),
   ]
   if (goal.constraints.length > 0) {
@@ -1086,20 +1188,29 @@ export function formatTeamBrief(state: TeamState, member: TeamMember): string {
   lines.push(
     "",
     `You are ${member.name} (${member.id}), role: ${member.role}. Teammates: ${others.length > 0 ? others.join(", ") : "none yet"}.`,
-    `Team budget: at most ${state.budget.tokenBudget} observed tokens (member session growth incl. cache reads) and at most ${state.budget.maxMessages} messages.`,
+    state.budget.memberTokenBudget === undefined
+      ? `Team budget: at most ${state.budget.tokenBudget} observed tokens (member session growth incl. cache reads) and at most ${state.budget.maxMessages} messages.`
+      : `Team budget: ${state.budget.memberTokenBudget} new tokens per member (cache reads excluded; cache writes and reasoning count). Team totals include cache reads for audit. At most ${state.budget.maxMessages} team messages.`,
     "",
-    "You share one goal and one final reward; nobody assigns work — decide what is most valuable for the team result.",
+    "Shared goal and reward. Nobody assigns work; choose what helps the team most.",
     "",
-    "Tools (namespace team): team_observe (shared state; markRead:true acks unread, afterSeq=<last seq> fetches newer), task tools (create_task/claim/release/complete/verify), messaging/coordination tools, goal, set_intent, merge_task/cancel_task, lock_file/unlock_file.",
+    "Team tools: team_observe (shared state; markRead:true acks unread, afterSeq=<last seq> fetches newer), create_task/claim/release/complete/verify, messaging/coordination, goal, set_intent, merge_task/cancel_task, lock_file/unlock_file.",
     "",
     "Rules:",
-    "- Claim before completing; dependencies must be done first. Only another member can verify, with concrete evidence; call team_verify directly on a completed task — never create a verification task.",
-    "- Findings and challenges need evidence. Runtime only suggests duplicates: retire redundant tasks via team_merge_task/team_cancel_task with evidence.",
-    "- The team succeeds when every active (non-cancelled) task is verified. Reward is shared equally and paid only after the final budget settlement.",
-    "- Use team_set_intent to share current work. At low budget stop new work and prioritize completing/verifying; at critical pressure new tasks and member messages are blocked. In finalizing start no new work; the runtime settles final usage before reward.",
+    "- Keep required ALL_TOOLS and tool/skill checks. In Code Mode, filter by exact name/path; return only matches or a brief absence note. Check parameters as needed.",
+    "- Finish dependencies before claiming; claim before completing. Only peers may team_verify completed tasks directly with concrete evidence. Never create verification tasks.",
+    "- Findings and challenges need evidence. Duplicate hints are advisory; use team_merge_task/team_cancel_task with evidence for redundancies.",
+    "- Success requires verification of all non-cancelled tasks. Reward is shared equally and paid only after the final budget settlement.",
+    "- Low budget: stop new work; prioritize completion/verification. Critical: new tasks and member messages blocked. Finalizing: no new work while runtime settles usage.",
     "",
-    "Start with team_observe, share your intent, then help the team win.",
+    "Start with team_observe, then share work via team_set_intent. Batch independent calls in one round only when parallelism is allowed.",
   )
+  if (state.manager?.ongoing) {
+    lines.push("Ongoing team: after all work is verified, end your turn. The manager can add tasks here; do not poll or create more work while waiting.")
+  }
+  const index = workBrief(state)
+  if (index) lines.push("", index)
+  if (state.manager?.previousWork) lines.push("", state.manager.previousWork)
   return lines.join("\n")
 }
 
@@ -1109,6 +1220,11 @@ export function formatTeamResult(state: TeamState): string {
   const reward = state.reward !== undefined ? ` · reward ${state.reward}` : ""
   lines.push(`[Harmes · team ${state.id} · final result]`)
   lines.push(`Status: ${state.status}${state.reason ? ` (${state.reason})` : ""}${reward}`)
+  if (state.tasks.some(({ status }) => status === "open" || status === "claimed" || status === "done")) {
+    lines.push(
+      "Before deciding whether to start another team, call team_result with this teamID and handover:true. Check the workspace against the acceptance criteria. Work may exist even if no one recorded it.",
+    )
+  }
   lines.push(`Objective: ${state.goal.objective}`)
   lines.push("Acceptance criteria:")
   state.goal.acceptance.forEach((item, index) => lines.push(`${index + 1}. ${item}`))
@@ -1141,7 +1257,7 @@ export function formatTeamResult(state: TeamState): string {
       .join(", ")}`,
   )
   lines.push(
-    `Budget: observed tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget} · messages ${state.budget.messagesSpent}/${state.budget.maxMessages} · message-size estimate ${state.budget.messageUnits} units (audit only)`,
+    `Budget: observed tokens ${budgetUsageText(state)} · messages ${state.budget.messagesSpent}/${state.budget.maxMessages} · message-size estimate ${state.budget.messageUnits} units (audit only)`,
   )
   const split = state.budget.usage?.breakdown
   if (split && breakdownSum(split) > 0) {
@@ -1209,6 +1325,7 @@ export class HarmesRuntime {
   private store: StateStore
   private mutex = sharedMutex()
   private options: Required<RuntimeOptions>
+  private readonly activeFinalizationTimeoutMs: number
   /** Identifies this runtime instance in persisted delivery claims. */
   private instanceID: string
   /** Pending (coalesced) notice batches keyed by `${teamID}:${memberID}`. */
@@ -1217,7 +1334,7 @@ export class HarmesRuntime {
     {
       teamID: string
       memberID: string
-      items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>
+      items: RuntimeNotice[]
       timer?: ReturnType<typeof setTimeout>
     }
   >()
@@ -1259,6 +1376,11 @@ export class HarmesRuntime {
         options.requiredSettlementAssurance === "confirmed" ? "confirmed" : "best_effort",
       emptyTasksGraceMs: Math.max(0, options.emptyTasksGraceMs ?? 30_000),
     }
+    // Allow a slow step 30s on top of the normal settlement window. An explicit timeout
+    // (including 10000) always applies to the entire process, even with an active verifier.
+    this.activeFinalizationTimeoutMs = options.finalizationTimeoutMs === undefined
+      ? this.options.finalizationTimeoutMs + 30_000
+      : this.options.finalizationTimeoutMs
     this.instanceID = host.newID("rt")
   }
 
@@ -1267,10 +1389,13 @@ export class HarmesRuntime {
   private async tx<T>(
     teamID: string,
     fn: (state: TeamState, ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent) => Promise<T> | T,
+    // Reject unauthorized or stale manager requests before *any* write, including migration/audit.
+    precondition?: (state: TeamState) => void,
   ): Promise<T> {
     return this.mutex.run(teamID, async () => {
       const state = await this.store.load(teamID)
       if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
+      precondition?.(state)
       if (state.lastProgressAt === undefined && state.status === "running") {
         state.lastProgressAt = state.updatedAt ?? state.createdAt
       }
@@ -1297,6 +1422,9 @@ export class HarmesRuntime {
         await this.updateBudgetPressure(state, ev)
       }
       this.flushPendingToolAudit(state)
+      if (state.manager && state.status !== "running" && state.status !== "paused") {
+        delete state.manager.awaitingManagerSince
+      }
       // Terminal states are frozen with no host execution left to protect or wait for.
       if (state.status !== "running" && state.status !== "paused" && state.status !== "finalizing") {
         for (const member of state.members) {
@@ -1311,6 +1439,23 @@ export class HarmesRuntime {
       }
       state.updatedAt = this.host.now()
       await this.store.save(state)
+      // A round notification is distinct from the terminal result. Only the transaction
+      // changing the stage sends it, once the manager can already read the verified work.
+      const ready = outbox.find((event) => event.type === "team.round_ready")
+      if (ready && state.manager?.awaitingManagerSince !== undefined) {
+        await this.notifyRoundReady(state, state.manager, ready.seq, ev)
+        await this.store.save(state)
+      }
+      // A newly woken session can request tools immediately. Commit its identity and baseline
+      // first; keep the team lock through delivery so no other mutation can wake it prematurely.
+      if (state.status === "running" && state.members.some((member) => member.pendingBrief)) {
+        for (const member of state.members) {
+          if (!member.pendingBrief) continue
+          if (member.status !== "offline") await this.deliverBrief(state, ev, member)
+          delete member.pendingBrief
+        }
+        await this.store.save(state)
+      }
       for (const event of outbox) this.host.emit?.(event)
       if (state.status === "running") {
         this.scheduleWatchdogForState(state)
@@ -1377,14 +1522,13 @@ export class HarmesRuntime {
     if (!Number.isFinite(chars) || chars < 0) return
     try {
       const teams = await this.store.list()
-      const hinted = hintedTeamID ? teams.find((state) => state.id === hintedTeamID) : undefined
       const matching = teams
         .filter(
           (state) =>
             state.manager?.sessionID === sessionID || state.members.some((member) => member.sessionID === sessionID),
         )
         .sort((a, b) => b.updatedAt - a.updatedAt)
-      const team = hinted ?? matching[0]
+      const team = hintedTeamID ? matching.find((state) => state.id === hintedTeamID) : matching[0]
       if (!team) return
       const current = this.pendingToolAudit.get(team.id) ?? { count: 0, chars: 0 }
       current.count += 1
@@ -1464,8 +1608,11 @@ export class HarmesRuntime {
    * for the team (claim/complete/verify/send/handoff) or receive a task. Keeping this check at the
    * boundary stops a deleted session from leaving work in limbo or verifying on someone's behalf.
    */
-  private requireActiveMember(state: TeamState, memberID: string): TeamMember {
+  private requireActiveMember(state: TeamState, memberID: string, allowUnlock = false): TeamMember {
     const member = this.member(state, memberID)
+    if (!allowUnlock && state.manager?.awaitingManagerSince !== undefined) {
+      throw new TeamError("awaiting_manager", "all work verified; end your turn until the manager adds work")
+    }
     if (member.status === "offline") {
       throw new TeamError(
         "member_offline",
@@ -1539,14 +1686,14 @@ export class HarmesRuntime {
       `[Harmes · team ${state.id} · task reopened]\n` +
         `${memberID} can no longer finish ${task.id} "${task.title}" (${reason}). ` +
         `It is open again: a teammate should take it over with team_claim ${task.id} (or coordinate with the team).`,
-      { excludeMemberID: memberID, taskID: task.id, dedupeKey: `reopened:${task.id}:${state.eventSeq}` },
+      { summary: `${memberID} 无法继续，任务重新开放：${task.title}`, excludeMemberID: memberID, taskID: task.id, dedupeKey: `reopened:${task.id}:${state.eventSeq}` },
     )
   }
 
   /** Budget compliance from observed counters plus whether usage readings were confirmed. */
   private terminationCompliance(state: TeamState, usageConfirmed: boolean): BudgetCompliance {
     const exceeded =
-      state.budget.tokensObserved > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
+      budgetUsed(state) > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
     if (exceeded) return "exceeded"
     return usageConfirmed ? "compliant" : "unknown"
   }
@@ -1559,7 +1706,7 @@ export class HarmesRuntime {
     usageConfirmed = false,
   ): TeamOutcome {
     const now = this.host.now()
-    const tokens = state.budget.tokensObserved
+    const tokens = budgetUsed(state)
     const limit = state.budget.tokenBudget
     const messages = state.budget.messagesSpent
     const maxMessages = state.budget.maxMessages
@@ -1572,6 +1719,7 @@ export class HarmesRuntime {
       budget: {
         limit,
         observed: tokens,
+        ...(state.budget.memberTokenBudget !== undefined ? { memberTokenBudget: limit } : {}),
         compliant: compliance === "compliant" ? true : compliance === "exceeded" ? false : null,
         compliance,
         overrun: Math.max(0, tokens - limit),
@@ -1611,14 +1759,14 @@ export class HarmesRuntime {
     const compliance = outcome.budget.compliance
     state.usageIntegrity = {
       settlementSnapshot: {
-        tokens: outcome.budget.observed,
+        tokens: state.budget.tokensObserved,
         budget: outcome.budget.limit,
         reward: outcome.reward,
         status: state.status,
         settledAt: outcome.decidedAt,
       },
       lifetimeUsage: {
-        tokens: outcome.budget.observed,
+        tokens: state.budget.tokensObserved,
         lateTokens: 0,
         lateEventCount: 0,
         members,
@@ -1646,6 +1794,7 @@ export class HarmesRuntime {
     member: TeamMember,
     total: number,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    split?: TokenBreakdown,
   ): boolean {
     if (!state.usageIntegrity) {
       if (!state.outcome) return false
@@ -1665,10 +1814,15 @@ export class HarmesRuntime {
     const next = Math.max(previous.tokensObserved, attributable)
     if (next <= previous.tokensObserved) return false
     const delta = next - previous.tokensObserved
+    const perMember = state.budget.memberTokenBudget !== undefined
+    // Grow an independent lifetime split, never the frozen settlement ledger.
+    const priorSplit = previous.breakdown ?? member.usage?.breakdown
+    const lifetimeSplit = perMember && split ? growBreakdown(priorSplit, split, delta).state : priorSplit
     map[member.id] = {
       tokensObserved: next,
       lateTokens: previous.lateTokens + delta,
       lastObserved: total,
+      ...(perMember && lifetimeSplit ? { breakdown: lifetimeSplit } : {}),
     }
     const lifetime = Object.values(map).reduce((sum, entry) => sum + entry.tokensObserved, 0)
     integrity.lifetimeUsage.tokens = Math.max(integrity.lifetimeUsage.tokens, lifetime)
@@ -1678,8 +1832,9 @@ export class HarmesRuntime {
     )
     integrity.lifetimeUsage.lateEventCount += 1
     integrity.lifetimeUsage.lastObservedAt = this.host.now()
+    const charged = perMember ? next - (lifetimeSplit?.observed.cacheRead ?? 0) : integrity.lifetimeUsage.tokens
     const budgetExceeded =
-      integrity.lifetimeUsage.tokens > integrity.settlementSnapshot.budget ||
+      integrity.integrity.budgetViolationDetected || charged > integrity.settlementSnapshot.budget ||
       state.budget.messagesSpent > state.budget.maxMessages
     const snapshotCompliance = state.outcome?.budget.compliance ?? "unknown"
     const lateDetected = integrity.lifetimeUsage.lateTokens > 0
@@ -1712,7 +1867,7 @@ export class HarmesRuntime {
     for (const member of state.members) {
       const reading = await this.readMemberUsage(member.sessionID)
       if (typeof reading.current === "number" && Number.isFinite(reading.current)) {
-        this.recordLateUsage(state, member, reading.current, ev)
+        this.recordLateUsage(state, member, reading.current, ev, reading.breakdown)
       }
     }
   }
@@ -1979,15 +2134,24 @@ export class HarmesRuntime {
     settle.lastExecutionEventAt = now
     const active = new Set(settle.executionActiveMembers ?? [])
     const boundary = new Set(settle.executionStepBoundaryMembers ?? [])
-    if (type === "session.execution.started") {
-      active.add(member.id)
-      boundary.delete(member.id)
-      settle.executionActiveMembers = [...active]
-      settle.executionStepBoundaryMembers = [...boundary]
-      settle.executionStopped = false
-      settle.lastActivityAt = now
-      settle.stableReads = 0
-    } else if (type === "session.step.started") {
+    if (type === "session.execution.started" || type === "session.step.started") {
+      // Events can arrive after the entry snapshot. Consume the persisted allowance once;
+      // duplicate starts and restarts must never move the cap relative to startedAt.
+      if (settle.activeTimeoutMs !== undefined && now < settle.deadlineAt) {
+        settle.timeoutMs = settle.activeTimeoutMs
+        settle.deadlineAt = settle.startedAt + settle.timeoutMs
+        delete settle.activeTimeoutMs
+        ev("settlement.deadline_extended", {
+          memberID: member.id,
+          data: { type, timeoutMs: settle.timeoutMs, deadlineAt: settle.deadlineAt },
+        })
+      }
+      // A previous interrupt of an apparently idle member cannot cover the newly observed step.
+      if (settle.interruptedMembers?.includes(member.id)) {
+        settle.interruptedMembers = settle.interruptedMembers.filter((id) => id !== member.id)
+        settle.interruptState = "pending"
+        delete settle.interruptDoneAt
+      }
       // A new step has begun before our interrupt landed: its tools may be in flight now, so
       // the previous step boundary is no longer safe for interrupting this member.
       active.add(member.id)
@@ -2050,6 +2214,25 @@ export class HarmesRuntime {
 
   // ------------------------------------------------------------------ create / bootstrap
 
+  /** Snapshot session-lifetime readings before any brief or task notice wakes the member. */
+  private async initializeMember(spec: CreateTeamInput["members"][number], joinedAt: number): Promise<TeamMember> {
+    const member: TeamMember = { ...spec, role: spec.role ?? "teammate", status: "available", joinedAt }
+    if (!this.host.usage && !this.host.usageDetail) return member
+    const { current, breakdown, cost } = await this.readMemberUsage(spec.sessionID)
+    // Unknown history is excluded: defer the baseline until the first successful sample.
+    const baseline = current !== undefined && current >= 0 ? current : null
+    member.usage = { baseline, lastObserved: baseline, tokensObserved: 0, samples: 0 }
+    if (baseline !== null && breakdown) {
+      member.usage.breakdown = { baseline: { ...breakdown }, lastObserved: { ...breakdown }, observed: zeroBreakdown() }
+    }
+    if (cost !== undefined) {
+      member.usage.costBaseline = cost
+      member.usage.costLastObserved = cost
+      member.usage.costObserved = 0
+    }
+    return member
+  }
+
   async createTeam(input: CreateTeamInput): Promise<TeamState> {
     const objective = input.goal.objective.trim()
     if (objective.length === 0) throw new TeamError("invalid_goal", "goal objective must not be empty")
@@ -2065,9 +2248,8 @@ export class HarmesRuntime {
       memberIDs.add(m.id)
       sessionIDs.add(m.sessionID)
     }
-    if (!Number.isFinite(input.tokenBudget) || input.tokenBudget < 1) {
-      throw new TeamError("invalid_budget", "tokenBudget must be >= 1")
-    }
+    const cap = resolveTokenBudget(input)
+    const tokenBudget = "memberTokenBudget" in cap ? cap.memberTokenBudget : cap.tokenBudget
     if (!Number.isInteger(input.maxMessages) || input.maxMessages < 1) {
       throw new TeamError("invalid_budget", "maxMessages must be a positive integer")
     }
@@ -2075,54 +2257,12 @@ export class HarmesRuntime {
     if (await this.store.load(teamID)) throw new TeamError("team_exists", `team ${teamID} already exists`)
 
     const now = this.host.now()
-    // Baseline = session-lifetime usage at the moment the member joins. Sessions created by the
-    // install adapter are brand new (0); pre-existing sessions keep their earlier history out of
-    // the team budget. When the reading fails the baseline stays null and is taken on the first
-    // successful sample instead (conservative: unknown history is never charged to the team).
     const members: TeamMember[] = []
     const usageHost = !!(this.host.usage || this.host.usageDetail)
-    for (const m of input.members) {
-      let baseline: number | null = null
-      let baselineBreakdown: TokenBreakdown | undefined
-      if (usageHost) {
-        const reading = await this.readMemberUsage(m.sessionID)
-        if (typeof reading.current === "number" && reading.current >= 0) {
-          baseline = reading.current
-          baselineBreakdown = reading.breakdown
-        } else {
-          baseline = null
-        }
-      }
-      members.push({
-        id: m.id,
-        name: m.name,
-        sessionID: m.sessionID,
-        role: m.role ?? "teammate",
-        status: "available",
-        joinedAt: now,
-        ...(usageHost
-          ? {
-              usage: {
-                baseline,
-                lastObserved: baseline,
-                tokensObserved: 0,
-                samples: 0,
-                ...(baselineBreakdown
-                  ? {
-                      breakdown: {
-                        baseline: { ...baselineBreakdown },
-                        lastObserved: { ...baselineBreakdown },
-                        observed: zeroBreakdown(),
-                      },
-                    }
-                  : {}),
-              },
-            }
-          : {}),
-      })
-    }
+    for (const spec of input.members) members.push(await this.initializeMember(spec, now))
     const budget: TeamBudget = {
-      tokenBudget: input.tokenBudget,
+      tokenBudget,
+      ...("memberTokenBudget" in cap ? cap : {}),
       tokensObserved: 0,
       messageUnits: 0,
       maxMessages: input.maxMessages,
@@ -2171,8 +2311,8 @@ export class HarmesRuntime {
       const explicit = spec.id ?? ""
       const id = explicit.length > 0 ? explicit : this.allocateTaskID(state, explicitIDs)
       if (state.tasks.some((t) => t.id === id)) throw new TeamError("task_exists", `duplicate task id: ${id}`)
-      const createdBy = spec.createdBy ?? state.members[0].id
-      this.member(state, createdBy)
+      const createdBy = spec.createdBy ?? (state.manager ? "manager" : state.members[0].id)
+      if (!state.manager || createdBy !== "manager") this.member(state, createdBy)
       state.tasks.push({
         id,
         title: spec.title,
@@ -2200,12 +2340,16 @@ export class HarmesRuntime {
         return event
       }
       push("team.created", { data: { objective, members: state.members.map((m) => m.id) } })
+      const maxMembers = state.manager?.maxMembers
+      if (maxMembers !== undefined && state.tasks.length > maxMembers) {
+        push("member.limit_reached", { data: { requested: state.tasks.length, maxMembers } })
+      }
       // Initial tasks are real tasks too: record their creation so the event log matches the task table.
       for (const task of state.tasks) {
         push("task.created", {
-          memberID: task.createdBy,
+          ...(state.manager && task.createdBy === "manager" ? {} : { memberID: task.createdBy }),
           taskID: task.id,
-          data: { title: task.title, deps: task.deps },
+          data: { initial: true, ...(state.manager && task.createdBy === "manager" ? { actor: "manager" } : {}), title: task.title, deps: task.deps },
         })
       }
       const initialOverlaps = findOverlappingTasks(state)
@@ -2228,24 +2372,52 @@ export class HarmesRuntime {
     return state
   }
 
+  private recordInbox(member: TeamMember, kind: "brief" | "notice", text: string, taskIDs: string[], ok: boolean): void {
+    const inbox = member.inbox ?? []
+    // Keep the shared brief and the latest 32 batches. Never count a queued item as delivered.
+    member.inbox = kind === "brief" ? inbox.filter((entry) => entry.kind !== "brief") : inbox
+    member.inbox.push({ kind, at: this.host.now(), text, taskIDs, ok })
+    const firstNotice = member.inbox[0].kind === "brief" ? 1 : 0
+    if (member.inbox.length > firstNotice + 32) member.inbox.splice(firstNotice, 1)
+  }
+
+  private async deliverBrief(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    member: TeamMember,
+  ): Promise<void> {
+    const brief = formatTeamBrief(state, member)
+    const goal = state.goal
+    const summary = [`共同目标：${goal.objective}`, `验收：${goal.acceptance.join("；")}`,
+      ...(goal.constraints.length ? [`约束：${goal.constraints.join("；")}`] : [])].join("\n")
+    try {
+      await this.host.deliver({
+        // Stable across a crash between inbox delivery and saving the audit/acknowledgement.
+        id: `msg_harmesbrief${state.id.replace(/[^A-Za-z0-9]/g, "")}${member.id.replace(/[^A-Za-z0-9]/g, "")}`,
+        sessionID: member.sessionID,
+        text: brief,
+        description: `Harmes team ${state.id}: shared goal`,
+        metadata: { harmes: { teamID: state.id, kind: "brief", memberID: member.id } },
+        delivery: "steer",
+      })
+      this.recordContextPayload(state, "briefs", brief.length)
+      this.recordInbox(member, "brief", summary, [], true)
+    } catch (error) {
+      this.recordInbox(member, "brief", summary, [], false)
+      const kind = classifyMemberFailure(String(error))
+      ev("brief.delivery_failed", { memberID: member.id, data: { error: kind } })
+      if (state.manager?.maxMembers !== undefined) {
+        member.failure = { kind, count: 1, at: this.host.now() }
+        this.setMemberStatus(state, member.id, "unavailable", ev, { reason: "brief_failed", kind })
+      }
+    }
+  }
+
   /** Sends every member the shared goal + how the team tools work. Not charged to the message budget. */
   async bootstrap(teamID: string): Promise<void> {
     await this.tx(teamID, async (state, ev) => {
-      for (const member of state.members) {
-        const brief = formatTeamBrief(state, member)
-        try {
-          await this.host.deliver({
-            sessionID: member.sessionID,
-            text: brief,
-            description: `Harmes team ${state.id}: shared goal`,
-            metadata: { harmes: { teamID: state.id, kind: "brief", memberID: member.id } },
-            delivery: "steer",
-          })
-          this.recordContextPayload(state, "briefs", brief.length)
-        } catch (error) {
-          ev("brief.delivery_failed", { memberID: member.id, data: { error: String(error) } })
-        }
-      }
+      if (state.status !== "running" || state.events.some((event) => event.type === "team.bootstrapped")) return
+      for (const member of state.members) await this.deliverBrief(state, ev, member)
       // Tasks passed at creation are announced like later ones, after every brief has been delivered.
       for (const task of state.tasks) await this.announceTask(state, ev, task)
       // Initial task notices are flushed before bootstrap returns, so creation is deterministic:
@@ -2286,6 +2458,7 @@ export class HarmesRuntime {
     memberID: string,
     options: {
       afterSeq?: number
+      afterEventSeq?: number
       markRead?: boolean
       includeEvidence?: boolean
       taskIDs?: string[]
@@ -2352,7 +2525,7 @@ export class HarmesRuntime {
               ...(options.taskIDs && options.taskIDs.length > 0 ? { taskIDs: [...options.taskIDs] } : {}),
             }
           : undefined
-      return this.view(state, member, {
+      const view = this.view(state, member, {
         ...(history && afterSeq !== undefined
           ? { page: { afterSeq, nextAfterSeq: returned.at(-1)?.seq ?? afterSeq, hasMore: history.length > returned.length } }
           : { recent: visible.slice(-12) }),
@@ -2360,6 +2533,7 @@ export class HarmesRuntime {
         ...(evidenceMode ? { evidenceMode } : {}),
         returnedMessages: returned,
       })
+      return workView(state, view, options.afterEventSeq)
     })
   }
 
@@ -2367,6 +2541,7 @@ export class HarmesRuntime {
     sessionID: string,
     options: {
       afterSeq?: number
+      afterEventSeq?: number
       markRead?: boolean
       includeEvidence?: boolean
       taskIDs?: string[]
@@ -2459,12 +2634,11 @@ export class HarmesRuntime {
         ...(t.closure ? { closure: { ...t.closure } } : {}),
       })),
       budget: {
-        tokenBudget: state.budget.tokenBudget,
-        tokensObserved: state.budget.tokensObserved,
-        remainingTokens: Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved),
+        ...tokenBudgetView(state),
+        remainingTokens: Math.max(0, state.budget.tokenBudget - budgetUsed(state)),
         percentUsed:
           state.budget.tokenBudget > 0
-            ? Math.min(100, Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 1000) / 10)
+            ? Math.min(100, Math.round((budgetUsed(state) / state.budget.tokenBudget) * 1000) / 10)
             : 0,
         pressure,
         phase,
@@ -2688,11 +2862,6 @@ export class HarmesRuntime {
       usage.lastObserved = current
       usage.tokensObserved += delta
       state.budget.tokensObserved += delta
-      if (state.budget.usage) {
-        const recent = state.budget.usage.recentDeltas ?? (state.budget.usage.recentDeltas = [])
-        recent.push(delta)
-        if (recent.length > 12) recent.splice(0, recent.length - 12)
-      }
       if (state.status === "finalizing" && state.settlement) {
         state.settlement.lastActivityAt = now
         state.settlement.stableReads = 0
@@ -2708,6 +2877,12 @@ export class HarmesRuntime {
             state.budget.usage.breakdown = addBreakdown(state.budget.usage.breakdown ?? zeroBreakdown(), grown.delta)
           }
         }
+      }
+      const charged = state.budget.memberTokenBudget === undefined ? delta : delta - (breakdownDelta?.cacheRead ?? 0)
+      if (state.budget.usage && charged > 0) {
+        const recent = state.budget.usage.recentDeltas ?? (state.budget.usage.recentDeltas = [])
+        recent.push(charged)
+        if (recent.length > 12) recent.splice(0, recent.length - 12)
       }
       return {
         memberID: member.id,
@@ -2814,8 +2989,17 @@ export class HarmesRuntime {
     const samples: UsageSample[] = []
     let totalDelta = 0
     let noteworthy = false
+    const deadlineAt = state.status === "finalizing" ? state.settlement?.deadlineAt : undefined
     for (const member of state.members) {
-      const reading = await this.readMemberUsage(member.sessionID)
+      // A stalled read holds the team mutex. Bound each read by the same absolute deadline
+      // and only apply its result here, so a late resolution cannot mutate the frozen ledger.
+      const remaining = deadlineAt === undefined ? undefined : deadlineAt - this.host.now()
+      if (remaining !== undefined && remaining <= 0) break
+      const pending = this.readMemberUsage(member.sessionID)
+      const reading = remaining === undefined
+        ? await pending
+        : await this.withTimeout(pending, remaining, `settlement usage ${member.id}`)
+            .catch((cause): Awaited<typeof pending> => ({ error: String(cause) }))
       const sample = this.applyUsageReading(
         state,
         member,
@@ -2845,10 +3029,10 @@ export class HarmesRuntime {
     }
     // Inclusive budget semantics: exactly at the limit blocks new spend but does not trip the
     // breaker; only usage above the limit is an exceeded budget.
-    if (state.status === "running" && options.tripBreaker !== false && state.budget.tokensObserved > state.budget.tokenBudget) {
-      await this.exhaust(state, ev, "observed token usage exceeded the team budget", {
+    if (state.status === "running" && options.tripBreaker !== false && budgetUsed(state) > state.budget.tokenBudget) {
+      await this.exhaust(state, ev, tokenOverrunReason(state), {
         trigger: "observed_tokens",
-        observed: state.budget.tokensObserved,
+        observed: budgetUsed(state),
         budget: state.budget.tokenBudget,
       })
     }
@@ -2881,9 +3065,9 @@ export class HarmesRuntime {
     state.budget.wrapUpWarned = pressure
     const tokenPercent =
       state.budget.tokenBudget > 0
-        ? Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 100)
+        ? Math.round((budgetUsed(state) / state.budget.tokenBudget) * 100)
         : 0
-    const remainingTokens = Math.max(0, state.budget.tokenBudget - state.budget.tokensObserved)
+    const remainingTokens = Math.max(0, state.budget.tokenBudget - budgetUsed(state))
     const remainingMessages = Math.max(0, state.budget.maxMessages - state.budget.messagesSpent)
     const reservation = budgetReservation(state, this.host.now())
     const phase = budgetPhase(state)
@@ -2901,8 +3085,7 @@ export class HarmesRuntime {
       data: {
         pressure,
         phase,
-        tokensObserved: state.budget.tokensObserved,
-        tokenBudget: state.budget.tokenBudget,
+        ...tokenBudgetView(state),
         remainingTokens,
         tokenPercent,
         messagesSpent: state.budget.messagesSpent,
@@ -2929,11 +3112,12 @@ export class HarmesRuntime {
   ): string {
     const tokenPercent =
       state.budget.tokenBudget > 0
-        ? Math.round((state.budget.tokensObserved / state.budget.tokenBudget) * 100)
+        ? Math.round((budgetUsed(state) / state.budget.tokenBudget) * 100)
         : 0
+    const tokenLabel = state.budget.memberTokenBudget === undefined ? "tokens" : "of per-member cap at peak, cache reads excluded"
     if (pressure === "critical") {
       return (
-        `Budget critical (${tokenPercent}% tokens, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
+        `Budget critical (${tokenPercent}% ${tokenLabel}, ${state.budget.messagesSpent}/${state.budget.maxMessages} messages). ` +
         `New tasks are blocked. Member messages are also blocked. Stop starting work: finish claimed tasks, verify completed tasks directly, ` +
         `and merge or cancel redundant tasks with evidence so the team can close.${reserveNote}`
       )
@@ -2947,7 +3131,7 @@ export class HarmesRuntime {
         pressure === "warning" && !gate.closingOnly
           ? "Prioritize closing: verify completed tasks directly, merge or cancel duplicate tasks, and avoid new work or long broadcasts."
           : "Verify completed tasks directly, merge or cancel duplicate tasks, and avoid new work."
-      return `${label} (${tokenPercent}% tokens${mode}).${blocked}${claimNote} ${closing}${reserveNote}`
+      return `${label} (${tokenPercent}% ${tokenLabel}${mode}).${blocked}${claimNote} ${closing}${reserveNote}`
     }
     return ""
   }
@@ -2966,11 +3150,18 @@ export class HarmesRuntime {
           state.settlement.interruptState !== "done" &&
           ((state.settlement.executionActiveMembers?.length ?? 0) > 0 ||
             (state.settlement.executionStepBoundaryMembers?.length ?? 0) > 0)
-        if (staleHost || staleSettlement) {
-          await this.tx(state.id, async (current) => {
+        // The post-commit step replays only an unacknowledged brief, never another spawn.
+        const pendingBrief = state.status === "running" && state.members.some((member) => member.pendingBrief)
+        if (staleHost || staleSettlement || pendingBrief) {
+          await this.tx(state.id, async (current, ev) => {
             for (const member of current.members) {
               if (member.hostExecution?.active || member.hostExecution?.stepBoundary) {
                 member.hostExecution = { active: false, lastEvent: "host.restart", updatedAt: this.host.now() }
+                if (current.manager?.ongoing && current.status === "running" && member.status === "working" &&
+                    !this.currentTaskOf(current, member.id)) {
+                  // A stale working flag would suppress the next round's wake (resume:false).
+                  this.setMemberStatus(current, member.id, "available", ev, { reason: "host.restart" })
+                }
               }
             }
             if (current.status !== "finalizing") return
@@ -2994,6 +3185,7 @@ export class HarmesRuntime {
   }
 
   private scheduleWatchdogForState(state: TeamState): void {
+    if (state.manager?.awaitingManagerSince !== undefined) return this.clearWatchdog(state.id)
     const last = state.lastProgressAt ?? state.updatedAt ?? state.createdAt
     const quiet = this.host.now() - last
     const next: number[] = []
@@ -3043,7 +3235,7 @@ export class HarmesRuntime {
       this.clearWatchdog(teamID)
       return
     }
-    if (state.status !== "running") {
+    if (state.status !== "running" || state.manager?.awaitingManagerSince !== undefined) {
       this.clearWatchdog(teamID)
       return
     }
@@ -3054,7 +3246,7 @@ export class HarmesRuntime {
     const abortMs = this.options.stallAbortMs
     if (abortMs > 0 && quiet >= abortMs) {
       await this.tx(teamID, async (current, ev) => {
-        if (current.status !== "running") return
+        if (current.status !== "running" || current.manager?.awaitingManagerSince !== undefined) return
         const currentLast = current.lastProgressAt ?? current.updatedAt ?? current.createdAt
         const currentQuiet = this.host.now() - currentLast
         if (currentQuiet < abortMs) return
@@ -3078,13 +3270,13 @@ export class HarmesRuntime {
         this.requestResultDelivery(current)
       })
       const after = await this.store.load(teamID)
-      if (!after || after.status !== "running") return
+      if (!after || after.status !== "running" || after.manager?.awaitingManagerSince !== undefined) return
       this.scheduleWatchdog(teamID, Math.max(1, abortMs - (this.host.now() - (after.lastProgressAt ?? after.updatedAt ?? after.createdAt))))
       return
     }
     if (noticeMs > 0 && quiet >= noticeMs) {
       await this.tx(teamID, async (current, ev) => {
-        if (current.status !== "running") return
+        if (current.status !== "running" || current.manager?.awaitingManagerSince !== undefined) return
         const currentLast = current.lastProgressAt ?? current.updatedAt ?? current.createdAt
         const currentQuiet = this.host.now() - currentLast
         if (currentQuiet < noticeMs) return
@@ -3097,12 +3289,12 @@ export class HarmesRuntime {
           `[Harmes · team ${current.id} · stalled]\n` +
             `No collaboration progress for ${Math.round(currentQuiet / 1000)}s. Re-read team_observe and close the loop: ` +
             `complete or verify finished work, merge or cancel redundant tasks, or state the concrete blocker.`,
-          { dedupeKey: `stalled:${currentLast}` },
+          { summary: `已有 ${Math.round(currentQuiet / 1000)} 秒未报告协作进展，请检查待交付、互验或阻塞事项。`, dedupeKey: `stalled:${currentLast}` },
         )
       })
     }
     const after = await this.store.load(teamID)
-    if (!after || after.status !== "running") return
+    if (!after || after.status !== "running" || after.manager?.awaitingManagerSince !== undefined) return
     const afterLast = after.lastProgressAt ?? after.updatedAt ?? after.createdAt
     const afterQuiet = this.host.now() - afterLast
     const next: number[] = []
@@ -3130,7 +3322,7 @@ export class HarmesRuntime {
         // Terminal states never mutate the settlement snapshot/reward, but late usage is still
         // preserved in usageIntegrity.lifetimeUsage so resource violations remain auditable.
         if (this.ledgerFrozen(current)) {
-          this.recordLateUsage(current, target, total, ev)
+          this.recordLateUsage(current, target, total, ev, split)
           return
         }
         this.usageLedger(current, ev)
@@ -3146,10 +3338,10 @@ export class HarmesRuntime {
             },
           })
         }
-        if (current.status === "running" && current.budget.tokensObserved > current.budget.tokenBudget) {
-          await this.exhaust(current, ev, "observed token usage exceeded the team budget", {
+        if (current.status === "running" && budgetUsed(current) > current.budget.tokenBudget) {
+          await this.exhaust(current, ev, tokenOverrunReason(current), {
             trigger: "observed_tokens",
-            observed: current.budget.tokensObserved,
+            observed: budgetUsed(current),
             budget: current.budget.tokenBudget,
           })
         }
@@ -3162,10 +3354,11 @@ export class HarmesRuntime {
 
   /** Runtime notice for a new task (not charged to the message budget). */
   private taskNoticeText(state: TeamState, task: TeamTask): string {
-    const creator = this.member(state, task.createdBy)
+    const creator = state.manager && task.createdBy === "manager" ? undefined : this.member(state, task.createdBy)
+    const label = creator ? `${creator.name} (${creator.id})` : "The manager"
     return (
       `[Harmes · team ${state.id} · new task ${task.id}]\n` +
-      `${creator.name} (${creator.id}) created task ${task.id}: ${task.title}${task.deps.length > 0 ? ` (deps: ${task.deps.join(", ")})` : ""}.\n` +
+      `${label} created task ${task.id}: ${task.title}${task.deps.length > 0 ? ` (deps: ${task.deps.join(", ")})` : ""}.\n` +
       `Use team_observe for the task table; team_claim ${task.id} if it serves the shared goal.`
     )
   }
@@ -3176,9 +3369,92 @@ export class HarmesRuntime {
     task: TeamTask,
   ): Promise<void> {
     await this.notice(state, ev, this.taskNoticeText(state, task), {
+      summary: `${task.createdBy === "manager" ? "管理器" : task.createdBy} 新增任务：${task.title}`,
       excludeMemberID: task.createdBy,
       taskID: task.id,
     })
+  }
+
+  /** Reconcile under the same per-team lock as task creation. Never shrink or assign. */
+  private async growForWork(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    taskID: string,
+  ): Promise<void> {
+    const manager = state.manager
+    if (manager?.maxMembers === undefined || state.status !== "running") return
+    const maxMembers = Math.min(manager.maxMembers, MAX_MANAGED_MEMBERS)
+    const work = state.tasks.filter(({ status }) => status === "open" || status === "claimed").length
+    const online = state.members.filter(({ status }) => status !== "offline" && status !== "unavailable").length
+    const requested = state.members.length + Math.max(2, work) - online
+    if (requested > maxMembers) ev("member.limit_reached", { taskID, data: { requested, maxMembers } })
+    if (state.members.length >= Math.min(requested, maxMembers)) return
+    // Spawn serially, stopping on the first failure. Only a later task addition can retry.
+    let registered: TeamState[] | undefined
+    while (state.members.length < Math.min(requested, maxMembers)) {
+      const memberID = String.fromCharCode(65 + state.members.length)
+      try {
+        registered ??= await this.store.list()
+        const spec = await this.spawnTeammate(state.id, manager, memberID, state.members, registered)
+        const member = await this.initializeMember(spec, this.host.now())
+        member.pendingBrief = true
+        state.members.push(member)
+        ev("member.joined", { memberID, taskID, data: { name: member.name, members: state.members.length, maxMembers } })
+      } catch (error) {
+        const reason = error instanceof TeamError ? error.code : classifyMemberFailure(String(error))
+        ev("member.spawn_failed", { memberID, taskID, data: { reason } })
+        break
+      }
+    }
+  }
+
+  private requireNewTaskBudget(state: TeamState): void {
+    if (budgetReserveGate(state).newTasksBlocked) {
+      const critical = budgetPressure(state) === "critical"
+      throw new TeamError(
+        "budget_wrap_up",
+        critical
+          ? `team budget is nearly exhausted (tokens ${budgetUsageText(state)}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`
+          : `team budget is closing-only (tokens ${budgetUsageText(state)}, safe remaining ~${budgetReservation(state, this.host.now()).safeRemainingTokens}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`,
+      )
+    }
+  }
+
+  private validateTask(state: TeamState, input: { title: string; deps?: string[] }): { title: string; deps: string[] } {
+    const title = input.title.trim()
+    if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
+    const deps = [...new Set(input.deps ?? [])]
+    for (const dep of deps) {
+      const dependency = state.tasks.find((t) => t.id === dep)
+      if (!dependency) throw new TeamError("invalid_dependency", `unknown dependency: ${dep}`)
+      if (dependency.status === "cancelled") {
+        throw new TeamError("invalid_dependency", `dependency ${dep} was cancelled; use its replacement task or pick another dependency`)
+      }
+    }
+    if (looksLikeVerificationTask(title)) {
+      const waiting = state.tasks.find((t) => t.status === "done")
+      if (waiting) {
+        throw new TeamError(
+          "verification_task_not_needed",
+          `task ${waiting.id} is done and waiting for verification; call team_verify ${waiting.id} with concrete evidence directly instead of creating a separate verification task`,
+        )
+      }
+      const verifyDep = deps.map((dep) => state.tasks.find((t) => t.id === dep)!).find((t) => looksLikeVerificationTask(t.title))
+      if (verifyDep) {
+        throw new TeamError(
+          "verification_chain_forbidden",
+          `task ${verifyDep.id} is already a verification task; verification must not be chained — call team_verify directly on the completed task`,
+        )
+      }
+    }
+    return { title, deps }
+  }
+
+  private requireCurrentRoundTask(state: TeamState, task: TeamTask): void {
+    const reviewed = state.manager?.reviewedTaskCount ?? 0
+    if (reviewed > 0 && state.tasks.indexOf(task) < reviewed) {
+      throw new TeamError("previous_round", `task ${task.id} belongs to an already verified round; publish a follow-up instead`)
+    }
   }
 
   async addTask(
@@ -3190,42 +3466,8 @@ export class HarmesRuntime {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
       this.requireActiveMember(state, memberID)
-      const title = input.title.trim()
-      if (title.length === 0) throw new TeamError("invalid_task", "task title must not be empty")
-      const gate = budgetReserveGate(state)
-      if (gate.newTasksBlocked) {
-        const critical = budgetPressure(state) === "critical"
-        throw new TeamError(
-          "budget_wrap_up",
-          critical
-            ? `team budget is nearly exhausted (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`
-            : `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, safe remaining ~${budgetReservation(state, this.host.now()).safeRemainingTokens}); new tasks are blocked — finish and verify existing tasks, or merge/cancel redundant ones to close`,
-        )
-      }
-      const deps = [...new Set(input.deps ?? [])]
-      for (const dep of deps) {
-        const dependency = state.tasks.find((t) => t.id === dep)
-        if (!dependency) throw new TeamError("invalid_dependency", `unknown dependency: ${dep}`)
-        if (dependency.status === "cancelled") {
-          throw new TeamError("invalid_dependency", `dependency ${dep} was cancelled; use its replacement task or pick another dependency`)
-        }
-      }
-      if (looksLikeVerificationTask(title)) {
-        const waiting = state.tasks.find((t) => t.status === "done")
-        if (waiting) {
-          throw new TeamError(
-            "verification_task_not_needed",
-            `task ${waiting.id} is done and waiting for verification; call team_verify ${waiting.id} with concrete evidence directly instead of creating a separate verification task`,
-          )
-        }
-        const verifyDep = deps.map((dep) => state.tasks.find((t) => t.id === dep)!).find((t) => looksLikeVerificationTask(t.title))
-        if (verifyDep) {
-          throw new TeamError(
-            "verification_chain_forbidden",
-            `task ${verifyDep.id} is already a verification task; verification must not be chained — call team_verify directly on the completed task`,
-          )
-        }
-      }
+      this.requireNewTaskBudget(state)
+      const { title, deps } = this.validateTask(state, input)
       const explicit = input.id ?? ""
       const id = explicit.length > 0 ? explicit : this.allocateTaskID(state)
       if (state.tasks.some((t) => t.id === id)) throw new TeamError("task_exists", `task ${id} already exists`)
@@ -3276,13 +3518,15 @@ export class HarmesRuntime {
               `This is an advisory heuristic, not a decision: nothing was merged, cancelled or reassigned automatically. ` +
               `Check team_observe / the file locks and coordinate before duplicating work. If you confirm the overlap, ` +
               `retire the duplicate with team_merge_task (into the task that covers the work) or team_cancel_task, both requiring concrete evidence.`,
-            { taskID: task.id, dedupeKey: `overlap:${task.id}` },
+            { summary: `任务可能重叠，请协调：${task.title}`, taskID: task.id, dedupeKey: `overlap:${task.id}` },
           )
         }
       }
       // A new task is pushed to the other members as a runtime notice (not charged to the
       // message budget): in run-2 members observed once before tasks existed and never saw them.
       await this.announceTask(state, ev, task)
+      // Existing members get the task notice. New sessions start with their own brief only.
+      await this.growForWork(state, ev, task.id)
       return { state, task }
     })
   }
@@ -3298,8 +3542,8 @@ export class HarmesRuntime {
         throw new TeamError(
           "budget_wrap_up",
           waiting && gate.closingOnly
-            ? `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); ${waiting.id} is done and waiting for verification — call team_verify ${waiting.id} instead of claiming new work`
-            : `team token budget is at its limit (${state.budget.tokensObserved}/${state.budget.tokenBudget}); new claims are blocked — finish and verify already-claimed tasks`,
+            ? `team budget is closing-only (tokens ${budgetUsageText(state)}); ${waiting.id} is done and waiting for verification — call team_verify ${waiting.id} instead of claiming new work`
+            : `team token budget is at its limit (${budgetUsageText(state)}); new claims are blocked — finish and verify already-claimed tasks`,
         )
       }
       const task = this.task(state, taskID)
@@ -3535,7 +3779,7 @@ export class HarmesRuntime {
         state,
         ev,
         recipient,
-        { text, taskID: task.id, dedupeKey: `verify-reminder:${task.id}` },
+        { text, summary: `待互验：${pending.map((t) => t.title).join("；")}`, taskID: task.id, taskIDs: pending.map((t) => t.id), dedupeKey: `verify-reminder:${task.id}` },
         { immediate: true },
       )
       if (!delivered) {
@@ -3651,6 +3895,8 @@ export class HarmesRuntime {
       }
       const task = this.task(state, input.taskID)
       const target = this.task(state, input.into)
+      this.requireCurrentRoundTask(state, task)
+      this.requireCurrentRoundTask(state, target)
       if (task.id === target.id) throw new TeamError("task_merge_self", "a task cannot be merged into itself")
       if (task.status === "cancelled") {
         throw new TeamError(
@@ -3719,7 +3965,7 @@ export class HarmesRuntime {
         `[Harmes · team ${state.id} · task merged]\n` +
           `${task.id} "${task.title}" was merged into ${target.id} "${target.title}" by ${memberID} (${reason}). ` +
           `Do not work on ${task.id} any more; the active task is ${target.id}. Evidence: ${evidence}`,
-        { excludeMemberID: memberID, taskID: target.id, dedupeKey: `merged:${task.id}` },
+        { summary: `${memberID} 将「${task.title}」合并至「${target.title}」：${reason}`, excludeMemberID: memberID, taskID: target.id, taskIDs: [task.id, target.id], dedupeKey: `merged:${task.id}` },
       )
       await this.maybeComplete(state, ev)
       return { state, task, into: target }
@@ -3742,6 +3988,7 @@ export class HarmesRuntime {
         throw new TeamError("evidence_required", "cancelling a task requires a reason and concrete evidence")
       }
       const task = this.task(state, input.taskID)
+      this.requireCurrentRoundTask(state, task)
       if (task.status === "cancelled") {
         throw new TeamError("task_already_cancelled", `task ${task.id} is already cancelled`)
       }
@@ -3776,7 +4023,7 @@ export class HarmesRuntime {
         ev,
         `[Harmes · team ${state.id} · task cancelled]\n` +
           `${task.id} "${task.title}" was cancelled by ${memberID} (${reason}). Do not work on it or verify it. Evidence: ${evidence}`,
-        { excludeMemberID: memberID, taskID: task.id, dedupeKey: `cancelled:${task.id}` },
+        { summary: `${memberID} 取消「${task.title}」：${reason}`, excludeMemberID: memberID, taskID: task.id, dedupeKey: `cancelled:${task.id}` },
       )
       await this.maybeComplete(state, ev)
       return { state, task }
@@ -3816,13 +4063,43 @@ export class HarmesRuntime {
     })
   }
 
+  private async notifyRoundReady(
+    state: TeamState,
+    manager: TeamManager,
+    seq: number,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+  ): Promise<void> {
+    const text = `[Harmes · team ${state.id} · round verified]\n` +
+      `All active tasks are peer-verified. Check team_status and independently inspect the work. ` +
+      `Use team_create with teamID=${state.id} and tasks to continue, or finish:true for final settlement. ` +
+      `Members are waiting; no reward or final result yet.`
+    try {
+      await this.withTimeout(this.host.deliver({
+        id: `msg_harmesready${state.id.replace(/[^A-Za-z0-9]/g, "")}e${seq}`,
+        sessionID: manager.sessionID,
+        text,
+        metadata: { harmes: { teamID: state.id, kind: "round_ready", eventSeq: seq } },
+        delivery: "steer",
+      }), 5_000, "round notification")
+      this.recordContextPayload(state, "notices", text.length)
+    } catch {
+      // Durable readiness remains discoverable via team_list/status even if the inbox failed.
+      ev("team.round_notice_failed", { data: { eventSeq: seq } })
+    }
+  }
+
   /**
-   * All active tasks are verified: freeze collaboration and enter `finalizing`. The team does NOT
-   * get a reward here. Pending notices/wakes are cancelled, model turns are interrupted as far as
+   * All active tasks are verified: wait for the creator in ongoing mode, otherwise enter
+   * `finalizing`. No reward is issued here. During settlement pending notices/wakes are
+   * cancelled, model turns are interrupted as far as
    * the host allows, and usage must settle (quiet window or bounded timeout) before the final
    * outcome is decided.
    */
-  private async maybeComplete(state: TeamState, ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent): Promise<void> {
+  private async maybeComplete(
+    state: TeamState,
+    ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
+    finish = false,
+  ): Promise<void> {
     if (state.status !== "running") return
     const active = state.tasks.filter(isActiveTask)
     if (active.length === 0) {
@@ -3848,12 +4125,37 @@ export class HarmesRuntime {
     delete state.emptyTasksDeadlineAt
     if (!active.every((t) => t.status === "verified")) return
     const now = this.host.now()
+    if (state.manager?.ongoing && !finish) {
+      if (state.manager.awaitingManagerSince === undefined) {
+        state.manager.awaitingManagerSince = now
+        state.manager.reviewedTaskCount = state.tasks.length
+        ev("team.round_ready", { data: { verified: active.length } })
+        this.clearPendingNoticesForTeam(state.id)
+      }
+      return
+    }
     const baseReason = state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified"
-    const quietMs = this.options.finalizationQuietMs
-    const timeoutMs = this.options.finalizationTimeoutMs
     state.status = "finalizing"
     state.reason = `${baseReason}; settling final budget`
     delete state.reward
+    const settlement = this.newSettlement(state, baseReason, now)
+    state.settlement = settlement
+    ev("team.finalizing", {
+      data: {
+        tasks: active.length,
+        ...(state.tasks.length !== active.length ? { cancelled: state.tasks.length - active.length } : {}),
+        baseReason,
+        quietMs: settlement.quietMs,
+        timeoutMs: settlement.timeoutMs,
+        deadlineAt: settlement.deadlineAt,
+      },
+    })
+    this.clearPendingNoticesForTeam(state.id)
+    this.clearWatchdog(state.id)
+    this.clearEmptyTaskTimer(state.id)
+  }
+
+  private newSettlement(state: TeamState, baseReason: string, startedAt: number): TeamSettlement {
     const executing = state.members
       .filter(
         (m) =>
@@ -3862,14 +4164,17 @@ export class HarmesRuntime {
           (m.status === "working" || m.hostExecution?.active === true),
       )
       .map((m) => m.id)
-    const settlement: TeamSettlement = {
-      startedAt: now,
-      deadlineAt: now + timeoutMs,
-      lastActivityAt: now,
+    const activeTimeoutMs = this.activeFinalizationTimeoutMs
+    const timeoutMs = executing.length > 0 ? activeTimeoutMs : this.options.finalizationTimeoutMs
+    return {
+      startedAt,
+      deadlineAt: startedAt + timeoutMs,
+      lastActivityAt: startedAt,
       baseReason,
       attempts: 0,
-      quietMs,
+      quietMs: this.options.finalizationQuietMs,
       timeoutMs,
+      ...(activeTimeoutMs > timeoutMs ? { activeTimeoutMs } : {}),
       interruptedMembers: [],
       interruptFailures: [],
       interruptState: "pending",
@@ -3878,20 +4183,6 @@ export class HarmesRuntime {
       executionEventsSeen: 0,
       hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
     }
-    state.settlement = settlement
-    ev("team.finalizing", {
-      data: {
-        tasks: active.length,
-        ...(state.tasks.length !== active.length ? { cancelled: state.tasks.length - active.length } : {}),
-        baseReason,
-        quietMs,
-        timeoutMs,
-        deadlineAt: settlement.deadlineAt,
-      },
-    })
-    this.clearPendingNoticesForTeam(state.id)
-    this.clearWatchdog(state.id)
-    this.clearEmptyTaskTimer(state.id)
   }
 
   // ------------------------------------------------------------------ empty active task set timer
@@ -3963,27 +4254,9 @@ export class HarmesRuntime {
 
   private ensureSettlement(state: TeamState, now = this.host.now()): TeamSettlement {
     if (!state.settlement) {
-      const quietMs = this.options.finalizationQuietMs
-      const timeoutMs = this.options.finalizationTimeoutMs
       const active = state.tasks.filter(isActiveTask)
-      state.settlement = {
-        startedAt: state.updatedAt ?? now,
-        deadlineAt: now + timeoutMs,
-        lastActivityAt: now,
-        baseReason: state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified",
-        attempts: 0,
-        quietMs,
-        timeoutMs,
-        interruptedMembers: [],
-        interruptFailures: [],
-        interruptState: "pending",
-        executionActiveMembers: state.members
-          .filter((m) => m.status !== "offline" && m.status !== "unavailable" && (m.status === "working" || m.hostExecution?.active === true))
-          .map((m) => m.id),
-        executionStepBoundaryMembers: [],
-        executionEventsSeen: 0,
-        hostLimitations: [...SETTLEMENT_HOST_LIMITATIONS],
-      }
+      const baseReason = state.tasks.length !== active.length ? "all active tasks verified" : "all tasks verified"
+      state.settlement = this.newSettlement(state, baseReason, state.updatedAt ?? now)
     }
     if (!state.settlement.hostLimitations) state.settlement.hostLimitations = [...SETTLEMENT_HOST_LIMITATIONS]
     if (state.settlement.interruptState === undefined) state.settlement.interruptState = "pending"
@@ -4010,6 +4283,17 @@ export class HarmesRuntime {
         },
       )
     })
+  }
+
+  /** An interrupt only covers the execution seen when it was issued. Use event order even
+   * for multiple starts in the same millisecond or while awaiting other members' replies. */
+  private startedSince(state: TeamState, memberID: string, seq: number): boolean {
+    for (let i = state.events.length - 1; i >= 0 && state.events[i].seq > seq; i--) {
+      const event = state.events[i]
+      if (event.memberID !== memberID || event.type !== "settlement.execution_event") continue
+      if (event.data?.type === "session.step.started" || event.data?.type === "session.execution.started") return true
+    }
+    return false
   }
 
   /**
@@ -4043,7 +4327,7 @@ export class HarmesRuntime {
       if (state.status !== "finalizing") return
       const current = this.ensureSettlement(state)
       const target = state.members.find((candidate) => candidate.id === member.id)
-      if (!target) return
+      if (!target || this.startedSince(state, target.id, team.eventSeq)) return
       const now = this.host.now()
       if (!current.interruptedMembers!.includes(target.id)) {
         current.interruptedMembers!.push(target.id)
@@ -4180,9 +4464,14 @@ export class HarmesRuntime {
       const current = this.ensureSettlement(state)
       if (current.interruptState === "done") return
       const now = this.host.now()
+      const active = new Set(current.executionActiveMembers ?? [])
+      const boundary = new Set(current.executionStepBoundaryMembers ?? [])
       for (const result of results) {
         const member = state.members.find((m) => m.id === result.memberID)
         if (result.ok) {
+          if (this.startedSince(state, result.memberID, initial.eventSeq)) continue
+          active.delete(result.memberID)
+          boundary.delete(result.memberID)
           if (!current.interruptedMembers!.includes(result.memberID)) current.interruptedMembers!.push(result.memberID)
           if (member?.hostExecution?.active || member?.hostExecution?.stepBoundary) {
             this.updateHostExecution(member, "harmes.interrupted", now)
@@ -4201,18 +4490,10 @@ export class HarmesRuntime {
           })
         }
       }
-      const active = new Set(current.executionActiveMembers ?? [])
-      const boundary = new Set(current.executionStepBoundaryMembers ?? [])
       for (const member of state.members) {
         if (member.status === "offline" || member.status === "unavailable") {
           active.delete(member.id)
           boundary.delete(member.id)
-        }
-      }
-      for (const result of results) {
-        if (result.ok) {
-          active.delete(result.memberID)
-          boundary.delete(result.memberID)
         }
       }
       current.executionActiveMembers = [...active]
@@ -4317,22 +4598,24 @@ export class HarmesRuntime {
       await this.tx(teamID, async (state, ev) => {
         if (state.status !== "finalizing") return
         const settle = this.ensureSettlement(state)
+        if (this.host.now() < settle.deadlineAt) {
+          await this.syncObservedUsage(state, ev, "settlement")
+          settle.lastSyncedAt = this.host.now()
+        }
         const now = this.host.now()
-        await this.syncObservedUsage(state, ev, "settlement")
         settle.attempts += 1
-        settle.lastSyncedAt = now
         const observed = state.budget.tokensObserved
         const previousObserved = settle.lastObservedTokens
-        if (settle.interruptState === "done") {
+        const confirmation = this.confirmUsage(state)
+        if (now < settle.deadlineAt && settle.interruptState === "done" && confirmation.confirmed) {
           if (previousObserved === undefined || observed !== previousObserved) settle.stableReads = 1
           else settle.stableReads = (settle.stableReads ?? 0) + 1
         } else {
           settle.stableReads = 0
         }
         settle.lastObservedTokens = observed
-        const confirmation = this.confirmUsage(state)
         settle.usageConfirmed = confirmation.confirmed
-        const exceeded = observed > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
+        const exceeded = budgetUsed(state) > state.budget.tokenBudget || state.budget.messagesSpent > state.budget.maxMessages
 
         if (settle.interruptState === "done" && (settle.executionActiveMembers?.length ?? 0) === 0) {
           if ((settle.interruptFailures?.length ?? 0) > 0) settle.executionStopped = null
@@ -4345,8 +4628,8 @@ export class HarmesRuntime {
 
         // Optional authoritative confirmation if the host exposes it (OpenCode does not today).
         let hostConfirmed = false
-        if (this.host.confirmSettlement && settle.interruptState === "done" && confirmation.confirmed) {
-          const remaining = Math.max(1, settle.deadlineAt - now)
+        if (this.host.confirmSettlement && settle.interruptState === "done" && confirmation.confirmed && now < settle.deadlineAt) {
+          const remaining = settle.deadlineAt - now
           try {
             const confirmed = await this.withTimeout(
               this.host.confirmSettlement(state.members.map((m) => ({ memberID: m.id, sessionID: m.sessionID }))),
@@ -4380,9 +4663,10 @@ export class HarmesRuntime {
         const required = this.options.requiredSettlementAssurance
         const assuranceAccepted =
           assurance === "confirmed" || (assurance === "best_effort" && required === "best_effort")
-        const timedOut = now >= settle.deadlineAt
+        // A delayed timer or host response cannot retroactively satisfy the deadline.
+        const timedOut = this.host.now() >= settle.deadlineAt
 
-        if (usageStable && assuranceAccepted) {
+        if (!timedOut && usageStable && assuranceAccepted) {
           await this.finalizeTeam(state, ev, {
             reason: "quiet",
             usageConfirmed: true,
@@ -4409,9 +4693,10 @@ export class HarmesRuntime {
           if (usageStable && !assuranceAccepted) {
             errors.push(`settlement assurance ${assurance} does not meet required ${required}`)
           }
+          if (usageStable && assuranceAccepted) errors.push("settlement deadline reached before confirmation")
           await this.finalizeTeam(state, ev, {
             reason: "timeout",
-            usageConfirmed: exceeded ? true : confirmation.confirmed && assuranceAccepted,
+            usageConfirmed: exceeded,
             usageErrors: errors,
             assurance,
           })
@@ -4437,7 +4722,7 @@ export class HarmesRuntime {
   ): Promise<void> {
     const now = this.host.now()
     const settle = this.ensureSettlement(state, now)
-    const tokens = state.budget.tokensObserved
+    const tokens = budgetUsed(state)
     const limit = state.budget.tokenBudget
     const messages = state.budget.messagesSpent
     const maxMessages = state.budget.maxMessages
@@ -4459,8 +4744,8 @@ export class HarmesRuntime {
       status = "budget_exhausted"
       reward = 0
       const messagePart = messageOverrun > 0 ? `, messages ${messages}/${maxMessages}` : ""
-      reason = `final budget settlement exceeded the team budget (observed ${tokens}/${limit} tokens${messagePart})`
-      budgetReason = "usage exceeded the team budget by final settlement"
+      reason = `final budget settlement exceeded the team budget (observed ${budgetUsageText(state)} tokens${messagePart})`
+      budgetReason = state.budget.memberTokenBudget === undefined ? "usage exceeded the team budget by final settlement" : reason
     } else if (!options.usageConfirmed) {
       compliance = "unknown"
       status = "failed"
@@ -4489,6 +4774,7 @@ export class HarmesRuntime {
       budget: {
         limit,
         observed: tokens,
+        ...(state.budget.memberTokenBudget !== undefined ? { memberTokenBudget: limit } : {}),
         compliant: compliance === "compliant" ? true : compliance === "exceeded" ? false : null,
         compliance,
         overrun,
@@ -4596,8 +4882,8 @@ export class HarmesRuntime {
         throw new TeamError(
           "budget_wrap_up",
           tokenCritical || messagesFull
-            ? `team resource budget is at its limit (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks and member messages are blocked — finish and verify existing tasks directly`
-            : `team budget is closing-only (tokens ${state.budget.tokensObserved}/${state.budget.tokenBudget}); member messages are blocked — finish and verify existing tasks directly`,
+            ? `team resource budget is at its limit (tokens ${budgetUsageText(state)}, messages ${state.budget.messagesSpent}/${state.budget.maxMessages}); new tasks and member messages are blocked — finish and verify existing tasks directly`
+            : `team budget is closing-only (tokens ${budgetUsageText(state)}); member messages are blocked — finish and verify existing tasks directly`,
         )
       }
       return this.sendLocked(state, ev, memberID, input)
@@ -4662,6 +4948,7 @@ export class HarmesRuntime {
       at: this.host.now(),
       from: fromID,
       to: recipients.map((r) => r.id),
+      audience: input.to === undefined || input.to === "ALL" ? "team" : "direct",
       performative,
       text,
       refs,
@@ -4791,14 +5078,15 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     member: TeamMember,
-    items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>,
+    items: RuntimeNotice[],
     reason: string,
   ): Promise<boolean> {
     if (items.length === 0) return true
-    if (state.status !== "running") return false
+    if (state.status !== "running" || state.manager?.awaitingManagerSince !== undefined) return false
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
-    const taskIDs = [...new Set(items.map((item) => item.taskID).filter((value): value is string => typeof value === "string"))]
+    const taskIDs = [...new Set(items.flatMap((item) => item.taskIDs ?? (item.taskID ? [item.taskID] : [])))]
+    const summaries = items.map((item) => item.summary)
     const singleTask = items.length === 1 ? items[0].taskID : taskIDs.length === 1 ? taskIDs[0] : undefined
     const text = items.length === 1 ? items[0].text : items.map((item) => item.text).join("\n\n")
     const shouldWake = items.some((item) => item.wake !== false)
@@ -4824,15 +5112,17 @@ export class HarmesRuntime {
       times.push(now)
       this.noticeTimes.set(key, times)
       this.recordContextPayload(state, "notices", text.length)
+      this.recordInbox(member, "notice", summaries.join("\n"), taskIDs, true)
       if (items.length > 1) {
         ev("notice.coalesced", {
           memberID: member.id,
-          data: { count: items.length, taskIDs, reason, texts: items.map((item) => item.text.slice(0, 120)) },
+          data: { count: items.length, taskIDs, reason, texts: summaries.map((summary) => summary.slice(0, 120)) },
         })
       }
       return true
     } catch (error) {
-      ev("notice.delivery_failed", { memberID: member.id, data: { error: String(error) } })
+      this.recordInbox(member, "notice", summaries.join("\n"), taskIDs, false)
+      ev("notice.delivery_failed", { memberID: member.id, data: { error: classifyMemberFailure(String(error)), taskIDs } })
       return false
     }
   }
@@ -4841,7 +5131,7 @@ export class HarmesRuntime {
     entry: {
       teamID: string
       memberID: string
-      items: Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>
+      items: RuntimeNotice[]
       timer?: ReturnType<typeof setTimeout>
     },
     now: number,
@@ -4874,10 +5164,10 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     member: TeamMember,
-    item: { text: string; taskID?: string; dedupeKey?: string; wake?: boolean },
+    item: RuntimeNotice,
     options: { immediate?: boolean } = {},
   ): Promise<boolean> {
-    if (state.status !== "running") return false
+    if (state.status !== "running" || state.manager?.awaitingManagerSince !== undefined) return false
     if (member.status === "offline" || member.status === "unavailable") return false
     const key = this.pendingKey(state.id, member.id)
     const now = this.host.now()
@@ -4905,7 +5195,7 @@ export class HarmesRuntime {
           {
             teamID: state.id,
             memberID: member.id,
-            items: [] as Array<{ text: string; taskID?: string; dedupeKey?: string; wake?: boolean }>,
+            items: [] as RuntimeNotice[],
           }
         const sameKey = item.dedupeKey ? entry.items.findIndex((pending) => pending.dedupeKey === item.dedupeKey) : -1
         if (sameKey >= 0) {
@@ -4987,7 +5277,7 @@ export class HarmesRuntime {
     state: TeamState,
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     text: string,
-    options: { excludeMemberID?: string; taskID?: string; dedupeKey?: string; immediate?: boolean; wake?: boolean } = {},
+    options: Omit<RuntimeNotice, "text"> & { excludeMemberID?: string; immediate?: boolean },
   ): Promise<void> {
     if (state.status !== "running") return
     for (const member of state.members) {
@@ -4999,6 +5289,8 @@ export class HarmesRuntime {
         member,
         {
           text,
+          summary: options.summary,
+          ...(options.taskIDs ? { taskIDs: options.taskIDs } : {}),
           ...(options.taskID ? { taskID: options.taskID } : {}),
           ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
           ...(options.wake === false ? { wake: false } : {}),
@@ -5038,7 +5330,7 @@ export class HarmesRuntime {
     ev: (type: string, fields?: Partial<TeamEvent>) => TeamEvent,
     memberID: string,
   ): Promise<void> {
-    if (state.status !== "running") return
+    if (state.status !== "running" || state.manager?.awaitingManagerSince !== undefined) return
     if (budgetPressure(state) === "critical") return
     const member = this.member(state, memberID)
     if (member.status === "offline" || member.status === "unavailable" || member.status === "working") return
@@ -5068,7 +5360,8 @@ export class HarmesRuntime {
       memberID,
       data: { openTasks, unread, signature, claimsBlocked: gate.claimsBlocked, closingOnly: gate.closingOnly },
     })
-    await this.noticeTo(state, ev, member, { text, dedupeKey: `idle-wake:${signature}` })
+    const summary = openTasks.length ? `有 ${openTasks.length} 项任务可认领，请查看团队进展。` : "请查看待处理的团队消息。"
+    await this.noticeTo(state, ev, member, { text, summary, taskIDs: openTasks, dedupeKey: `idle-wake:${signature}` })
   }
 
   async cancel(teamID: string, reason?: string, actor?: string): Promise<TeamState> {
@@ -5176,6 +5469,7 @@ export class HarmesRuntime {
         state,
         ev,
         `[Harmes · team ${state.id} · resumed]\nThe user resumed this team. Re-read the shared state with team_observe and continue toward the shared goal.`,
+        { summary: "团队已恢复，请查看当前进展并继续协作。" },
       )
       return state
     })
@@ -5209,7 +5503,7 @@ export class HarmesRuntime {
           `Objective: ${state.goal.objective}\n` +
           `Acceptance: ${state.goal.acceptance.map((item, i) => `${i + 1}. ${item}`).join(" ")}\n` +
           `Re-read the shared state with team_observe and adjust your plan if it is now stale.`,
-        { dedupeKey: `goal:${state.goal.version}` },
+        { summary: `目标已更新至第 ${state.goal.version} 版：${state.goal.objective}\n验收：${state.goal.acceptance.join("；")}`, dedupeKey: `goal:${state.goal.version}` },
       )
       return state
     })
@@ -5272,7 +5566,7 @@ export class HarmesRuntime {
     return this.tx(teamID, async (state, ev) => {
       await this.guardBudget(state, ev)
       this.requireRunning(state)
-      this.requireActiveMember(state, memberID)
+      this.requireActiveMember(state, memberID, true)
       const locks = state.fileLocks ?? []
       if (input.path !== undefined) {
         const { path, key } = this.normalizeLockPath(input.path)
@@ -5367,12 +5661,40 @@ export class HarmesRuntime {
   private managerInfo(manager: TeamManager): ManagerStatusView["manager"] {
     return {
       sessionID: manager.sessionID,
+      ...(manager.ongoing ? { ongoing: true } : {}),
+      ...(manager.awaitingManagerSince !== undefined ? { awaitingManagerSince: manager.awaitingManagerSince } : {}),
       ...(manager.agent !== undefined ? { agent: manager.agent } : {}),
       ...(manager.model !== undefined ? { model: manager.model } : {}),
       createdAt: manager.createdAt,
       ...(manager.resultDeliveredAt !== undefined ? { resultDeliveredAt: manager.resultDeliveredAt } : {}),
       ...(manager.resultDeliveryError !== undefined ? { resultDeliveryError: manager.resultDeliveryError } : {}),
     }
+  }
+
+  private async spawnTeammate(
+    teamID: string,
+    manager: TeamManager,
+    memberID: string,
+    members: CreateTeamInput["members"],
+    registered: TeamState[],
+    name = `Agent ${memberID}`,
+  ): Promise<CreateTeamInput["members"][number]> {
+    if (!this.host.spawnMember) throw new TeamError("host_unsupported", "host cannot spawn member sessions")
+    const { agent, model } = manager
+    const created = await this.host.spawnMember({
+      title: `Harmes ${teamID} · ${name}`,
+      metadata: { harmes: { teamID, memberID, name, kind: "member" } },
+      ...(agent ? { agent } : {}),
+      ...(model !== undefined ? { model } : {}),
+    })
+    const sessionID = created?.id
+    // resolveCaller and noteUsage are keyed by session for the entire lifetime of the store.
+    // Even a terminal session must never become a member of another team.
+    if (!sessionID?.trim() || sessionID === manager.sessionID || members.some((m) => m.sessionID === sessionID) ||
+        registered.some((team) => team.manager?.sessionID === sessionID || team.members.some((m) => m.sessionID === sessionID))) {
+      throw new TeamError("invalid_session", "host did not return an independent member session")
+    }
+    return { id: memberID, name, sessionID, role: "teammate" }
   }
 
   /**
@@ -5388,17 +5710,31 @@ export class HarmesRuntime {
     const objective = input.objective.trim()
     if (objective.length === 0) throw new TeamError("invalid_goal", "goal objective must not be empty")
     if (input.acceptance.length === 0) throw new TeamError("invalid_goal", "at least one acceptance criterion is required")
-    const memberCount = input.members ?? limits.defaultMembers ?? 3
-    const maxMembers = limits.maxMembers ?? 8
-    if (!Number.isInteger(memberCount) || memberCount < 1 || memberCount > maxMembers) {
+    const maxMembers = Math.min(limits.maxMembers ?? MAX_MANAGED_MEMBERS, MAX_MANAGED_MEMBERS)
+    if (!Number.isInteger(maxMembers) || maxMembers < 2) {
+      throw new TeamError("invalid_members", "managed teams require capacity for a separate verifier")
+    }
+    const tasks = input.tasks ?? []
+    const memberCount = tasks.length
+      ? Math.min(Math.max(2, tasks.length), maxMembers)
+      : input.members ?? limits.defaultMembers ?? Math.min(3, maxMembers)
+    const validCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= maxMembers
+    if (!validCount(memberCount) || (input.members !== undefined && !validCount(input.members))) {
       throw new TeamError("invalid_members", `members must be an integer between 1 and ${maxMembers}`)
     }
     if (input.memberNames && input.memberNames.length !== memberCount) {
       throw new TeamError("invalid_members", `memberNames must list exactly ${memberCount} names`)
     }
-    const tokenBudget = input.tokenBudget ?? limits.defaultTokenBudget ?? 200_000
+    // Managed task ids are automatic. Validate references before creating any host sessions.
+    const taskIDs = new Set(tasks.map((_, i) => `t${i + 1}`))
+    for (const [i, task] of tasks.entries()) {
+      for (const dep of task.deps ?? []) {
+        if (!taskIDs.has(dep)) throw new TeamError("invalid_dependency", `task t${i + 1} depends on unknown task ${dep}`)
+      }
+    }
+    const cap = resolveTokenBudget(input, limits.defaultTokenBudget)
+    const tokenBudget = "memberTokenBudget" in cap ? cap.memberTokenBudget : cap.tokenBudget
     const maxTokenBudget = limits.maxTokenBudget ?? 1_000_000
-    if (!Number.isFinite(tokenBudget) || tokenBudget < 1) throw new TeamError("invalid_budget", "tokenBudget must be >= 1")
     if (tokenBudget > maxTokenBudget) {
       throw new TeamError("budget_limit", `tokenBudget ${tokenBudget} exceeds the configured per-team limit of ${maxTokenBudget}`)
     }
@@ -5419,6 +5755,16 @@ export class HarmesRuntime {
           `session ${managerSessionID} is a member of a Harmes team; team members cannot create nested teams`,
         )
       }
+      let handover: string | undefined
+      if (input.handoverFrom !== undefined) {
+        const source = teams.find((team) => team.id === input.handoverFrom)
+        if (!source) throw new TeamError("team_not_found", "handover source team does not exist")
+        this.requireManager(source, managerSessionID)
+        if (!thisIsTerminalStatus(source.status)) {
+          throw new TeamError("handover_not_terminal", "handover requires a terminal team; continue active work in its original team")
+        }
+        handover = previousWork(source)
+      }
       const maxActiveTeams = limits.maxActiveTeams ?? 1
       const active = teams.filter(
         (state) => state.manager?.sessionID === managerSessionID && (state.status === "running" || state.status === "paused"),
@@ -5431,42 +5777,101 @@ export class HarmesRuntime {
             .join(", ")}); finish, cancel or reuse it before creating another (limit ${maxActiveTeams})`,
         )
       }
-      if (!this.host.spawnMember) {
-        throw new TeamError("internal", "host does not support spawning member sessions")
-      }
       const info = this.host.sessionInfo ? await this.host.sessionInfo(managerSessionID).catch(() => undefined) : undefined
       const agent = input.agent ?? info?.agent
       const model = input.model !== undefined ? input.model : info?.model
       const teamID = this.host.newID("team")
+      const manager: TeamManager = {
+        sessionID: managerSessionID,
+        maxMembers,
+        ...(input.ongoing === true ? { ongoing: true } : {}),
+        ...(handover ? { previousWork: handover } : {}),
+        ...(agent ? { agent } : {}),
+        ...(model !== undefined ? { model } : {}),
+        createdAt: this.host.now(),
+      }
       const members: CreateTeamInput["members"] = []
       for (let index = 0; index < memberCount; index++) {
         const memberID = String.fromCharCode(65 + index)
-        const name = input.memberNames?.[index] ?? `Agent ${memberID}`
-        const created = await this.host.spawnMember({
-          title: `Harmes ${teamID} · ${name}`,
-          metadata: { harmes: { teamID, memberID, name, kind: "member" } },
-          ...(agent ? { agent } : {}),
-          ...(model !== undefined ? { model } : {}),
-        })
-        members.push({ id: memberID, name, sessionID: created.id, role: "teammate" })
+        members.push(await this.spawnTeammate(teamID, manager, memberID, members, teams, input.memberNames?.[index]))
       }
       const state = await this.createTeam({
         id: teamID,
         goal: { objective, acceptance: [...input.acceptance], constraints: [...(input.constraints ?? [])] },
         members,
         tasks: input.tasks,
-        tokenBudget,
+        ...cap,
         maxMessages,
-        manager: {
-          sessionID: managerSessionID,
-          ...(agent ? { agent } : {}),
-          ...(model !== undefined ? { model } : {}),
-          createdAt: this.host.now(),
-        },
+        manager,
       })
       await this.bootstrap(teamID)
       return state
     })
+  }
+
+  private requireOngoingManager(state: TeamState, sessionID: string): void {
+    const manager = this.requireManager(state, sessionID)
+    this.requireRunning(state)
+    if (!manager.ongoing) throw new TeamError("team_not_ongoing", "this team was not created with ongoing:true")
+  }
+
+  /** Check the caller before prompting the host; managerAddTasks repeats this under the team lock. */
+  async checkTaskPublisher(teamID: string, sessionID: string): Promise<void> {
+    this.requireOngoingManager(await this.get(teamID), sessionID)
+  }
+
+  /** Publish work without claiming it. Validation, id allocation and capacity use one team lock. */
+  async managerAddTasks(
+    teamID: string,
+    sessionID: string,
+    inputs: NonNullable<ManagedCreateInput["tasks"]>,
+  ): Promise<{ state: TeamState; tasks: TeamTask[] }> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      this.requireNewTaskBudget(state)
+      if (!inputs.length) throw new TeamError("invalid_task", "provide at least one new task")
+      // tx preserves usage changes on errors. Stage the batch separately so a bad dependency
+      // cannot leave partial tasks, gaps in the sequence, a wake or a new member behind.
+      const draft = { ...state, tasks: [...state.tasks] }
+      const now = this.host.now()
+      const tasks = inputs.map((input) => {
+        const { title, deps } = this.validateTask(draft, input)
+        const task: TeamTask = {
+          id: this.allocateTaskID(draft), title, deps, status: "open", createdBy: "manager", createdAt: now, updatedAt: now,
+        }
+        draft.tasks.push(task)
+        return task
+      })
+      state.taskSeq = draft.taskSeq
+      state.tasks = draft.tasks
+      delete state.manager!.awaitingManagerSince
+      delete state.emptyTasksSince
+      delete state.emptyTasksDeadlineAt
+      for (const task of tasks) {
+        ev("task.created", { taskID: task.id, data: { actor: "manager", title: task.title, deps: task.deps } })
+      }
+      const ids = tasks.slice(0, 10).map((task) => task.id).join(", ")
+      await this.notice(state, ev,
+        `[Harmes · team ${teamID} · manager added ${tasks.length} task(s): ${ids}${tasks.length > 10 ? ", …" : ""}]\n` +
+          "Continue here with the same goal and remaining budget. Use team_observe, then choose and claim open work; peer verification still applies.",
+        { summary: `管理器追加 ${tasks.length} 项开放任务，请自主认领：${tasks.map((t) => t.title).join("；")}`, taskID: tasks[0].id, taskIDs: tasks.map((t) => t.id) },
+      )
+      await this.growForWork(state, ev, tasks[0].id)
+      return { state, tasks }
+    }, (state) => this.requireOngoingManager(state, sessionID))
+  }
+
+  /** Finish only a peer-verified round. The normal interrupt and settlement path owns reward. */
+  async managerFinish(teamID: string, sessionID: string): Promise<TeamState> {
+    return this.tx(teamID, async (state, ev) => {
+      await this.guardBudget(state, ev)
+      if (state.manager?.awaitingManagerSince === undefined) {
+        throw new TeamError("tasks_not_verified", "finish requires at least one active task and peer verification of every active task")
+      }
+      await this.maybeComplete(state, ev, true)
+      if (state.status !== "finalizing") throw new TeamError("tasks_not_verified", "unverified work remains")
+      return state
+    }, (state) => this.requireOngoingManager(state, sessionID))
   }
 
   /** Team list scoped to the calling manager session (other teams are invisible). */
@@ -5475,11 +5880,13 @@ export class HarmesRuntime {
       teamID: string
       objective: string
       status: TeamState["status"]
+      ongoing?: boolean
+      awaitingManagerSince?: number
       reason?: string
       reward?: number
       members: number
       tasks: { total: number; open: number; claimed: number; done: number; verified: number; cancelled?: number }
-      budget: { tokenBudget: number; tokensObserved: number; messagesSpent: number; maxMessages: number }
+      budget: TokenBudgetView & { messagesSpent: number; maxMessages: number }
       resultDeliveredAt?: number
       createdAt: number
       updatedAt: number
@@ -5491,6 +5898,8 @@ export class HarmesRuntime {
       teamID: state.id,
       objective: state.goal.objective,
       status: state.status,
+      ...(state.manager?.ongoing ? { ongoing: true } : {}),
+      ...(state.manager?.awaitingManagerSince !== undefined ? { awaitingManagerSince: state.manager.awaitingManagerSince } : {}),
       ...(state.reason !== undefined ? { reason: state.reason } : {}),
       ...(state.reward !== undefined ? { reward: state.reward } : {}),
       members: state.members.length,
@@ -5505,8 +5914,7 @@ export class HarmesRuntime {
           : {}),
       },
       budget: {
-        tokenBudget: state.budget.tokenBudget,
-        tokensObserved: state.budget.tokensObserved,
+        ...tokenBudgetView(state),
         messagesSpent: state.budget.messagesSpent,
         maxMessages: state.budget.maxMessages,
       },
@@ -5516,7 +5924,7 @@ export class HarmesRuntime {
     }))
   }
 
-  // ------------------------------------------------------------------ read-only panel surface (v0.4.1)
+  // ------------------------------------------------------------------ scoped panel reads
 
   /**
    * Who is asking, according to the host-provided session id. OpenCode's RPC handler context
@@ -5532,13 +5940,25 @@ export class HarmesRuntime {
     return undefined
   }
 
-  private panelMessages(state: TeamState, limit = 50): PanelSnapshot["recentMessages"] {
-    return state.messages.slice(-limit).map((m) => ({
+  private visibleMail(state: TeamState, memberID?: string): TeamMessage[] {
+    if (memberID !== undefined) return state.messages.filter((m) => m.from === memberID || m.to.includes(memberID))
+    // Managers can inspect team-wide updates. For legacy mail, only unambiguous broadcast
+    // performatives from member tools are public; a challenge can also be addressed privately.
+    return state.messages.filter((m) => m.audience === "team" || (
+      m.audience === undefined && m.from !== "user" &&
+      ["broadcast", "finding", "emergency", "proposal", "request_help", "offer_help"].includes(m.performative)
+    ))
+  }
+
+  private panelMessages(state: TeamState, memberID?: string): PanelSnapshot["recentMessages"] {
+    // The team message budget bounds this history. Older sends can have fresh receipts.
+    return this.visibleMail(state, memberID).map((m) => ({
       id: m.id,
       seq: m.seq,
       at: m.at,
       from: m.from,
       to: m.to,
+      ...(m.audience ? { audience: m.audience } : {}),
       performative: m.performative,
       text: m.text,
       refs: m.refs,
@@ -5550,7 +5970,7 @@ export class HarmesRuntime {
             deliveries: m.deliveries.map((delivery) => ({
               memberID: delivery.memberID,
               ok: delivery.ok,
-              ...(delivery.error !== undefined ? { error: delivery.error } : {}),
+              ...(delivery.error !== undefined ? { error: classifyMemberFailure(delivery.error) } : {}),
             })),
           }
         : {}),
@@ -5595,8 +6015,7 @@ export class HarmesRuntime {
           ...(unread !== undefined ? { unread } : {}),
         },
         budget: {
-          tokenBudget: state.budget.tokenBudget,
-          tokensObserved: state.budget.tokensObserved,
+          ...tokenBudgetView(state),
           messagesSpent: state.budget.messagesSpent,
           maxMessages: state.budget.maxMessages,
           ...(split && breakdownSum(split) > 0 ? { breakdown: { ...split } } : {}),
@@ -5626,13 +6045,14 @@ export class HarmesRuntime {
   async panelSnapshot(sessionID: string, teamID: string): Promise<PanelSnapshotResult> {
     const state = await this.store.load(teamID)
     if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
-    if (!this.panelAccess(state, sessionID)) {
+    const access = this.panelAccess(state, sessionID)
+    if (!access) {
       throw new TeamError(
         "panel_forbidden",
         `session ${sessionID} is neither the manager nor a member of team ${teamID}; the panel can only show teams that session owns or belongs to`,
       )
     }
-    const view = this.view(state)
+    const view = this.view(state, undefined, { recent: [] })
     const manager = state.manager
     const snapshot: PanelSnapshot = {
       teamID: state.id,
@@ -5642,17 +6062,23 @@ export class HarmesRuntime {
       ...(state.outcome ? { outcome: state.outcome } : {}),
       ...(state.settlement ? { settlement: { ...state.settlement } } : {}),
       goal: state.goal,
-      ...(manager ? { manager: this.managerInfo(manager) } : {}),
-      members: view.members,
+      ...(manager && access.role === "manager" ? { manager: this.managerInfo(manager) } : {}),
+      canAddTask: access.role === "manager" && manager?.ongoing === true && state.status === "running" && !view.budget.newTasksBlocked,
+      members: view.members.map((member, index) => {
+        // Absent on old states: the UI can show the original coalesced notice events then.
+        const inbox = state.members[index].inbox
+        if (member.failure) delete member.failure.message // view() makes a copy; never change persisted failure evidence.
+        return inbox ? { ...member, inbox } : member
+      }),
       tasks: view.tasks,
       budget: view.budget,
       fileLocks: view.fileLocks,
       overlaps: view.overlaps,
       world: view.world,
-      recentMessages: this.panelMessages(state),
+      recentMessages: this.panelMessages(state, access.memberID),
       // Only explicit manager-recorded acceptance results; never inferred from team status,
       // reward or member-written "tests passed" messages.
-      independentAcceptance: [...(state.independentAcceptance ?? [])],
+      independentAcceptance: (state.independentAcceptance ?? []).map(({ recordedBy, ...record }) => record),
       ...(manager
         ? {
             resultDelivery: {
@@ -5677,7 +6103,8 @@ export class HarmesRuntime {
   ): Promise<PanelEventsResult> {
     const state = await this.store.load(teamID)
     if (!state) throw new TeamError("team_not_found", `team ${teamID} does not exist`)
-    if (!this.panelAccess(state, sessionID)) {
+    const access = this.panelAccess(state, sessionID)
+    if (!access) {
       throw new TeamError(
         "panel_forbidden",
         `session ${sessionID} is neither the manager nor a member of team ${teamID}; the panel can only show teams that session owns or belongs to`,
@@ -5686,10 +6113,12 @@ export class HarmesRuntime {
     const after = Math.max(0, Math.floor(options.afterSeq ?? 0))
     const limit = Math.min(5000, Math.max(1, Math.floor(options.limit ?? 2000)))
     const matching = state.events.filter((event) => event.seq > after)
+    const visible = new Set(this.visibleMail(state, access.memberID).map((message) => message.id))
     return {
       teamID: state.id,
       eventSeq: state.eventSeq,
-      events: matching.slice(0, limit),
+      // Preserve sequence continuity without disclosing private refs or delivery errors.
+      events: matching.slice(0, limit).map((event) => panelEvent(event, visible)),
       truncated: matching.length > limit,
     }
   }
@@ -5706,7 +6135,7 @@ export class HarmesRuntime {
         }
       }
       const manager = state.manager!
-      const view = this.view(state)
+      const view = this.view(state, undefined, { recent: this.visibleMail(state).slice(-12) })
       return {
         ...view,
         manager: this.managerInfo(manager),
@@ -6014,7 +6443,7 @@ export class HarmesRuntime {
         byPerformative[message.performative] = (byPerformative[message.performative] ?? 0) + 1
         readReceipts += message.reads?.length ?? 0
       }
-      const view = this.view(state)
+      const view = this.view(state, undefined, { recent: this.visibleMail(state).slice(-12) })
       const lastEvents = state.events.slice(-12).map((event) => ({
         seq: event.seq,
         at: event.at,
@@ -6062,8 +6491,7 @@ export class HarmesRuntime {
         })),
         independentAcceptance: [...(state.independentAcceptance ?? [])],
         budget: {
-          tokenBudget: state.budget.tokenBudget,
-          tokensObserved: state.budget.tokensObserved,
+          ...tokenBudgetView(state),
           messagesSpent: state.budget.messagesSpent,
           maxMessages: state.budget.maxMessages,
           messageUnits: state.budget.messageUnits ?? 0,

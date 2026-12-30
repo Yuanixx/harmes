@@ -23,6 +23,15 @@ export interface IndicatorControllerOptions {
 
 type IndicatorPhase = "idle" | "loading" | "ready" | "hidden" | "error" | "offline"
 
+// Keep the panel reachable without exposing cached team data or transport error details.
+const scopeErrorView: IndicatorPillView = {
+  label: "读取失败",
+  shortLabel: "重试",
+  icon: "harmes:team",
+  tone: "warning",
+  title: "Harmes 团队读取失败，点击打开面板重试",
+}
+
 /** Event families that can change scope counts, status, title objective or budget shown by the pill. */
 function affectsIndicator(type: string): boolean {
   if (
@@ -35,6 +44,9 @@ function affectsIndicator(type: string): boolean {
     return true
   }
   return (
+    type === "member.joined" ||
+    type === "member.unavailable" ||
+    type === "member.recovered" ||
     type === "member.offline" ||
     type === "member.busy" ||
     type === "member.idle" ||
@@ -114,7 +126,7 @@ export class IndicatorController {
       return
     }
     // Before the first scope result lands, an event can race the initial read; queue a follow-up.
-    // After a transient scope error, a relevant event retries instead of staying hidden forever.
+    // After a transient scope error, a relevant event retries the scope read.
     // Once loaded empty ("hidden") or forbidden, unknown-team events are ignored (other sessions).
     if (
       (this.phase === "loading" || this.phase === "idle" || this.phase === "error") &&
@@ -186,15 +198,15 @@ export class IndicatorController {
         this.setView(null)
         return
       }
-      // error / stale / mismatched session: hide now, allow a later relevant event to retry.
+      // Stale and mismatched results stay hidden; a later relevant event can retry.
       this.teams = []
       this.phase = "error"
-      this.setView(null)
+      this.setView(res.status === "error" ? scopeErrorView : null)
     } catch {
-      if (token === this.loadToken && session === this.sessionID) {
+      if (token === this.loadToken && session === this.sessionID && this.connected) {
         this.teams = []
         this.phase = "error"
-        this.setView(null)
+        this.setView(scopeErrorView)
       }
     } finally {
       if (token === this.loadToken) {

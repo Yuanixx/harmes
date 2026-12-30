@@ -17,7 +17,7 @@ import {
   type RunAnalysisView,
 } from "../model.ts"
 import type { RenderContext } from "./types.ts"
-import { badge, divider, emptyLine, metaText, sectionLabel, truncate } from "./shared.ts"
+import { badge, divider, emptyLine, memberUsageLabel, metaText, sectionLabel, teamTotalLabel, truncate } from "./shared.ts"
 
 function statusBadge(ui: UiLibrary, status: RunAnalysisStatus): UiNode | null {
   if (status === "unavailable") return badge(ui, "不可获得", "warning")
@@ -150,13 +150,20 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
   // ---- totals
   nodes.push(divider(ui, { my: 4 }))
   nodes.push(sectionLabel(ui, "总量"))
+  const cap = totals.memberTokenBudget
   const budgetText =
     totals.tokenBudget > 0
-      ? `${formatInt(totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
+      ? `${formatInt(totals.memberTokensUsed ?? totals.tokensObserved)} / ${formatInt(totals.tokenBudget)} tokens${totals.budgetRatio !== null ? ` · ${formatPercent(totals.budgetRatio)}` : ""}`
       : `${formatInt(totals.tokensObserved)} tokens`
   const hasLateUsage = totals.lateTokens != null || totals.lifetimeTokens != null
   const totalLabel = hasLateUsage ? "结算消耗" : "总消耗"
-  nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  if (cap !== undefined) {
+    nodes.push(valueRow(ui, "单人最高新用量 / 每人上限", budgetText, { color: "text-strong" }))
+    nodes.push(metaText(ui, "每人新用量不计缓存读取。分项、占比和阶段消耗均按全队总量统计。", { wrap: true }))
+    nodes.push(metaText(ui, teamTotalLabel(totals.tokensObserved), { wrap: true }))
+  } else {
+    nodes.push(valueRow(ui, totalLabel, budgetText, { color: "text-strong" }))
+  }
   if (hasLateUsage) {
     nodes.push(valueRow(ui, "迟到消耗", totals.lateTokens == null ? "不可获得" : `${formatInt(totals.lateTokens)} tokens`))
     nodes.push(valueRow(ui, "累计消耗", totals.lifetimeTokens == null ? "不可获得" : `${formatInt(totals.lifetimeTokens)} tokens`))
@@ -214,13 +221,14 @@ export function renderAnalysis(ctx: RenderContext, analysis: RunAnalysisView): U
                 ui.text(member.name, { size: 13, weight: "medium", color: "text-strong", grow: 1, wrap: true }),
                 member.tokensObserved !== null
                   ? ui.text(
-                      `${formatInt(member.tokensObserved)}${member.share !== null ? ` · ${formatPercent(member.share)}` : ""}`,
+                      `${cap !== undefined ? "含缓存读取 " : ""}${formatInt(member.tokensObserved)}${member.share !== null ? ` · ${formatPercent(member.share)}` : ""}`,
                       { size: 12, color: "text-base", tabular: true, noWrap: true },
                     )
                   : null,
                 statusBadge(ui, member.status),
               ].filter((node): node is UiNode => node !== null),
             ),
+            cap !== undefined ? metaText(ui, memberUsageLabel(member.newTokens, cap), { wrap: true }) : null,
             member.breakdown
               ? ui.col(
                   { w: "full", gap: 1 },

@@ -489,8 +489,15 @@ function buildDetailNodes(ctx: RenderContext, snapshot: PanelSnapshot, card: Tas
       ],
     }),
   )
+  // Older manager teams used the first member as a placeholder for initial tasks.
+  const initial = ctx.state.events.some((event) =>
+    event.type === "task.created" && event.taskID === card.id && typeof event.data === "object" &&
+      event.data !== null && "initial" in event.data && event.data.initial === true,
+  )
+  const creator = card.createdBy === "manager" ? "管理器" : snapshot.members.find((m) => m.id === card.createdBy)?.name
+  const source = initial ? "建队时的初始任务" : `创建者 ${creator || "未记录"}`
   nodes.push(
-    metaText(ui, `创建者 ${card.createdBy || "未记录"} · 团队只读：验证需要由其他成员在会话中调用 team_verify 完成；面板不会修改任务状态。`, {
+    metaText(ui, `${source} · 此页仅供查看。验证需由其他成员在会话中调用 team_verify 完成。`, {
       wrap: true,
     }),
   )
