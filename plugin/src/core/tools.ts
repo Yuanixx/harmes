@@ -670,15 +670,24 @@ export function buildToolSpecs(runtime: HarmesRuntime, managedLimits: ManagedLim
       permission: "harmes_team_manage",
       async run(_input, sessionID) {
         const teams = await runtime.listManaged(sessionID)
+        const active: string[] = []
+        const ended: string[] = []
+        for (const { teamID, status, reward, tasks, budget, objective } of teams) {
+          const isActive = status === "running" || status === "paused" || status === "finalizing"
+          const goal = Array.from(objective.trim().replace(/\s+/g, " "))
+          const summary = goal.length > 80 ? `${goal.slice(0, 79).join("")}…` : goal.join("")
+          const counts = `未领 ${tasks.open} · 未提交 ${tasks.claimed} · 待验 ${tasks.done}`
+          const rows = isActive ? active : ended
+          rows.push(
+            `- ${teamID} [${status}${reward !== undefined ? ` · reward ${reward}` : ""}] ${summary}` +
+              ` · 互验 ${tasks.verified}/${tasks.total} · ${isActive ? "" : "结束时快照："}${counts}` +
+              ` · tokens ${budget.tokensObserved}/${budget.tokenBudget} · messages ${budget.messagesSpent}/${budget.maxMessages}`,
+          )
+        }
         const content =
           teams.length === 0
             ? "You manage no Harmes teams yet. Call team_create to start one."
-            : teams
-                .map(
-                  (team) =>
-                    `- ${team.teamID} [${team.status}${team.reward !== undefined ? ` · reward ${team.reward}` : ""}] tasks ${team.tasks.verified}/${team.tasks.total} verified · tokens ${team.budget.tokensObserved}/${team.budget.tokenBudget} · messages ${team.budget.messagesSpent}/${team.budget.maxMessages} · ${team.objective}`,
-                )
-                .join("\n")
+            : [`活跃团队（${active.length}）`, ...active, `已结束团队（${ended.length}）`, ...ended].join("\n")
         return { output: { teams }, content }
       },
     },
