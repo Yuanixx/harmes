@@ -71,6 +71,8 @@ export class FakeOpenCode {
   options: Record<string, unknown> = {}
   /** Raw inputs received by `ctx.session.create` (to assert what the adapter sends to the host). */
   createInputs: Array<Record<string, unknown>> = []
+  /** Registered session hooks (e.g. experimental.step) for testing pre-model-request stops. */
+  sessionHooks = new Map<string, Array<(event: any) => Promise<void> | void>>()
   location = { id: "loc_fake", directory: "/tmp/harmes-fake", project: { id: "proj_fake" } }
   private seq = 0
   private eventListeners: FakeEventListener[] = []
@@ -173,6 +175,17 @@ export class FakeOpenCode {
         },
       },
       session: {
+        async hook(name: string, callback: (event: any) => Promise<void> | void) {
+          const list = self.sessionHooks.get(name) ?? []
+          list.push(callback)
+          self.sessionHooks.set(name, list)
+          return {
+            async dispose() {
+              const current = self.sessionHooks.get(name) ?? []
+              self.sessionHooks.set(name, current.filter((item) => item !== callback))
+            },
+          }
+        },
         async create(input: Record<string, unknown>) {
           self.createInputs.push(structuredClone(input))
           const id = self.nextID("ses")
@@ -328,6 +341,11 @@ export class FakeOpenCode {
         },
       },
     })
+  }
+
+  /** Invokes registered host hooks (e.g. experimental.step) the way the real runner does. */
+  async fireSessionHook(name: string, event: Record<string, unknown>): Promise<void> {
+    for (const callback of this.sessionHooks.get(name) ?? []) await callback(structuredClone(event))
   }
 
   inbox(sessionID: string): FakeInboxItem[] {

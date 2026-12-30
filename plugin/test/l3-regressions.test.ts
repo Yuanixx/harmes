@@ -260,6 +260,138 @@ test("L3 P0-1: merge_task triggering finalization also defers the active actor's
   }
 })
 
+type RedundantTaskOp = "cancel_task" | "merge_task"
+type RedundantTaskOwnership = "caller-held" | "unclaimed" | "teammate-held"
+
+async function runRedundantTaskEdge(op: RedundantTaskOp, ownership: RedundantTaskOwnership): Promise<void> {
+  const { host, handle, A, B, memberTool, state } = await boot({
+    installOptions: { finalizationQuietMs: 20, finalizationTimeoutMs: 800 },
+  })
+  try {
+    await memberTool("create_task", "A", { title: "t1 work" })
+    await memberTool("create_task", "A", { title: "t2 duplicate" })
+    await memberTool("claim", "A", { task: "t1" })
+    await memberTool("complete", "A", { task: "t1", summary: "done", evidence: "e" })
+    await memberTool("verify", "B", { task: "t1", evidence: "independent check" })
+    assert.equal((await state()).status, "running")
+
+    // Real host executions: the caller is always executing the final task tool; a teammate
+    // holder can also be executing while owning the redundant task.
+    const executing = ownership === "teammate-held" ? ["A", "B"] : ["B"]
+    for (const memberID of executing) {
+      host.pushEvent("session.execution.started", { sessionID: memberID === "A" ? A : B })
+    }
+    await waitFor(async () => {
+      const members = (await state()).members
+      return executing.every((id) => members.find((m: any) => m.id === id).status === "working")
+    }, "active callers/owners working")
+    if (ownership === "caller-held") {
+      assert.equal((await memberTool("claim", "B", { task: "t2" })).output.ok, true)
+    } else if (ownership === "teammate-held") {
+      assert.equal((await memberTool("claim", "A", { task: "t2" })).output.ok, true)
+    }
+    if (ownership !== "unclaimed") {
+      const owner = ownership === "caller-held" ? "B" : "A"
+      const locked = await memberTool("lock_file", owner, { path: "src/redundant.ts", task: "t2" })
+      assert.equal(locked.output.ok, true, JSON.stringify(locked.output))
+    }
+
+    const change = { task: "t2", reason: "redundant", evidence: "same title and acceptance" }
+    const result = await memberTool(
+      op,
+      "B",
+      op === "merge_task" ? { ...change, into: "t1" } : change,
+    )
+    assert.equal(result.output.ok, true, JSON.stringify(result.output))
+    assert.ok((result.content ?? "").length > 0, "final task tool must return non-empty readable content")
+
+    let current = await state()
+    assert.equal(current.status, "finalizing")
+    // Give an immediate-interrupt implementation time to demonstrate the defect.
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    for (const memberID of executing) {
+      const sid = memberID === "A" ? A : B
+      assert.equal(host.requireSession(sid).interrupts, 0, `${memberID} is still executing ${op}`)
+    }
+    assert.equal((await state()).status, "finalizing")
+    assert.equal(current.fileLocks?.length ?? 0, 0, "released task locks must be cleared")
+
+    // Each active member is stopped only after its own durable step boundary.
+    for (const memberID of executing) {
+      const sid = memberID === "A" ? A : B
+      host.pushEvent("session.step.ended", { sessionID: sid })
+      await waitFor(() => host.requireSession(sid).interrupts === 1, `${memberID} interrupted at its step boundary`)
+    }
+    await waitFor(async () => (await state()).status === "completed", "redundant-task settlement completes")
+    current = await state()
+    assert.equal(current.reward, 1)
+    assert.equal(current.tasks.find((t: any) => t.id === "t1").status, "verified")
+    const redundant = current.tasks.find((t: any) => t.id === "t2")
+    assert.equal(redundant.status, "cancelled")
+    assert.equal(redundant.owner, undefined)
+    if (op === "merge_task") assert.equal(redundant.closure?.supersededBy, "t1")
+    assert.equal((current.fileLocks ?? []).length, 0)
+    assert.equal(current.events.filter((event: any) => event.type === "team.completed").length, 1)
+    if (op === "merge_task") {
+      assert.equal(current.events.filter((event: any) => event.type === "task.merged").length, 1)
+    } else {
+      assert.equal(current.events.filter((event: any) => event.type === "task.cancelled").length, 1)
+    }
+    assert.equal(current.settlement.interruptFailures.length, 0)
+  } finally {
+    await handle.dispose()
+  }
+}
+
+for (const op of ["cancel_task", "merge_task"] as const) {
+  for (const ownership of ["caller-held", "unclaimed", "teammate-held"] as const) {
+    test(`L3 P0: ${op} finalizes without interrupting its active caller (${ownership})`, async () => {
+      await runRedundantTaskEdge(op, ownership)
+    })
+  }
+}
+
+test("L3 P1: experimental.step hook stops a finalizing member before the next model request", async () => {
+  const { host, handle, A, B, memberTool, state } = await boot({
+    installOptions: { finalizationQuietMs: 20, finalizationTimeoutMs: 600 },
+  })
+  try {
+    await memberTool("create_task", "A", { title: "work" })
+    await memberTool("claim", "A", { task: "t1" })
+    await memberTool("complete", "A", { task: "t1", summary: "done", evidence: "e" })
+    host.pushEvent("session.execution.started", { sessionID: A })
+    host.pushEvent("session.execution.started", { sessionID: B })
+    await waitFor(async () => (await state()).members.every((m: any) => m.status === "working"), "members working")
+
+    // Running teams must never be interrupted by the pre-step hook.
+    await host.fireSessionHook("experimental.step", { sessionID: B, first: false, messages: [] })
+    assert.equal(host.requireSession(B).interrupts, 0)
+
+    const verified = await memberTool("verify", "B", { task: "t1", evidence: "checked" })
+    assert.equal(verified.output.ok, true)
+    assert.equal((await state()).status, "finalizing")
+    assert.equal(host.requireSession(B).interrupts, 0, "verify step itself is still executing")
+
+    // The runner calls experimental.step before issuing the next provider request. Even before
+    // the asynchronous session.step.ended event reaches the plugin, the hook must stop the
+    // finalizing member so no extra model request is sent.
+    await host.fireSessionHook("experimental.step", { sessionID: B, first: false, messages: [] })
+    await waitFor(() => host.requireSession(B).interrupts === 1, "hook stops B before next request")
+    host.pushEvent("session.execution.interrupted", { sessionID: B })
+    await waitFor(async () => (await state()).status === "completed", "settlement completes after hook interrupt")
+    const current = await state()
+    assert.equal(current.reward, 1)
+    assert.equal(host.requireSession(B).interrupts, 1, "hook interrupt is not duplicated")
+    assert.equal(
+      current.events.filter((event: any) => event.type === "member.interrupted" && event.memberID === "B").length,
+      1,
+    )
+    assert.equal(current.settlement.interruptFailures.length, 0)
+  } finally {
+    await handle.dispose()
+  }
+})
+
 test("L3 P0-2: late RPC cancel cannot rewrite budget_exhausted or failed terminal history", async () => {
   // budget_exhausted -> late cancel rejected, snapshot unchanged
   const exhausted = await boot({ tokenBudget: 1000 })
